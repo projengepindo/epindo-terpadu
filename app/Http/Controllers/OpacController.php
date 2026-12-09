@@ -1,0 +1,441 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Enums\Role;
+use App\Models\Department;
+use App\Models\Division;
+use App\Models\Kpi;
+use App\Models\KpiActual;
+use App\Models\KpiPeriod;
+use App\Models\OpacItem;
+use App\Models\OpacPlan;
+use App\Models\ProductionLine;
+use App\Models\User;
+use App\Services\AuditTrailService;
+use App\Services\OeeCalculatorService;
+use App\Services\OpacExportService;
+use App\Services\OpacReportService;
+use Database\Seeders\OpacSeeder;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
+use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+class OpacController extends Controller
+{
+    public function __construct(
+        private readonly AuditTrailService $audit,
+        private readonly OeeCalculatorService $oeeService,
+        private readonly OpacExportService $exportService,
+        private readonly OpacReportService $reportService,
+    ) {}
+
+    public function index(Request $request): View
+    {
+        if (OpacPlan::count() === 0) {
+            app(OpacSeeder::class)->run();
+        }
+
+        $years = OpacPlan::orderByDesc('year')->pluck('year');
+        $selectedYear = max(2024, min(2035, (int) $request->query('year', $years->first() ?? 2026)));
+
+        $plan = OpacPlan::with('items')->where('year', $selectedYear)->first()
+            ?? OpacPlan::with('items')->orderByDesc('year')->firstOrFail();
+
+        $divisions = Division::orderBy('name')->get();
+        $departments = Department::with('division')->orderBy('division_id')->orderBy('name')->get();
+        $productionLines = ProductionLine::orderBy('id')->get();
+
+        $divisionId = $request->filled('division_id') ? (int) $request->query('division_id') : null;
+        $departmentId = $request->filled('department_id') ? (int) $request->query('department_id') : null;
+        $productionLineId = $request->filled('production_line_id') ? (int) $request->query('production_line_id') : null;
+
+        if ($request->filled('unit_key')) {
+            $key = (string) $request->query('unit_key');
+            if (preg_match('/^line:(\d+):(\d+)$/', $key, $m)) {
+                $departmentId = (int) $m[1];
+                $productionLineId = (int) $m[2];
+            } elseif (preg_match('/^dept:(\d+)$/', $key, $m)) {
+                $departmentId = (int) $m[1];
+                $productionLineId = null;
+            } else {
+                $departmentId = null;
+                $productionLineId = null;
+            }
+        }
+
+        if (! $divisionId && ! $departmentId && ! $productionLineId) {
+            $user = $request->user();
+            if ($user?->department_id) {
+                $departmentId = (int) $user->department_id;
+            } elseif ($user?->division_id) {
+                $divisionId = (int) $user->division_id;
+            } else {
+                $divisionId = $divisions->firstWhere('code', 'PROD')?->id ?? $divisions->first()?->id;
+            }
+        }
+
+        if ($departmentId && ! $divisionId) {
+            $divisionId = $departments->firstWhere('id', $departmentId)?->division_id;
+        }
+
+        $division = $divisionId ? $divisions->firstWhere('id', $divisionId) : null;
+        $department = $departmentId ? $departments->firstWhere('id', $departmentId) : null;
+        $productionLine = $productionLineId ? $productionLines->firstWhere('id', $productionLineId) : null;
+
+        $scopeLabel = $productionLine
+            ? "{$productionLine->name} (".($division?->name ?? 'Divisi Produksi').')'
+            : ($department
+                ? "{$department->name} ({$division?->name})"
+                : ($division ? $division->name : 'Seluruh Perusahaan'));
+
+        $selectedUnitKey = $productionLineId && $departmentId
+            ? "line:{$departmentId}:{$productionLineId}"
+            : ($departmentId ? "dept:{$departmentId}" : '');
+
+        $report = $this->reportService->build($selectedYear, $divisionId, $departmentId, $productionLineId);
+        $oee = $this->oeeService->calculate($selectedYear);
+
+        $director = User::where('role', Role::Management)->first()?->name ?? $plan->diketahui_name;
+        $mrUser = User::where('email', 'kadiv.msqa@kpi.test')->first();
+        $mrName = $mrUser?->name ?? 'Dian Kurniata';
+        $divHeadUser = $division
+            ? User::where('role', Role::DivisionHead)->where('division_id', $division->id)->first()
+            : null;
+        $deptHeadUser = $department
+            ? User::where('role', Role::DepartmentHead)->where('department_id', $department->id)->first()
+            : null;
+
+        // Dibuat: Kadep (jika pilih dept/line) atau Kadiv (jika pilih divisi)
+        if ($deptHeadUser) {
+            $dibuat = ['name' => $deptHeadUser->name, 'title' => $deptHeadUser->job_title ?: 'Kepala Departemen'];
+            $diperiksa = ['name' => $divHeadUser?->name ?? $plan->diperiksa_name, 'title' => $divHeadUser?->job_title ?: 'Kepala Divisi'];
+        } else {
+            $dibuat = ['name' => $divHeadUser?->name ?? $plan->dibuat_name, 'title' => $divHeadUser?->job_title ?: 'Kepala Divisi'];
+            $diperiksa = ['name' => $plan->diperiksa_name ?: 'I Ketut Suastawa', 'title' => $plan->diperiksa_title ?: 'Plant Manager'];
+        }
+
+        return view('opac.index', [
+            'plan' => $plan,
+            'years' => $years->merge([2025, 2026, 2027])->unique()->sortDesc()->values(),
+            'selectedYear' => $selectedYear,
+            'divisions' => $divisions,
+            'departments' => $departments,
+            'productionLines' => $productionLines,
+            'selectedDivisionId' => $divisionId,
+            'selectedDepartmentId' => $departmentId,
+            'selectedLineId' => $productionLineId,
+            'selectedUnitKey' => $selectedUnitKey,
+            'scopeLabel' => $scopeLabel,
+            'report' => $report,
+            'signatories' => [
+                'diketahui' => ['name' => $director, 'title' => 'Presiden Direktur'],
+                'disetujui' => ['name' => $mrName, 'title' => 'MR'],
+                'diperiksa' => $diperiksa,
+                'dibuat' => $dibuat,
+            ],
+            'oee' => $oee,
+            'headerTexts' => \App\Support\OpacPolicyFilter::forScope($plan, $division, $department),
+            'canEdit' => $this->canEditOpac($request),
+        ]);
+    }
+
+    public function saveActuals(Request $request): RedirectResponse
+    {
+        abort_unless($this->canEditOpac($request), 403, 'Anda tidak memiliki hak akses untuk menginput pencapaian OPAC.');
+
+        $validated = $request->validate([
+            'year' => ['required', 'integer', 'min:2024', 'max:2035'],
+            'weights' => ['sometimes', 'array'],
+            'weights.*' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'actuals' => ['required', 'array'],
+            'actuals.*' => ['array'],
+            'actuals.*.*' => ['nullable', 'numeric'],
+        ]);
+
+        $year = (int) $validated['year'];
+        $userId = $request->user()?->id;
+        $saved = 0;
+        $weightsUpdated = 0;
+
+        DB::transaction(function () use ($validated, $year, $userId, &$saved, &$weightsUpdated) {
+            foreach (($validated['weights'] ?? []) as $kpiId => $wVal) {
+                if ($wVal === null || $wVal === '') {
+                    continue;
+                }
+                $kpi = Kpi::find($kpiId);
+                if (! $kpi) {
+                    continue;
+                }
+                $newW = round((float) $wVal, 2);
+                if ((float) $kpi->weight !== $newW) {
+                    $kpi->update(['weight' => $newW]);
+                    $weightsUpdated++;
+                }
+            }
+
+            $periods = [];
+            for ($m = 1; $m <= 12; $m++) {
+                $periods[$m] = KpiPeriod::forDate($year, $m);
+            }
+
+            foreach ($validated['actuals'] as $kpiId => $monthsData) {
+                $kpi = Kpi::find($kpiId);
+                if (! $kpi) {
+                    continue;
+                }
+                foreach ($monthsData as $month => $val) {
+                    $m = (int) $month;
+                    if ($m < 1 || $m > 12 || $val === null || $val === '') {
+                        continue;
+                    }
+                    KpiActual::updateOrCreate(
+                        ['kpi_id' => $kpi->id, 'kpi_period_id' => $periods[$m]->id],
+                        [
+                            'actual_value' => (float) $val,
+                            'source' => 'manual',
+                            'status' => 'approved',
+                            'submitted_by' => $userId,
+                            'submitted_at' => now(),
+                            'reviewed_by' => $userId,
+                            'reviewed_at' => now(),
+                            'note' => 'Input kontrol OPAC',
+                        ]
+                    );
+                    $saved++;
+                }
+            }
+        });
+
+        $this->audit->record("Simpan kontrol OPAC {$year} ({$saved} sel aktual, {$weightsUpdated} bobot)");
+
+        return back()->with('success', "Data OPAC tahun {$year} berhasil disimpan ({$weightsUpdated} bobot, {$saved} sel pencapaian diperbarui).");
+    }
+
+    public function downloadTemplate(Request $request): StreamedResponse
+    {
+        $year = max(2024, min(2035, (int) $request->query('year', 2026)));
+        $divisionId = $request->filled('division_id') ? (int) $request->query('division_id') : null;
+        $departmentId = $request->filled('department_id') ? (int) $request->query('department_id') : null;
+        $productionLineId = $request->filled('production_line_id') ? (int) $request->query('production_line_id') : null;
+
+        $report = $this->reportService->build($year, $divisionId, $departmentId, $productionLineId);
+
+        return response()->streamDownload(function () use ($report) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, array_merge(['kode_kpi', 'nama_kpi', 'satuan', 'sumber'], range(1, 12)));
+            foreach ($report['rows'] as $row) {
+                $k = $row['kpi'];
+                $vals = [];
+                for ($m = 1; $m <= 12; $m++) {
+                    $vals[] = $row['months'][$m]['actual'] ?? '';
+                }
+                fputcsv($out, array_merge([$k->code, $k->name, $k->unit, $row['source_label']], $vals));
+            }
+            fclose($out);
+        }, "template-opac-{$year}.csv", ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    public function uploadActuals(Request $request): RedirectResponse
+    {
+        abort_unless($this->canEditOpac($request), 403, 'Anda tidak memiliki hak akses untuk mengupload data OPAC.');
+
+        $validated = $request->validate([
+            'year' => ['required', 'integer', 'min:2024', 'max:2035'],
+            'file' => ['required', 'file', 'mimes:csv,txt', 'max:2048'],
+        ]);
+
+        $year = (int) $validated['year'];
+        $userId = $request->user()?->id;
+        $lines = file($request->file('file')->getRealPath(), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        if (! $lines || count($lines) < 2) {
+            return back()->with('error', 'File CSV kosong atau tidak memiliki baris data.');
+        }
+
+        $delim = str_contains($lines[0], ';') ? ';' : ',';
+        $headers = array_map('trim', str_getcsv(array_shift($lines), $delim));
+        $monthCols = [];
+        foreach ($headers as $idx => $h) {
+            $num = (int) preg_replace('/\D+/', '', $h);
+            if ($num >= 1 && $num <= 12) {
+                $monthCols[$idx] = $num;
+            }
+        }
+
+        $kpisByCode = Kpi::all()->keyBy(fn ($k) => strtoupper($k->code));
+        $updated = 0;
+
+        DB::transaction(function () use ($lines, $delim, $monthCols, $kpisByCode, $year, $userId, &$updated) {
+            $periods = [];
+            for ($m = 1; $m <= 12; $m++) {
+                $periods[$m] = KpiPeriod::forDate($year, $m);
+            }
+
+            foreach ($lines as $line) {
+                $cols = str_getcsv($line, $delim);
+                $code = strtoupper(trim((string) ($cols[0] ?? '')));
+                $kpi = $kpisByCode->get($code);
+                if (! $kpi) {
+                    continue;
+                }
+
+                foreach ($monthCols as $colIdx => $m) {
+                    $raw = trim((string) ($cols[$colIdx] ?? ''));
+                    if ($raw === '') {
+                        continue;
+                    }
+                    $num = (float) str_replace(',', '.', $raw);
+                    KpiActual::updateOrCreate(
+                        ['kpi_id' => $kpi->id, 'kpi_period_id' => $periods[$m]->id],
+                        [
+                            'actual_value' => $num,
+                            'source' => 'upload',
+                            'status' => 'approved',
+                            'submitted_by' => $userId,
+                            'submitted_at' => now(),
+                            'reviewed_by' => $userId,
+                            'reviewed_at' => now(),
+                            'note' => 'Upload CSV OPAC',
+                        ]
+                    );
+                    $updated++;
+                }
+            }
+        });
+
+        $this->audit->record("Upload CSV pencapaian OPAC {$year} ({$updated} sel)");
+
+        return back()->with('success', "Upload data OPAC tahun {$year} berhasil ({$updated} sel pencapaian diperbarui).");
+    }
+
+    public function updatePlan(Request $request, OpacPlan $opacPlan): RedirectResponse
+    {
+        abort_unless($this->canEditOpac($request), 403, 'Hanya Level 2, 3, atau Admin ISO yang dapat mengubah header/policy OPAC.');
+
+        $validated = $request->validate([
+            'revision' => ['required', 'string', 'max:20'],
+            'period_label' => ['required', 'string', 'max:120'],
+            'division' => ['required', 'string', 'max:100'],
+            'page_label' => ['required', 'string', 'max:20'],
+            'vision' => ['required', 'string', 'max:255'],
+            'diketahui_name' => ['required', 'string', 'max:120'],
+            'diketahui_title' => ['required', 'string', 'max:120'],
+            'disetujui_name' => ['required', 'string', 'max:120'],
+            'disetujui_title' => ['required', 'string', 'max:120'],
+            'diperiksa_name' => ['required', 'string', 'max:120'],
+            'diperiksa_title' => ['required', 'string', 'max:120'],
+            'dibuat_name' => ['required', 'string', 'max:120'],
+            'dibuat_title' => ['required', 'string', 'max:120'],
+            'policy_text' => ['nullable', 'string'],
+            'current_condition_text' => ['nullable', 'string'],
+            'challenge_text' => ['nullable', 'string'],
+            'planned_hours_per_month' => ['required', 'numeric', 'min:1', 'max:744'],
+        ]);
+
+        $opacPlan->update($validated);
+        $this->audit->record("Memperbarui Header, Policy & Parameter OEE OPAC {$opacPlan->year} (Rev. {$opacPlan->revision})");
+
+        return back()->with('success', "Header & Policy OPAC {$opacPlan->year} berhasil diperbarui.");
+    }
+
+    public function updateItem(Request $request, OpacPlan $opacPlan, OpacItem $opacItem): RedirectResponse
+    {
+        abort_unless($this->canEditOpac($request), 403, 'Anda tidak memiliki hak akses untuk mengubah data OPAC.');
+        abort_unless($opacItem->opac_plan_id === $opacPlan->id, 404);
+
+        $validated = $request->validate([
+            'prev_year_achievement' => ['nullable', 'numeric'],
+            'target_year_achievement' => ['nullable', 'numeric'],
+            'target_year_extra' => ['nullable', 'numeric'],
+            'sub_note' => ['nullable', 'string', 'max:1000'],
+            'targets' => ['nullable', 'array'],
+            'actuals' => ['nullable', 'array'],
+        ]);
+
+        $targets = [];
+        $actuals = [];
+        for ($m = 1; $m <= 12; $m++) {
+            $k = (string) $m;
+            $tVal = $validated['targets'][$k] ?? null;
+            $aVal = $validated['actuals'][$k] ?? null;
+            $targets[$k] = ($tVal === null || $tVal === '') ? null : (float) str_replace(',', '.', (string) $tVal);
+            $actuals[$k] = ($aVal === null || $aVal === '') ? null : (float) str_replace(',', '.', (string) $aVal);
+        }
+
+        $opacItem->update([
+            'prev_year_achievement' => $validated['prev_year_achievement'],
+            'target_year_achievement' => $validated['target_year_achievement'],
+            'target_year_extra' => $validated['target_year_extra'] ?? $opacItem->target_year_extra,
+            'sub_note' => $validated['sub_note'] ?? $opacItem->sub_note,
+            'monthly_targets' => $targets,
+            'monthly_actuals' => $actuals,
+        ]);
+
+        $this->audit->record("Update OPAC {$opacPlan->year} — Baris: {$opacItem->theme}");
+
+        return back()->with('success', "Data OPAC '{$opacItem->theme}' berhasil diupdate (OEE Dashboard otomatis tersinkron).");
+    }
+
+    public function bulkUpdateActuals(Request $request, OpacPlan $opacPlan): RedirectResponse
+    {
+        abort_unless($this->canEditOpac($request), 403, 'Anda tidak memiliki hak akses untuk mengubah data OPAC.');
+
+        $validated = $request->validate([
+            'month' => ['required', 'integer', 'min:1', 'max:12'],
+            'targets' => ['nullable', 'array'],
+            'actuals' => ['nullable', 'array'],
+        ]);
+
+        $monthKey = (string) $validated['month'];
+
+        DB::transaction(function () use ($opacPlan, $validated, $monthKey) {
+            foreach ($opacPlan->items as $item) {
+                $changed = false;
+                $tArr = $item->monthly_targets ?? [];
+                $aArr = $item->monthly_actuals ?? [];
+
+                if (array_key_exists($item->id, $validated['targets'] ?? [])) {
+                    $raw = $validated['targets'][$item->id];
+                    $tArr[$monthKey] = ($raw === null || $raw === '') ? null : (float) str_replace(',', '.', (string) $raw);
+                    $changed = true;
+                }
+                if (array_key_exists($item->id, $validated['actuals'] ?? [])) {
+                    $raw = $validated['actuals'][$item->id];
+                    $aArr[$monthKey] = ($raw === null || $raw === '') ? null : (float) str_replace(',', '.', (string) $raw);
+                    $changed = true;
+                }
+
+                if ($changed) {
+                    $item->update([
+                        'monthly_targets' => $tArr,
+                        'monthly_actuals' => $aArr,
+                    ]);
+                }
+            }
+
+            $this->audit->record("Update massal OPAC {$opacPlan->year} Bulan ke-{$monthKey}");
+        });
+
+        return back()->with('success', "Update OPAC Bulan ke-{$monthKey} berhasil disimpan dan disinkronkan ke OEE Dashboard.");
+    }
+
+    public function downloadPdf(OpacPlan $opacPlan): Response
+    {
+        return $this->exportService->downloadPdf($opacPlan);
+    }
+
+    public function exportExcel(OpacPlan $opacPlan): StreamedResponse
+    {
+        return $this->exportService->downloadExcel($opacPlan);
+    }
+
+    private function canEditOpac(Request $request): bool
+    {
+        $user = $request->user();
+
+        return $user && $user->levelValue() >= 2;
+    }
+}

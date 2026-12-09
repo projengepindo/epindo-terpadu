@@ -1,0 +1,323 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Kpi;
+use App\Models\KpiActual;
+use App\Models\KpiPeriod;
+use App\Models\KpiTarget;
+use App\Models\MasterLineMetric;
+use App\Models\OpacCostDown;
+use App\Models\OpacFiveSAudit;
+use App\Models\OpacItem;
+use App\Models\OpacPlan;
+use App\Models\OpacSafetyRecord;
+use App\Models\OpacSuggestion;
+use App\Models\PartReturn;
+use App\Models\SuratJalan;
+use Illuminate\Support\Collection;
+
+/**
+ * Membangun matriks Laporan OPAC berdasarkan Target KPI masing-masing bagian
+ * (Divisi, Departemen, atau Line Produksi) dengan pencapaian (Aktual) yang
+ * diambil otomatis dari data sistem ERP serta data input/upload manual.
+ */
+class OpacReportService
+{
+    public function __construct(
+        private readonly ?KpiScoringService $scoring = null,
+    ) {}
+
+    public function build(int $year, ?int $divisionId, ?int $departmentId, ?int $productionLineId = null): array
+    {
+        $scoring = $this->scoring ?? app(KpiScoringService::class);
+        $kpis = Kpi::with(['department.division', 'productionLine'])
+            ->when($productionLineId, fn ($q) => $q->where('production_line_id', $productionLineId))
+            ->when($departmentId, fn ($q) => $q->where('department_id', $departmentId))
+            ->when(! $departmentId && $divisionId, fn ($q) => $q->whereHas('department', fn ($d) => $d->where('division_id', $divisionId)))
+            ->active()
+            ->orderBy('department_id')
+            ->orderBy('sort_order')
+            ->orderBy('code')
+            ->get();
+
+        $currPeriods = KpiPeriod::where('year', $year)->get()->keyBy('month');
+        $prevPeriods = KpiPeriod::where('year', $year - 1)->get()->keyBy('month');
+
+        $targets = KpiTarget::whereIn('kpi_id', $kpis->pluck('id'))
+            ->whereIn('kpi_period_id', $currPeriods->pluck('id'))
+            ->get()
+            ->groupBy('kpi_id');
+
+        $currActuals = KpiActual::whereIn('kpi_id', $kpis->pluck('id'))
+            ->whereIn('kpi_period_id', $currPeriods->pluck('id'))
+            ->get()
+            ->groupBy('kpi_id');
+
+        $prevActuals = KpiActual::whereIn('kpi_id', $kpis->pluck('id'))
+            ->whereIn('kpi_period_id', $prevPeriods->pluck('id'))
+            ->get()
+            ->groupBy('kpi_id');
+
+        $erpIndex = $this->buildErpIndex($year);
+        $prevErpIndex = $this->buildErpIndex($year - 1);
+
+        // Normalisasi bobot secara proporsional agar total bobot 1 unit/department/divisi = 100%
+        $effectiveWeights = $this->normalizeWeights($kpis);
+
+        $rows = $kpis->map(function (Kpi $kpi) use ($currPeriods, $targets, $currActuals, $prevActuals, $erpIndex, $prevErpIndex, $scoring, $effectiveWeights) {
+            $effWeight = $effectiveWeights[$kpi->id] ?? 0.0;
+            $tByP = ($targets->get($kpi->id) ?? collect())->keyBy('kpi_period_id');
+            $aByP = ($currActuals->get($kpi->id) ?? collect())->keyBy('kpi_period_id');
+            $prevList = $prevActuals->get($kpi->id) ?? collect();
+
+            $months = [];
+            $actualVals = [];
+            $hasErpHit = false;
+
+            for ($m = 1; $m <= 12; $m++) {
+                $p = $currPeriods->get($m);
+                $tVal = $p ? $tByP->get($p->id)?->target_value : null;
+                $targetNum = $tVal !== null ? (float) $tVal : ($kpi->default_target !== null ? (float) $kpi->default_target : null);
+
+                // Prioritas: data ERP otomatis untuk KPI ERP (atau KpiActual jika sudah diisi/diupload manual)
+                $erpVal = $this->resolveErpMonthValue($kpi, $m, $erpIndex);
+                $manualVal = $p ? $aByP->get($p->id)?->actual_value : null;
+
+                $actualNum = $manualVal !== null ? (float) $manualVal : $erpVal;
+                $fromErp = $manualVal === null && $erpVal !== null;
+                if ($fromErp) {
+                    $hasErpHit = true;
+                }
+                if ($actualNum !== null) {
+                    $actualVals[] = $actualNum;
+                }
+
+                $ach = $scoring->achievement($kpi, $targetNum, $actualNum);
+                $capPercent = $kpi->cap_percent !== null
+                    ? (float) $kpi->cap_percent
+                    : (float) config('kpi.default_cap_percent', 120);
+                $score = $ach === null ? null : round($effWeight * min($ach, $capPercent / 100), 2);
+
+                $months[$m] = [
+                    'target' => $targetNum,
+                    'actual' => $actualNum,
+                    'manual_actual' => $manualVal !== null ? (float) $manualVal : null,
+                    'erp_actual' => $erpVal,
+                    'from_erp' => $fromErp,
+                    'miss' => $this->isMissed($kpi->polarity->value ?? 'max', $targetNum, $actualNum),
+                    'achievement_pct' => $ach !== null ? round($ach * 100, 2) : null,
+                    'score' => $score,
+                ];
+            }
+
+            $prevVals = [];
+            for ($m = 1; $m <= 12; $m++) {
+                $ev = $this->resolveErpMonthValue($kpi, $m, $prevErpIndex);
+                if ($ev !== null) {
+                    $prevVals[] = $ev;
+                }
+            }
+            $prevAvg = $prevList->isNotEmpty()
+                ? (float) $prevList->avg('actual_value')
+                : (count($prevVals) ? round(array_sum($prevVals) / count($prevVals), 2) : null);
+            $currAvg = count($actualVals) ? round(array_sum($actualVals) / count($actualVals), 2) : null;
+
+            $isErp = $kpi->data_source === 'erp' || $hasErpHit;
+
+            return [
+                'kpi' => $kpi,
+                'weight' => $effWeight,
+                'raw_weight' => (float) $kpi->weight,
+                'source_mode' => $isErp ? 'erp' : 'manual',
+                'source_label' => $isErp ? 'ERP Sistem' : 'Manual / Upload',
+                'prev_year_val' => $prevAvg,
+                'curr_year_val' => $currAvg,
+                'months' => $months,
+            ];
+        });
+
+        $monthlyTotalScores = [];
+        $nonNullMonthTotals = [];
+        for ($m = 1; $m <= 12; $m++) {
+            $hasAny = false;
+            $sum = 0.0;
+            foreach ($rows as $r) {
+                $sc = $r['months'][$m]['score'] ?? null;
+                if ($sc !== null) {
+                    $hasAny = true;
+                    $sum += (float) $sc;
+                }
+            }
+            $monthlyTotalScores[$m] = $hasAny ? round($sum, 2) : null;
+            if ($hasAny) {
+                $nonNullMonthTotals[] = $monthlyTotalScores[$m];
+            }
+        }
+
+        return [
+            'rows' => $rows,
+            'total_weight' => round((float) $rows->sum('weight'), 2),
+            'monthly_total_scores' => $monthlyTotalScores,
+            'avg_total_score' => count($nonNullMonthTotals) ? round(array_sum($nonNullMonthTotals) / count($nonNullMonthTotals), 2) : null,
+            'erp_count' => $rows->where('source_mode', 'erp')->count(),
+            'manual_count' => $rows->where('source_mode', 'manual')->count(),
+        ];
+    }
+
+    private function buildErpIndex(int $year): array
+    {
+        $metrics = MasterLineMetric::where('year', $year)->get()->groupBy('month');
+        $plan = OpacPlan::where('year', $year)->first();
+
+        $ngByLineMonth = [];
+        $prodByLineMonth = [];
+        if ($plan) {
+            foreach (OpacItem::where('opac_plan_id', $plan->id)->whereIn('section_code', ['ng_internal', 'productivity'])->whereNotNull('production_line')->get() as $item) {
+                $ln = strtoupper((string) $item->production_line);
+                if ($item->section_code === 'ng_internal') {
+                    $ngByLineMonth[$ln] = $item->monthly_actuals ?? [];
+                } else {
+                    $prodByLineMonth[$ln] = $item->monthly_actuals ?? [];
+                }
+            }
+        }
+
+        $fiveS = OpacFiveSAudit::when($plan, fn ($q) => $q->where('opac_plan_id', $plan->id))->get()->groupBy('month');
+        $safety = OpacSafetyRecord::when($plan, fn ($q) => $q->where('opac_plan_id', $plan->id))->get()->groupBy('month');
+        $suggestions = OpacSuggestion::when($plan, fn ($q) => $q->where('opac_plan_id', $plan->id))->get()->groupBy('month');
+        $costDowns = OpacCostDown::when($plan, fn ($q) => $q->where('opac_plan_id', $plan->id))->get()->groupBy('month');
+
+        // ERP Return Part (Rework Rate) per bulan
+        $returnsByMonth = PartReturn::whereYear('return_date', $year)
+            ->get()
+            ->groupBy(fn ($r) => (int) date('n', strtotime((string) $r->return_date)));
+        $sjByMonth = SuratJalan::whereYear('date', $year)
+            ->get()
+            ->groupBy(fn ($s) => (int) date('n', strtotime((string) $s->date)));
+
+        return compact('metrics', 'ngByLineMonth', 'prodByLineMonth', 'fiveS', 'safety', 'suggestions', 'costDowns', 'returnsByMonth', 'sjByMonth');
+    }
+
+    private function resolveErpMonthValue(Kpi $kpi, int $month, array $idx): ?float
+    {
+        $code = strtoupper($kpi->code);
+        $lineCode = $kpi->productionLine ? strtoupper($kpi->productionLine->code) : null;
+        /** @var Collection $monthMetrics */
+        $monthMetrics = $idx['metrics']->get($month) ?? collect();
+        $lineMetric = $lineCode ? $monthMetrics->firstWhere('line', $lineCode) : null;
+
+        // KPI per-line Produksi
+        if ($lineCode) {
+            if (str_starts_with($code, 'PRD-')) {
+                $v = $lineMetric?->realisasi_dmh;
+                if ($v !== null && (float) $v > 0) {
+                    return round((float) $v, 2);
+                }
+                $ov = $idx['prodByLineMonth'][$lineCode][(string) $month] ?? null;
+
+                return $ov !== null ? (float) $ov : null;
+            }
+            if (str_starts_with($code, 'NG-')) {
+                $ov = $idx['ngByLineMonth'][$lineCode][(string) $month] ?? null;
+
+                return $ov !== null ? (float) $ov : null;
+            }
+            if (str_starts_with($code, 'QCPC-')) {
+                return $lineMetric?->qcpc_overall_pct !== null ? round((float) $lineMetric->qcpc_overall_pct, 2) : null;
+            }
+            if (str_starts_with($code, 'OEE-') && $lineMetric) {
+                $jk = max(1.0, (float) $lineMetric->jam_kerja_hours);
+                $avail = max(0.0, min(100.0, (($jk - (float) $lineMetric->mtc_downtime_hours) / $jk) * 100.0));
+                $perf = $lineMetric->forecast_dmh > 0
+                    ? min(100.0, ((float) $lineMetric->realisasi_dmh / (float) $lineMetric->forecast_dmh) * 100.0)
+                    : 85.0;
+                $ng = (float) ($idx['ngByLineMonth'][$lineCode][(string) $month] ?? 1.0);
+                $qual = max(0.0, 100.0 - $ng);
+
+                return round(($avail / 100) * ($perf / 100) * ($qual / 100) * 100, 1);
+            }
+            if (str_starts_with($code, '5S-')) {
+                $rows = ($idx['fiveS']->get($month) ?? collect())->where('line', $lineCode);
+
+                return $rows->isNotEmpty() ? round((float) $rows->avg('score'), 1) : null;
+            }
+            if (str_starts_with($code, 'SS-')) {
+                $rows = ($idx['suggestions']->get($month) ?? collect())->where('line', $lineCode);
+
+                return $rows->isNotEmpty() ? (float) $rows->count() : null;
+            }
+        }
+
+        // KPI agregat Departemen Produksi
+        return match ($code) {
+            'PRD-01' => $monthMetrics->isNotEmpty() ? round((float) $monthMetrics->avg(function ($m) {
+                $jk = max(1.0, (float) $m->jam_kerja_hours);
+                $a = max(0.0, min(100.0, (($jk - (float) $m->mtc_downtime_hours) / $jk) * 100.0));
+                $p = $m->forecast_dmh > 0 ? min(100.0, ((float) $m->realisasi_dmh / (float) $m->forecast_dmh) * 100.0) : 85.0;
+
+                return ($a / 100) * ($p / 100) * 0.98 * 100;
+            }), 1) : null,
+            'PRD-04' => (function () use ($idx, $month) {
+                $retDm2 = (float) ($idx['returnsByMonth']->get($month) ?? collect())->sum('quantity_dm2');
+                $sjDm2 = (float) ($idx['sjByMonth']->get($month) ?? collect())->sum('quantity_dm2');
+
+                return $sjDm2 > 0 ? round(($retDm2 / $sjDm2) * 100, 2) : null;
+            })(),
+            'PRD-05' => $monthMetrics->isNotEmpty() ? round((float) $monthMetrics->avg('qcpc_overall_pct'), 1) : null,
+            'PRD-06' => (function () use ($monthMetrics, $kpi) {
+                // Rasio konsumsi chemical actual vs standard berdasarkan kepatuhan chemical ERP
+                $chemPct = $monthMetrics->isNotEmpty() ? (float) $monthMetrics->avg('qcpc_chem_pct') : 0.0;
+                $std = (float) ($kpi->default_target ?: 0.85);
+
+                return $chemPct > 0 ? round($std * (100.0 / max(50.0, $chemPct)), 2) : null;
+            })(),
+            'PRD-07' => $monthMetrics->isNotEmpty() ? round((float) $monthMetrics->avg(fn ($m) => $m->forecast_dmh > 0 ? ($m->realisasi_dmh / $m->forecast_dmh) * 100 : 0), 1) : null,
+            'PRD-08' => ($idx['fiveS']->get($month) ?? collect())->isNotEmpty() ? round((float) $idx['fiveS']->get($month)->avg('score'), 1) : null,
+            'PRD-09' => ($idx['safety']->get($month) ?? collect())->isNotEmpty() ? round((float) $idx['safety']->get($month)->avg('compliance_pct'), 1) : null,
+            'PRD-10' => ($idx['suggestions']->get($month) ?? collect())->isNotEmpty() ? (float) $idx['suggestions']->get($month)->count() : null,
+            default => null,
+        };
+    }
+
+    private function normalizeWeights(Collection $kpis): array
+    {
+        if ($kpis->isEmpty()) {
+            return [];
+        }
+
+        $rawTotal = (float) $kpis->sum(fn (Kpi $k) => max(0.0, (float) $k->weight));
+        $weights = [];
+
+        if ($rawTotal > 0.0) {
+            foreach ($kpis as $k) {
+                $w = max(0.0, (float) $k->weight);
+                $weights[$k->id] = round(($w / $rawTotal) * 100.0, 2);
+            }
+        } else {
+            $equal = round(100.0 / $kpis->count(), 2);
+            foreach ($kpis as $k) {
+                $weights[$k->id] = $equal;
+            }
+        }
+
+        $diff = round(100.0 - array_sum($weights), 2);
+        if ($diff !== 0.0) {
+            $maxId = array_keys($weights, max($weights))[0] ?? null;
+            if ($maxId !== null) {
+                $weights[$maxId] = round($weights[$maxId] + $diff, 2);
+            }
+        }
+
+        return $weights;
+    }
+
+    private function isMissed(string $polarity, ?float $target, ?float $actual): bool
+    {
+        if ($target === null || $actual === null) {
+            return false;
+        }
+
+        return $polarity === 'min' ? $actual > $target : $actual < $target;
+    }
+}

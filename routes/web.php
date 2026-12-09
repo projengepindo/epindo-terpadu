@@ -1,0 +1,541 @@
+<?php
+
+use App\Http\Controllers\ActualController;
+use App\Http\Controllers\Api\ApiController;
+use App\Http\Controllers\Api\EpiChatController;
+use App\Http\Controllers\Api\EpindoTableApiController;
+use App\Http\Controllers\ApprovalController;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DepartmentController;
+use App\Http\Controllers\DigitalSignatureController;
+use App\Http\Controllers\DivisionController;
+use App\Http\Controllers\DivisionDashboardController;
+use App\Http\Controllers\DivisionPerformanceController;
+use App\Http\Controllers\GuideController;
+use App\Http\Controllers\HrdController;
+use App\Http\Controllers\ImportDummyController;
+use App\Http\Controllers\IncomingController;
+use App\Http\Controllers\IntegrationController;
+use App\Http\Controllers\KpiController;
+use App\Http\Controllers\KpiTargetController;
+use App\Http\Controllers\LineLoadingController;
+use App\Http\Controllers\LineWorkspaceController;
+use App\Http\Controllers\ManagerPortalController;
+use App\Http\Controllers\MarketingController;
+use App\Http\Controllers\MarketingCsoController;
+use App\Http\Controllers\MeetingAuditController;
+use App\Http\Controllers\OpacController;
+use App\Http\Controllers\OpacKpiController;
+use App\Http\Controllers\PeriodController;
+use App\Http\Controllers\PreventiveMaintenanceController;
+use App\Http\Controllers\ProcurementController;
+use App\Http\Controllers\ProgressController;
+use App\Http\Controllers\ReportController;
+use App\Http\Controllers\RescheduleController;
+use App\Http\Controllers\SalesTargetController;
+use App\Http\Controllers\SparepartController;
+use App\Http\Controllers\SuratPermintaanPerbaikanController;
+use App\Http\Controllers\UserAuditController;
+use App\Http\Controllers\UserController;
+use App\Http\Controllers\UtilityController;
+use App\Http\Middleware\AllowSessionOrApiKey;
+use Illuminate\Support\Facades\Route;
+
+/*
+|--------------------------------------------------------------------------
+| REST API ERP v1 (Session Auth OR External X-API-Key / Bearer Token)
+|--------------------------------------------------------------------------
+| Dipertahankan untuk kompatibilitas integrasi eksternal (Power BI, dsb).
+| Aplikasi KPI kini membaca data ERP secara langsung tanpa HTTP.
+*/
+Route::prefix('api/v1/epindo')
+    ->name('api.v1.epindo.')
+    ->middleware(AllowSessionOrApiKey::class)
+    ->group(function () {
+        Route::get('/catalog', [EpindoTableApiController::class, 'catalog'])->name('catalog');
+        Route::get('/forecast-hours', [EpindoTableApiController::class, 'forecastHours'])->name('forecast-hours');
+        Route::get('/customer-incoming', [EpindoTableApiController::class, 'customerIncoming'])->name('customer-incoming');
+        Route::get('/production-capacity', [EpindoTableApiController::class, 'productionCapacity'])->name('production-capacity');
+        Route::get('/jig-availability', [EpindoTableApiController::class, 'jigAvailability'])->name('jig-availability');
+        Route::get('/manpower', [EpindoTableApiController::class, 'manpower'])->name('manpower');
+        Route::get('/maintenance-downtime', [EpindoTableApiController::class, 'maintenanceDowntime'])->name('maintenance-downtime');
+        Route::get('/quality-ng', [EpindoTableApiController::class, 'qualityNg'])->name('quality-ng');
+        Route::get('/qcpc-chemical', [EpindoTableApiController::class, 'qcpcChemical'])->name('qcpc-chemical');
+        Route::get('/qcpc-parameters', [EpindoTableApiController::class, 'qcpcParameters'])->name('qcpc-parameters');
+        Route::get('/oee-analytics', [EpindoTableApiController::class, 'oeeAnalytics'])->name('oee-analytics');
+        Route::post('/epi-chat', [EpiChatController::class, 'ask'])->name('epi-chat.ask');
+        Route::post('/epi-chat/tts', [EpiChatController::class, 'tts'])->name('epi-chat.tts');
+
+    });
+
+// Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+/*
+|----------------------------------------------------------------------
+| API V1 LENGKAP — Semua Fungsi Aplikasi
+|----------------------------------------------------------------------
+| Autentikasi, Operator, KPI, Sales Target, Surat Permintaan Perbaikan,
+| Master Data, Dashboard & Report.
+*/
+Route::prefix('api/v1/auth')->name('api.auth.')->group(function () {
+    Route::post('/login', [ApiController::class, 'login'])->name('login');
+    Route::post('/logout', [ApiController::class, 'logout'])->name('logout');
+    Route::get('/me', [ApiController::class, 'me'])->name('me');
+
+});
+
+// Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+Route::prefix('api/v1/kpi')->name('api.kpi.')->group(function () {
+    Route::get('/periods', [ApiController::class, 'kpiPeriods'])->name('periods');
+    Route::get('/kpis', [ApiController::class, 'kpis'])->name('kpis');
+    Route::get('/actuals', [ApiController::class, 'kpiActuals'])->name('actuals');
+    Route::post('/actuals', [ApiController::class, 'kpiActualStore'])->name('actuals.store');
+    Route::get('/targets', [ApiController::class, 'kpiTargets'])->name('targets');
+
+});
+
+// Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+Route::prefix('api/v1/sales-target')->name('api.sales.')->group(function () {
+    Route::get('/', [ApiController::class, 'salesTargets'])->name('index');
+    Route::post('/', [ApiController::class, 'salesTargetStore'])->name('store');
+
+});
+
+// Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+Route::prefix('api/v1/surat-perintaan-perbaikan')->name('api.spp.')->group(function () {
+    Route::get('/', [ApiController::class, 'suratPermintaanPerbaikan'])->name('index');
+    Route::post('/', [ApiController::class, 'suratPermintaanPerbaikanStore'])->name('store');
+    Route::get('/{id}', [ApiController::class, 'suratPermintaanPerbaikanShow'])->whereNumber('id')->name('show');
+
+});
+
+// Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+Route::prefix('api/v1/master')->name('api.master.')->group(function () {
+    Route::get('/departments', [ApiController::class, 'departments'])->name('departments');
+    Route::get('/divisions', [ApiController::class, 'divisions'])->name('divisions');
+    Route::get('/users', [ApiController::class, 'users'])->name('users');
+
+});
+
+// Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+Route::prefix('api/v1/report')->name('api.report.')->group(function () {
+    Route::get('/dashboard', [ApiController::class, 'dashboardSummary'])->name('dashboard');
+    Route::get('/kpi', [ApiController::class, 'kpiReport'])->name('kpi');
+
+});
+
+// Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+/*
+|--------------------------------------------------------------------------
+| Autentikasi tunggal (KPI + ERP)
+|--------------------------------------------------------------------------
+*/
+Route::middleware('guest')->group(function () {
+    Route::get('/login', [AuthController::class, 'create'])->name('login');
+    Route::post('/login', [AuthController::class, 'store'])->middleware('throttle:10,1')->name('login.store');
+    // Alias kompatibilitas untuk form login gaya ERP lama.
+    Route::post('/login/attempt', [AuthController::class, 'store'])->middleware('throttle:10,1')->name('login.attempt');
+
+});
+
+// Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+Route::post('/logout', [AuthController::class, 'destroy'])
+    ->middleware('auth')
+    ->name('logout');
+
+// Beranda gabungan: dashboard KPI sebagai ringkasan eksekutif.
+// Diletakkan di luar middleware auth agar tamu tetap diarahkan ke dashboard
+// (yang kemudian meneruskan ke halaman login).
+Route::get('/', fn () => redirect()->route('dashboard'))->name('home');
+
+Route::middleware('auth')->group(function () {
+    Route::post('/demo/switch-user', [AuthController::class, 'demoSwitch'])->name('demo.switch-user');
+    Route::post('/system/sim-date', [AuthController::class, 'setSimulationDate'])->name('system.sim-date');
+
+    // CBD Calculator & Form Penawaran (kalkulasi harga jasa electroplating).
+    Route::view('/cbd', 'cbd.index')->name('cbd.index');
+
+    /*
+    |----------------------------------------------------------------------
+    | DASHBOARD PERFORMA KEUANGAN DIVISI (Untung/Rugi)
+    |----------------------------------------------------------------------
+    | Hanya Kepala Divisi, Manajemen, dan Super Admin yang dapat mengakses.
+    */
+    Route::get('/division-performance', [DivisionPerformanceController::class, 'index'])->name('division-performance');
+
+    /*
+    |----------------------------------------------------------------------
+    | MODUL ERP — SPP / ISO 9001 / OPAC / Line / Loading
+    |----------------------------------------------------------------------
+    */
+
+    // Portal Manager Home SPV (URL ERP dipertahankan persis).
+    Route::get('/manager/m/home_spv', [ManagerPortalController::class, 'homeSpv'])->name('manager.home-spv');
+    Route::get('/portal-manager', [ManagerPortalController::class, 'homeSpv'])->name('manager.portal');
+
+    // Workspace Line Produksi.
+    Route::get('/home/{line}', [LineWorkspaceController::class, 'show'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('line.home');
+    Route::get('/home/{line}/material-trace/{part}', [LineWorkspaceController::class, 'materialTrace'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->where('part', '[A-Za-z0-9\-_]+')
+        ->name('line.material.trace');
+    Route::get('/home/{line}/lab-chart', [LineWorkspaceController::class, 'labChart'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('line.lab.chart');
+    Route::post('/home/{line}/checksheet', [LineWorkspaceController::class, 'storeChecksheet'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('line.checksheet.store');
+
+    // Loading Shift Workflow (semua 6 line).
+    Route::get('/supervisor/cari/loading_{line}', [LineLoadingController::class, 'shifts'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('loading.shifts');
+    Route::get('/supervisor_{line}/detail/all_item', [LineLoadingController::class, 'allItems'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('loading.shift.items');
+    Route::get('/supervisor_{line}/detail/export', [LineLoadingController::class, 'exportItems'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('loading.shift.export');
+    Route::get('/supervisor_{line}/{shift}', [LineLoadingController::class, 'showShift'])
+        ->where(['line' => '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)', 'shift' => '[0-9]+'])
+        ->name('loading.shift.show');
+    Route::post('/supervisor_{line}/{shift}/notes', [LineLoadingController::class, 'updateNotes'])
+        ->where(['line' => '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)', 'shift' => '[0-9]+'])
+        ->name('loading.shift.notes');
+    Route::post('/supervisor_{line}/{shift}/items', [LineLoadingController::class, 'storeItem'])
+        ->where(['line' => '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)', 'shift' => '[0-9]+'])
+        ->name('loading.shift.items.store');
+
+    /*
+    |----------------------------------------------------------------------
+    | PREVENTIVE MAINTENANCE (PM)
+    |----------------------------------------------------------------------
+    | Master mesin, rencana/jadwal PM, dan input hasil eksekusi PM.
+    | Rekap % PM completion menjadi sumber KPI MNT-01.
+    */
+    Route::prefix('preventive-maintenance')->name('preventive-maintenance.')->group(function () {
+        Route::get('/', [PreventiveMaintenanceController::class, 'index'])->name('index');
+        Route::get('/print', [PreventiveMaintenanceController::class, 'print'])->name('print');
+        Route::get('/master-schedule-print', [PreventiveMaintenanceController::class, 'printMasterSchedule'])->name('master-schedule-print');
+        Route::post('/executions', [PreventiveMaintenanceController::class, 'storeExecution'])->name('executions.store');
+        Route::post('/machines', [PreventiveMaintenanceController::class, 'storeMachine'])->name('machines.store');
+        Route::post('/plans', [PreventiveMaintenanceController::class, 'storePlan'])->name('plans.store');
+        Route::delete('/plans/{plan}', [PreventiveMaintenanceController::class, 'destroyPlan'])->name('plans.destroy');
+        Route::post('/kpi-sync', [PreventiveMaintenanceController::class, 'syncKpi'])->name('kpi-sync');
+        Route::post('/sync-erp', [PreventiveMaintenanceController::class, 'syncFromErp'])->name('sync-erp');
+
+    });
+
+    // Manajemen Sparepart Mesin (Master, Stok Masuk/Keluar, Kartu Stok, Integrasi SPP).
+    Route::prefix('spareparts')->name('spareparts.')->group(function () {
+        Route::get('/', [SparepartController::class, 'index'])->name('index');
+        Route::post('/', [SparepartController::class, 'store'])->name('store');
+        Route::patch('/{sparepart}', [SparepartController::class, 'update'])->name('update');
+        Route::delete('/{sparepart}', [SparepartController::class, 'destroy'])->name('destroy');
+        Route::post('/{sparepart}/movements', [SparepartController::class, 'storeMovement'])->name('movements.store');
+        Route::post('/sync-machines', [SparepartController::class, 'syncMachinesFromErp'])->name('sync-machines');
+    });
+
+    // Manajemen Pengadaan Barang Non-Chemical (Budget -> PP -> Split/Merge PO -> Gudang -> User Cek -> Stok & Pemakaian).
+    Route::prefix('procurement')->name('procurement.')->group(function () {
+        Route::get('/', [ProcurementController::class, 'index'])->name('index');
+        Route::post('/budgets', [ProcurementController::class, 'storeBudget'])->name('budgets.store');
+        Route::post('/budgets/{budget}/sign', [ProcurementController::class, 'signBudget'])->name('budgets.sign');
+        Route::post('/pps', [ProcurementController::class, 'storePp'])->name('pps.store');
+        Route::post('/pos', [ProcurementController::class, 'storePo'])->name('pos.store');
+        Route::post('/pos/{po}/receipts', [ProcurementController::class, 'storeReceipt'])->name('receipts.store');
+        Route::post('/receipts/{receipt}/user-check', [ProcurementController::class, 'userCheckReceipt'])->name('receipts.user-check');
+        Route::post('/stocks/{stock}/usage', [ProcurementController::class, 'storeStockUsage'])->name('stocks.usage');
+        Route::post('/suppliers', [ProcurementController::class, 'storeSupplier'])->name('suppliers.store');
+        Route::post('/sync-erp', [ProcurementController::class, 'syncFromErp'])->name('sync-erp');
+    });
+
+    // Modul Incoming Customer, Subcont Buffing Loop, Check Card OK/NG/NG Material & SLA <= 1 Hari Kerja.
+    Route::prefix('incoming')->name('incoming.')->group(function () {
+        Route::get('/', [IncomingController::class, 'index'])->name('index');
+        Route::post('/', [IncomingController::class, 'store'])->name('store');
+        Route::post('/sync-erp', [IncomingController::class, 'syncFromErp'])->name('sync-erp');
+        Route::post('/{receipt}/verify', [IncomingController::class, 'verifyActual'])->name('verify');
+        Route::post('/{receipt}/send-buffing', [IncomingController::class, 'sendToBuffing'])->name('send-buffing');
+        Route::post('/{receipt}/return-buffing', [IncomingController::class, 'returnFromBuffing'])->name('return-buffing');
+        Route::post('/{receipt}/inspect-buffing', [IncomingController::class, 'inspectBuffing'])->name('inspect-buffing');
+        Route::post('/cards/{card}/loaded', [IncomingController::class, 'markCardLoaded'])->name('cards.loaded');
+    });
+
+    // Modul Marketing & CSO (Part Regular PO/Forecast, Kontrol CSO & Workflow New Part 6 Tahap a -> f).
+    Route::prefix('marketing-cso')->name('marketing-cso.')->group(function () {
+        Route::get('/', [MarketingCsoController::class, 'index'])->name('index');
+        Route::post('/sync-erp', [MarketingCsoController::class, 'syncFromErp'])->name('sync-erp');
+        Route::post('/new-parts', [MarketingCsoController::class, 'storeNewPart'])->name('new-parts.store');
+        Route::post('/new-parts/{newPart}/price', [MarketingCsoController::class, 'calculatePrice'])->name('new-parts.price');
+        Route::post('/new-parts/{newPart}/quotation', [MarketingCsoController::class, 'sendQuotation'])->name('new-parts.quotation');
+        Route::post('/new-parts/{newPart}/trial', [MarketingCsoController::class, 'recordTrial'])->name('new-parts.trial');
+        Route::post('/new-parts/{newPart}/approval', [MarketingCsoController::class, 'customerApproval'])->name('new-parts.approval');
+        Route::post('/new-parts/{newPart}/promote', [MarketingCsoController::class, 'promoteToRegular'])->name('new-parts.promote');
+    });
+
+    // Modul Utility (Air, Listrik, BBM) - Dashboard Biaya Utilitas Perusahaan.
+    Route::prefix('utility')->name('utility.')->group(function () {
+        Route::get('/', [UtilityController::class, 'index'])->name('index');
+    });
+
+    // Modul HRD & Karyawan (Live epindo_master: Karyawan, Absensi, Cuti/Izin/Lembur, Mutasi & Training).
+    Route::get('/hrd', [HrdController::class, 'index'])->name('hrd.index');
+
+    // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+    // Register SPP.
+    Route::get('/surat-perintaan-perbaikan', [SuratPermintaanPerbaikanController::class, 'index'])->name('surat-perintaan-perbaikan.index');
+    Route::get('/api/oee-daily-analytics', [SuratPermintaanPerbaikanController::class, 'oeeDailyAnalytics'])->name('oee.daily-analytics');
+
+    // Dashboard Keterlambatan / Machine Performance.
+    Route::get('/dashboard-keterlambatan', [SuratPermintaanPerbaikanController::class, 'dashboard'])->name('dashboard.delay');
+    Route::get('/dashboard-keterlambatan/mtbf-mttr', [SuratPermintaanPerbaikanController::class, 'mtbfTable'])->name('dashboard.mtbf-table');
+    Route::get('/dashboard-keterlambatan/sla', [SuratPermintaanPerbaikanController::class, 'slaTable'])->name('dashboard.sla-table');
+
+    // Ekspor Excel SPP.
+    Route::get('/export/excel', [SuratPermintaanPerbaikanController::class, 'exportExcel'])->name('export.excel');
+
+    // Repair Orders CRUD & Workflow.
+    Route::prefix('surat-perintaan-perbaikan')->name('surat-perintaan-perbaikan.')->group(function () {
+        Route::get('/baru', [SuratPermintaanPerbaikanController::class, 'create'])->name('create');
+        Route::post('/', [SuratPermintaanPerbaikanController::class, 'store'])->name('store');
+        Route::get('/{suratPermintaanPerbaikan}/detail', [SuratPermintaanPerbaikanController::class, 'edit'])->name('edit');
+        Route::put('/{suratPermintaanPerbaikan}', [SuratPermintaanPerbaikanController::class, 'update'])->name('update');
+        Route::delete('/{suratPermintaanPerbaikan}', [SuratPermintaanPerbaikanController::class, 'destroy'])->name('destroy');
+
+        Route::post('/{suratPermintaanPerbaikan}/sign', [SuratPermintaanPerbaikanController::class, 'sign'])->name('sign');
+        Route::post('/{suratPermintaanPerbaikan}/revision', [SuratPermintaanPerbaikanController::class, 'returnRevision'])->name('revision');
+        Route::patch('/{suratPermintaanPerbaikan}/commitment', [SuratPermintaanPerbaikanController::class, 'updateCommitment'])->name('commitment');
+        Route::delete('/{suratPermintaanPerbaikan}/photos/{photo}', [SuratPermintaanPerbaikanController::class, 'deletePhoto'])->name('photos.destroy');
+
+        Route::post('/{suratPermintaanPerbaikan}/reschedule', [RescheduleController::class, 'store'])->name('reschedule.store');
+        Route::post('/{suratPermintaanPerbaikan}/reschedule/decide', [RescheduleController::class, 'decide'])->name('reschedule.decide');
+
+        Route::get('/{suratPermintaanPerbaikan}/cetak', [SuratPermintaanPerbaikanController::class, 'printPreview'])->name('print');
+        Route::get('/{suratPermintaanPerbaikan}/pdf', [SuratPermintaanPerbaikanController::class, 'downloadPdf'])->name('pdf');
+
+    });
+
+    // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+    Route::get('/cetak-iso', [SuratPermintaanPerbaikanController::class, 'printIndex'])->name('print.index');
+
+    // Progress & BAST (Tab 4).
+    Route::get('/progress', [ProgressController::class, 'index'])->name('progress.index');
+    Route::prefix('progress/{repairOrder}')->name('progress.')->group(function () {
+        Route::get('/', [ProgressController::class, 'show'])->name('show');
+        Route::patch('/jobs', [ProgressController::class, 'updateJobs'])->name('jobs.update');
+        Route::patch('/execution', [ProgressController::class, 'updateExecution'])->name('execution.update');
+        Route::post('/spareparts', [ProgressController::class, 'storeSparepart'])->name('spareparts.store');
+        Route::delete('/spareparts/{sparepart}', [ProgressController::class, 'destroySparepart'])->name('spareparts.destroy');
+        Route::post('/workers/{slot}/sign', [ProgressController::class, 'signWorker'])->name('workers.sign');
+        Route::post('/handover/{slot}/sign', [ProgressController::class, 'signHandover'])->name('handover.sign');
+
+    });
+
+    // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+    // Users & Audit Trail ERP (Tab 6). Nama route dibedakan dari modul KPI.
+    Route::get('/users-audit', [UserAuditController::class, 'index'])->name('users-audit.index');
+    Route::post('/users-audit', [UserAuditController::class, 'store'])->name('users-audit.store');
+    Route::patch('/users-audit/{user}/toggle', [UserAuditController::class, 'toggleActive'])->name('users-audit.toggle');
+    Route::delete('/users-audit/{user}', [UserAuditController::class, 'destroy'])->name('users-audit.destroy');
+
+    // Panduan & SOP.
+    Route::get('/panduan', [GuideController::class, 'index'])->name('guide.index');
+
+    // OPAC (Form 5.6-1D) & Sistem KPI OPAC.
+    Route::prefix('opac')->name('opac.')->group(function () {
+        Route::get('/', [OpacController::class, 'index'])->name('index');
+        Route::post('/save-actuals', [OpacController::class, 'saveActuals'])->name('actuals.save');
+        Route::get('/template-csv', [OpacController::class, 'downloadTemplate'])->name('template.csv');
+        Route::post('/upload-actuals', [OpacController::class, 'uploadActuals'])->name('actuals.upload');
+        Route::patch('/{opacPlan}', [OpacController::class, 'updatePlan'])->name('plan.update');
+        Route::patch('/{opacPlan}/items/{opacItem}', [OpacController::class, 'updateItem'])->name('items.update');
+        Route::post('/{opacPlan}/bulk-month', [OpacController::class, 'bulkUpdateActuals'])->name('bulk-month');
+        Route::get('/{opacPlan}/pdf', [OpacController::class, 'downloadPdf'])->name('pdf');
+        Route::get('/{opacPlan}/excel', [OpacController::class, 'exportExcel'])->name('excel');
+
+        Route::get('/kpi-sync', [OpacKpiController::class, 'index'])->name('kpi.index');
+        Route::post('/{opacPlan}/sync-master', [OpacKpiController::class, 'syncMaster'])->name('kpi.sync-master');
+        Route::post('/{opacPlan}/cost-down', [OpacKpiController::class, 'storeCostDown'])->name('kpi.cost-down.store');
+        Route::delete('/{opacPlan}/cost-down/{costDown}', [OpacKpiController::class, 'destroyCostDown'])->name('kpi.cost-down.destroy');
+        Route::post('/{opacPlan}/five-s', [OpacKpiController::class, 'storeFiveS'])->name('kpi.five-s.store');
+        Route::delete('/{opacPlan}/five-s/{fiveS}', [OpacKpiController::class, 'destroyFiveS'])->name('kpi.five-s.destroy');
+        Route::post('/{opacPlan}/safety', [OpacKpiController::class, 'storeSafety'])->name('kpi.safety.store');
+        Route::delete('/{opacPlan}/safety/{safety}', [OpacKpiController::class, 'destroySafety'])->name('kpi.safety.destroy');
+        Route::post('/{opacPlan}/suggestions', [OpacKpiController::class, 'storeSuggestion'])->name('kpi.suggestions.store');
+        Route::delete('/{opacPlan}/suggestions/{suggestion}', [OpacKpiController::class, 'destroySuggestion'])->name('kpi.suggestions.destroy');
+
+    });
+
+    // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+    /*
+    |----------------------------------------------------------------------
+    | MODUL KPI
+    |----------------------------------------------------------------------
+    */
+
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/divisi/{division}/dashboard', [DivisionDashboardController::class, 'division'])->name('divisions.dashboard');
+    Route::get('/departemen/{department}/dashboard', [DivisionDashboardController::class, 'department'])->name('departments.dashboard');
+
+    Route::get('/actuals', [ActualController::class, 'index'])->name('actuals.index');
+    Route::post('/actuals', [ActualController::class, 'save'])->name('actuals.save');
+    Route::post('/actuals/submit', [ActualController::class, 'submitAll'])->name('actuals.submit');
+    Route::get('/actuals/template', [ActualController::class, 'template'])->name('actuals.template');
+    Route::post('/actuals/import', [ActualController::class, 'import'])->name('actuals.import');
+
+    Route::prefix('kpi-target')->name('kpi-target.')->group(function () {
+        Route::get('/', [KpiTargetController::class, 'index'])->name('index');
+        Route::post('/', [KpiTargetController::class, 'store'])->name('store');
+        Route::get('/print-opac', [KpiTargetController::class, 'printOpac'])->name('print-opac');
+        Route::get('/export/{year}', [KpiTargetController::class, 'exportExcel'])->name('export');
+
+    });
+
+    // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+    Route::get('/approvals', [ApprovalController::class, 'index'])->name('approvals.index');
+    Route::post('/approvals/bulk', [ApprovalController::class, 'bulkApprove'])->name('approvals.bulk');
+    Route::post('/approvals/{actual}/approve', [ApprovalController::class, 'approve'])->name('approvals.approve');
+    Route::post('/approvals/{actual}/reject', [ApprovalController::class, 'reject'])->name('approvals.reject');
+
+    Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+    Route::get('/reports/export', [ReportController::class, 'export'])->name('reports.export');
+    Route::get('/reports/export-pdf', [ReportController::class, 'exportPdf'])->name('reports.exportPdf');
+
+    /*
+    |----------------------------------------------------------------------
+    | Target Penjualan Bulanan (Sales Target) - Departemen Marketing
+    |----------------------------------------------------------------------
+    | Target penjualan ditetapkan di awal tahun dan dibagi ke masing-masing
+    | bulan sebagai acuan target KPI MKT-01 (Pertumbuhan Penjualan vs Target).
+    */
+    Route::get('/kpi/sales-target', [SalesTargetController::class, 'index'])->name('sales-target.index');
+    Route::post('/kpi/sales-target', [SalesTargetController::class, 'store'])->name('sales-target.store');
+    Route::put('/kpi/sales-target/{target}', [SalesTargetController::class, 'update'])->name('sales-target.update');
+    Route::post('/kpi/sales-target/distribute', [SalesTargetController::class, 'distribute'])->name('sales-target.distribute');
+
+    /*
+    |----------------------------------------------------------------------
+    | Modul Marketing EPINDO
+    |----------------------------------------------------------------------
+    | Menampilkan dashboard marketing: master customer, forecast achievement,
+    | dan target penjualan per periode.
+    */
+    Route::prefix('marketing')->name('marketing.')->group(function () {
+        // Dashboard Utama
+        Route::get('/', [MarketingController::class, 'index'])->name('index');
+
+        // Master Customer
+        Route::get('/customer', [MarketingController::class, 'customerIndex'])->name('customer.index');
+        Route::get('/customer/create', [MarketingController::class, 'customerCreate'])->name('customer.create');
+        Route::post('/customer', [MarketingController::class, 'customerStore'])->name('customer.store');
+        Route::get('/customer/{id}', [MarketingController::class, 'customerShow'])->name('customer.show');
+        Route::get('/customer/{id}/edit', [MarketingController::class, 'customerEdit'])->name('customer.edit');
+        Route::put('/customer/{id}', [MarketingController::class, 'customerUpdate'])->name('customer.update');
+        Route::delete('/customer/{id}', [MarketingController::class, 'customerDestroy'])->name('customer.destroy');
+
+        // Forecast Achievement
+        Route::get('/forecast', [MarketingController::class, 'forecastIndex'])->name('forecast.index');
+        Route::get('/forecast/create', [MarketingController::class, 'forecastCreate'])->name('forecast.create');
+        Route::post('/forecast', [MarketingController::class, 'forecastStore'])->name('forecast.store');
+    });
+
+    /*
+    |----------------------------------------------------------------------
+    | CSO Dashboard: Penelitian Performa Perusahaan (Sales vs Cost)
+    |----------------------------------------------------------------------
+    | Menampilkan ringkasan performa perusahaan bagi Chief Sales Officer:
+    # - Target vs Realisasi Sales
+    # - Forecast Achievement per Customer
+    # - KPI MNT-01 PM Completion
+    # - Net Financial Performance per Divisi
+    */
+    Route::get('/marketing/cso-dashboard', [MarketingController::class, 'csoDashboard'])
+        ->name('cso.dashboard');
+
+    Route::get('/marketing/karyawan', [MarketingController::class, 'karyawanTable'])
+        ->name('karyawan.table');
+
+    /*
+    |----------------------------------------------------------------------
+    | Master Data (read-only untuk Management & Kepala Divisi)
+    |----------------------------------------------------------------------
+    | Super admin tetap satu-satunya yang dapat menambah/mengubah/menghapus.
+    */
+    Route::middleware('role:super_admin,management,division_head')->group(function () {
+        Route::resource('divisions', DivisionController::class)->only('index');
+        Route::resource('departments', DepartmentController::class)->only('index');
+        Route::resource('kpis', KpiController::class)->only('index');
+        Route::resource('users', UserController::class)->only('index');
+
+        Route::get('/periods', [PeriodController::class, 'index'])->name('periods.index');
+
+    });
+
+    // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+
+    Route::middleware('role:super_admin')->group(function () {
+        Route::resource('divisions', DivisionController::class)->except('show', 'index');
+        Route::resource('departments', DepartmentController::class)->except('show', 'index');
+        Route::resource('kpis', KpiController::class)->except('show', 'index');
+        Route::resource('users', UserController::class)->except('show', 'index');
+
+        Route::post('/periods', [PeriodController::class, 'store'])->name('periods.store');
+        Route::put('/periods/{period}', [PeriodController::class, 'update'])->name('periods.update');
+        Route::post('/periods/{period}/generate-targets', [PeriodController::class, 'generateTargets'])->name('periods.generate');
+
+        Route::get('/integrations', [IntegrationController::class, 'index'])->name('integrations.index');
+        Route::post('/integrations', [IntegrationController::class, 'store'])->name('integrations.store');
+        Route::post('/integrations/erp/test', [IntegrationController::class, 'testErp'])->name('integrations.erp.test');
+        Route::post('/integrations/erp/sync', [IntegrationController::class, 'syncErp'])->name('integrations.erp.sync');
+        Route::put('/integrations/{integration}', [IntegrationController::class, 'update'])->name('integrations.update');
+        Route::post('/integrations/{integration}/rotate', [IntegrationController::class, 'rotateToken'])->name('integrations.rotate');
+        Route::delete('/integrations/{integration}', [IntegrationController::class, 'destroy'])->name('integrations.destroy');
+
+        /*
+        |----------------------------------------------------------------------
+        | Manajemen Data Dummy & Import Data Sesungguhnya
+        |----------------------------------------------------------------------
+        */
+        Route::get('/import-dummy', [ImportDummyController::class, 'index'])->name('import-dummy.index');
+        Route::post('/import-dummy/delete', [ImportDummyController::class, 'deleteDummy'])->name('import-dummy.delete');
+        Route::post('/import-dummy/import-real', [ImportDummyController::class, 'importReal'])->name('import-dummy.import-real');
+    });
+
+    // Minute of Meeting (MoM) & Audit ISO 9001, 14001, Customer
+    Route::prefix('meetings-audits')->name('meetings.')->group(function () {
+        Route::get('/', [MeetingAuditController::class, 'index'])->name('index');
+        Route::get('/create', [MeetingAuditController::class, 'create'])->name('create');
+        Route::post('/', [MeetingAuditController::class, 'store'])->name('store');
+        Route::get('/{meetingAudit}', [MeetingAuditController::class, 'show'])->name('show');
+        Route::post('/{meetingAudit}/action-items', [MeetingAuditController::class, 'storeActionItem'])->name('action-items.store');
+        Route::patch('/action-items/{actionItem}', [MeetingAuditController::class, 'updateActionItem'])->name('action-items.update');
+        Route::post('/notifications/{notification}/read', [MeetingAuditController::class, 'markNotificationRead'])->name('notifications.read');
+    });
+
+    // Tanda Tangan Digital terpusat untuk semua modul
+    Route::prefix('signatures')->name('signatures.')->group(function () {
+        Route::get('/', [DigitalSignatureController::class, 'index'])->name('index');
+        Route::post('/profile', [DigitalSignatureController::class, 'saveProfile'])->name('profile.save');
+        Route::post('/sign', [DigitalSignatureController::class, 'sign'])->name('sign');
+        Route::delete('/{signature}', [DigitalSignatureController::class, 'revoke'])->name('revoke');
+    });
+});
+
+// Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
+Route::get('/verify-signature/{hash?}', [DigitalSignatureController::class, 'verify'])->name('signatures.verify');

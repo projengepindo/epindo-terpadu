@@ -1,0 +1,24 @@
+<?php
+
+namespace Database\Seeders;
+
+use Illuminate\Database\Seeder;
+
+class DatabaseSeeder extends Seeder
+{
+    public function run(): void
+    {
+        $this->call([
+            // Struktur organisasi, katalog 109 KPI, produksi line, user KPI.
+            KpiMasterSeeder::class,
+            // Pemetaan KPI <-> sumber data ERP (API/local).
+            ErpMetricMappingSeeder::class,
+            // Data demo ERP: SPP/ISO 9001, OPAC, loading shift, user ERP.
+            ErpDemoSeeder::class,
+            // Periode KPI + realisasi demo (diperbarui oleh erp:sync).
+            DemoDataSeeder::class,
+            // Form operator Incoming s.d. Invoice (data dummy).
+            OperatorEntrySeeder::class,
+        ]);
+    }
+}

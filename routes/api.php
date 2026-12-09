@@ -1,0 +1,45 @@
+<?php
+
+use App\Http\Controllers\Api\AiIntegrationController;
+use App\Http\Controllers\Api\ApiController;
+use App\Http\Controllers\Api\IngestController;
+use App\Http\Middleware\AllowSessionOrApiKey;
+use Illuminate\Support\Facades\Route;
+
+Route::post('/ingest/{source}', [IngestController::class, 'store'])->name('api.ingest');
+
+Route::prefix('v1/erp')->name('erp.')->group(function () {
+    Route::post('/sync-now', [ApiController::class, 'erpSyncNow'])->name('sync-now');
+});
+
+/*
+|--------------------------------------------------------------------------
+| EPINDO AI Integration API v1 (OpenAPI 3.1, Tool-Calling & All Modules)
+|--------------------------------------------------------------------------
+*/
+Route::prefix('v1/ai')->name('api.v1.ai.')->group(function () {
+    // Schema discovery untuk AI (OpenAI, Gemini, LangChain, n8n)
+    Route::get('/openapi.json', [AiIntegrationController::class, 'openApiSpec'])->name('openapi');
+    Route::get('/tools', [AiIntegrationController::class, 'toolDefinitions'])->name('tools');
+
+    // Data & aksi terproteksi (Session atau X-API-Key / Bearer)
+    Route::middleware(AllowSessionOrApiKey::class)->group(function () {
+        Route::get('/context', [AiIntegrationController::class, 'context'])->name('context');
+        Route::post('/ask', [AiIntegrationController::class, 'ask'])->name('ask');
+
+        Route::get('/material-monitoring', [AiIntegrationController::class, 'materialMonitoring'])->name('material');
+        Route::get('/material-trace/{line}/{part}', [AiIntegrationController::class, 'materialTrace'])->name('material.trace');
+
+        Route::get('/opac', [AiIntegrationController::class, 'opac'])->name('opac');
+
+        Route::get('/kpi-targets', [AiIntegrationController::class, 'kpiTargets'])->name('kpi-targets');
+        Route::post('/kpi-targets', [AiIntegrationController::class, 'kpiTargetStore'])->name('kpi-targets.store');
+
+        Route::get('/meetings-audits', [AiIntegrationController::class, 'meetingsAudits'])->name('meetings');
+        Route::post('/meetings-audits', [AiIntegrationController::class, 'meetingAuditStore'])->name('meetings.store');
+        Route::patch('/meetings-audits/action-items/{actionItem}', [AiIntegrationController::class, 'actionItemUpdate'])->name('meetings.action-items.update');
+
+        Route::get('/signatures', [AiIntegrationController::class, 'signatures'])->name('signatures');
+        Route::get('/signatures/verify/{hash}', [AiIntegrationController::class, 'signatureVerify'])->name('signatures.verify');
+    });
+});

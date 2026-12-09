@@ -1,0 +1,1061 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Laporan Audit Teknis &amp; Peta Relasi Tabel — EPINDO ERP &amp; KPI</title>
+<style>
+  :root{
+    --navy:#0f2744; --navy2:#123a5c; --teal:#0f766e; --teal2:#14b8a6;
+    --ink:#1e293b; --muted:#64748b; --line:#cbd5e1; --soft:#f1f5f9;
+    --crit:#b91c1c; --high:#dc2626; --med:#d97706; --low:#0d9488; --ok:#15803d;
+  }
+  *{box-sizing:border-box;}
+  @page{size:A4; margin:12mm 13mm 14mm;}
+  html{-webkit-print-color-adjust:exact; print-color-adjust:exact;}
+  body{
+    margin:0; font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif;
+    color:var(--ink); font-size:10.5pt; line-height:1.55; background:#fff;
+  }
+  .page{position:relative; min-height:250mm;}
+  .section{page-break-before:always;}
+  .no-break{page-break-inside:avoid;}
+
+  /* ---------- Cover ---------- */
+  .cover{
+    min-height:265mm; display:flex; flex-direction:column; justify-content:space-between;
+    background:linear-gradient(145deg,#0b1f38 0%,#123a5c 52%,#0f766e 100%);
+    color:#fff; padding:26mm 20mm; border-radius:0;
+  }
+  .cover .eyebrow{font-size:9pt; letter-spacing:.28em; text-transform:uppercase; color:#99f6e4; font-weight:700;}
+  .cover h1{font-size:30pt; line-height:1.12; margin:10mm 0 4mm; font-weight:800; letter-spacing:-.01em;}
+  .cover h2{font-size:13pt; font-weight:400; color:#cbd5e1; margin:0 0 8mm; max-width:150mm;}
+  .cover .rule{width:46mm; height:4px; background:#14b8a6; border-radius:2px; margin:6mm 0;}
+  .cover .meta{display:grid; grid-template-columns:1fr 1fr; gap:4mm 10mm; font-size:10pt; max-width:170mm;}
+  .cover .meta .k{color:#94a3b8; font-size:8.5pt; text-transform:uppercase; letter-spacing:.08em;}
+  .cover .meta .v{font-weight:600; color:#f8fafc;}
+  .cover .foot{font-size:8.5pt; color:#cbd5e1; border-top:1px solid rgba(255,255,255,.25); padding-top:5mm;}
+  .badge-cover{display:inline-block; background:rgba(20,184,166,.18); border:1px solid #14b8a6; color:#99f6e4; padding:2mm 5mm; border-radius:999px; font-size:9pt; font-weight:700; letter-spacing:.06em;}
+
+  /* ---------- Headings ---------- */
+  h2.sec{font-size:17pt; color:var(--navy); margin:0 0 2mm; font-weight:800; letter-spacing:-.01em;}
+  .sec-num{display:inline-block; background:var(--teal); color:#fff; font-size:10pt; font-weight:800; padding:1mm 3mm; border-radius:6px; margin-right:3mm; vertical-align:middle;}
+  .sec-sub{color:var(--muted); font-size:9.5pt; margin:0 0 6mm; border-bottom:2px solid var(--soft); padding-bottom:4mm;}
+  h3{font-size:12pt; color:var(--navy2); margin:7mm 0 2mm; font-weight:700;}
+  h4{font-size:10.5pt; color:var(--teal); margin:5mm 0 1.5mm; font-weight:700;}
+  p{margin:0 0 3mm; text-align:justify;}
+  ul,ol{margin:0 0 3mm 5mm; padding:0;}
+  li{margin-bottom:1.4mm;}
+  strong{color:#0f2744;}
+  code{background:#eef2f7; border:1px solid #e2e8f0; border-radius:4px; padding:.4mm 1.4mm; font-family:Consolas,"Courier New",monospace; font-size:9pt; color:#0f2744;}
+
+  /* ---------- Cards / callouts ---------- */
+  .grid{display:grid; gap:4mm;}
+  .g2{grid-template-columns:1fr 1fr;}
+  .g3{grid-template-columns:1fr 1fr 1fr;}
+  .g4{grid-template-columns:1fr 1fr 1fr 1fr;}
+  .card{background:#fff; border:1px solid var(--line); border-radius:10px; padding:4mm 5mm; page-break-inside:avoid;}
+  .card.soft{background:var(--soft);}
+  .stat{background:#fff; border:1px solid var(--line); border-radius:10px; padding:4mm; text-align:center;}
+  .stat .num{font-size:21pt; font-weight:800; color:var(--navy); line-height:1;}
+  .stat .lbl{font-size:8.5pt; color:var(--muted); margin-top:1.5mm; text-transform:uppercase; letter-spacing:.05em;}
+  .callout{border-left:4px solid var(--teal); background:#f0fdfa; padding:3.5mm 5mm; border-radius:0 8px 8px 0; margin:3mm 0;}
+  .callout.warn{border-color:var(--med); background:#fffbeb;}
+  .callout.danger{border-color:var(--high); background:#fef2f2;}
+  .callout.info{border-color:#2563eb; background:#eff6ff;}
+  .callout p:last-child{margin-bottom:0;}
+
+  /* ---------- Tables ---------- */
+  table{width:100%; border-collapse:collapse; font-size:9pt; margin:2mm 0 4mm; page-break-inside:auto;}
+  thead{display:table-header-group;}
+  tr{page-break-inside:avoid;}
+  th{background:var(--navy2); color:#fff; text-align:left; padding:2.4mm 2.6mm; font-weight:700; font-size:8.6pt; border:1px solid #0b2e4a;}
+  td{padding:2.2mm 2.6mm; border:1px solid #e2e8f0; vertical-align:top;}
+  tbody tr:nth-child(even){background:#f8fafc;}
+  .tbl-tight td,.tbl-tight th{padding:1.7mm 2.2mm;}
+  .num-r{text-align:right; font-variant-numeric:tabular-nums;}
+  .mono{font-family:Consolas,"Courier New",monospace; font-size:8.4pt;}
+
+  /* ---------- Severity pills ---------- */
+  .pill{display:inline-block; padding:.6mm 2.4mm; border-radius:999px; font-size:7.8pt; font-weight:800; color:#fff; white-space:nowrap; letter-spacing:.02em;}
+  .p-crit{background:var(--crit);} .p-high{background:var(--high);} .p-med{background:var(--med);}
+  .p-low{background:var(--low);} .p-ok{background:var(--ok);} .p-info{background:#2563eb;}
+
+  /* ---------- Score bars ---------- */
+  .score-row{display:grid; grid-template-columns:52mm 1fr 14mm; align-items:center; gap:3mm; margin-bottom:2.6mm;}
+  .score-row .lab{font-size:9pt; font-weight:600;}
+  .bar{height:5mm; background:#e2e8f0; border-radius:999px; overflow:hidden;}
+  .bar > span{display:block; height:100%; border-radius:999px;}
+  .score-row .val{text-align:right; font-weight:800; font-size:9pt;}
+
+  /* ---------- ERD figures ---------- */
+  .figure{background:#fff; border:1px solid var(--line); border-radius:10px; padding:4mm; margin:3mm 0 6mm; page-break-inside:avoid;}
+  .figure .cap{font-size:8.5pt; color:var(--muted); margin-top:2mm; text-align:center;}
+  .figure .cap b{color:var(--navy);}
+  .figure svg{width:100%; height:auto; display:block;}
+  .legend{display:flex; flex-wrap:wrap; gap:4mm 7mm; font-size:8.5pt; color:var(--muted); margin:2mm 0 5mm;}
+  .legend span{display:inline-flex; align-items:center; gap:2mm;}
+  .legend i{display:inline-block; width:9mm; height:0; border-top:2px solid #64748b;}
+  .legend i.dash{border-top:2px dashed #64748b;}
+  .legend i.dot{width:3mm; height:3mm; border:0; border-radius:50%; background:var(--teal);}
+
+  /* ---------- Architecture / flow ---------- */
+  .flow{display:flex; flex-wrap:wrap; align-items:stretch; gap:2mm; margin:3mm 0;}
+  .flow .node{flex:1 1 0; min-width:26mm; background:#fff; border:1.5px solid var(--teal); border-radius:8px; padding:2.5mm; text-align:center; font-size:8pt; font-weight:700; color:var(--navy);}
+  .flow .node small{display:block; font-weight:400; color:var(--muted); font-size:7pt; margin-top:1mm;}
+  .flow .arrow{display:flex; align-items:center; color:var(--teal); font-weight:800; font-size:12pt;}
+  .layer{display:grid; grid-template-columns:34mm 1fr; gap:3mm; align-items:center; margin-bottom:2.5mm;}
+  .layer .tag{background:var(--navy2); color:#fff; border-radius:7px; padding:2.5mm; text-align:center; font-size:8.5pt; font-weight:700;}
+  .layer .body{background:var(--soft); border:1px solid var(--line); border-radius:7px; padding:2.5mm 3.5mm; font-size:8.8pt;}
+
+  /* ---------- TOC ---------- */
+  .toc{columns:2; column-gap:12mm; font-size:9.5pt;}
+  .toc a{color:var(--ink); text-decoration:none;}
+  .toc .item{display:flex; justify-content:space-between; gap:3mm; padding:1.4mm 0; border-bottom:1px dotted #cbd5e1; break-inside:avoid;}
+  .toc .item b{color:var(--navy);}
+
+  .small{font-size:8.5pt; color:var(--muted);}
+  .tag-inline{display:inline-block; background:#e0f2fe; color:#075985; border-radius:5px; padding:.4mm 2mm; font-size:8pt; font-weight:700; margin-right:1mm;}
+  .tag-inline.fk{background:#dbeafe; color:#1e40af;}
+  .tag-inline.pk{background:#fef3c7; color:#92400e;}
+  .kbd{font-family:Consolas,monospace; background:#0f2744; color:#e2e8f0; border-radius:4px; padding:.4mm 1.6mm; font-size:8pt;}
+  .divider{height:1px; background:var(--line); margin:5mm 0;}
+  .footer-note{font-size:8pt; color:var(--muted); border-top:1px solid var(--line); padding-top:2mm; margin-top:6mm;}
+</style>
+</head>
+<body>
+
+<!-- ================= COVER ================= -->
+<section class="cover">
+  <div>
+    <div class="eyebrow">Audit Teknis Independen · Dokumen Internal</div>
+    <div class="rule"></div>
+    <h1>Laporan Audit Program<br>&amp; Peta Hubungan Antar Tabel</h1>
+    <h2>EPINDO ERP &amp; KPI — platform terintegrasi ERP ISO 9001, OPAC/OEE, dan KPI untuk PT Elektroplating Superindo</h2>
+    <span class="badge-cover">STATUS: SIAP UAT · PERLU PERBAIKAN SEBELUM PRODUKSI</span>
+  </div>
+
+  <div class="meta">
+    <div><div class="k">Nama Sistem</div><div class="v">EPINDO ERP &amp; KPI</div></div>
+    <div><div class="k">Teknologi</div><div class="v">Laravel 13 · PHP 8.3+ · SQLite/MySQL</div></div>
+    <div><div class="k">Lingkup Audit</div><div class="v">Kode, Skema Database, Route, Keamanan, Pengujian</div></div>
+    <div><div class="k">Jumlah Tabel</div><div class="v">44 tabel (36 domain + 8 infrastruktur)</div></div>
+    <div><div class="k">Tanggal Audit</div><div class="v">6 Desember 2026</div></div>
+    <div><div class="k">Versi Dokumen</div><div class="v">1.0 — Final</div></div>
+    <div><div class="k">Disusun Oleh</div><div class="v">Tim Audit Teknis</div></div>
+    <div><div class="k">Klasifikasi</div><div class="v">Internal / Terbatas</div></div>
+  </div>
+
+  <div class="foot">
+    Dokumen ini merangkum hasil pemeriksaan statis terhadap basis kode, introspeksi skema database, inventaris route, dan eksekusi rangkaian pengujian.
+    Seluruh temuan disertai bukti, dampak, dan rekomendasi yang dapat ditindaklanjuti.
+  </div>
+</section>
+
+<!-- ================= TOC ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">i</span>Daftar Isi</h2>
+  <p class="sec-sub">Struktur laporan dari ringkasan eksekutif hingga lampiran teknis.</p>
+  <div class="toc">
+    <div class="item"><span><b>Ringkasan Eksekutif</b></span><span>01</span></div>
+    <div class="item"><span><b>1.</b> Lingkup, Tujuan &amp; Metodologi</span><span>02</span></div>
+    <div class="item"><span><b>2.</b> Profil Aplikasi &amp; Modul</span><span>03</span></div>
+    <div class="item"><span><b>3.</b> Arsitektur Sistem &amp; Alur Data</span><span>04</span></div>
+    <div class="item"><span><b>4.</b> Inventaris Database</span><span>05</span></div>
+    <div class="item"><span><b>5.</b> Peta Hubungan Antar Tabel (ERD)</span><span>06</span></div>
+    <div class="item"><span><b>6.</b> Kamus Data Tabel Utama</span><span>07</span></div>
+    <div class="item"><span><b>7.</b> Audit Keamanan &amp; Kontrol Akses</span><span>08</span></div>
+    <div class="item"><span><b>8.</b> Audit Integritas Data</span><span>09</span></div>
+    <div class="item"><span><b>9.</b> Kualitas Kode &amp; Pengujian</span><span>10</span></div>
+    <div class="item"><span><b>10.</b> Register Risiko &amp; Rekomendasi</span><span>11</span></div>
+    <div class="item"><span><b>11.</b> Kesimpulan</span><span>12</span></div>
+    <div class="item"><span><b>12.</b> Lampiran Teknis</span><span>13</span></div>
+  </div>
+
+  <div class="callout info" style="margin-top:8mm;">
+    <p><strong>Cara membaca laporan ini.</strong> Bagian 1–3 menjelaskan konteks dan arsitektur. Bagian 4–6 adalah inti teknis: daftar tabel, diagram relasi, dan kamus data. Bagian 7–10 memuat temuan audit beserta tingkat keparahan dan rekomendasi. Bagian 11–12 merangkum kesimpulan dan lampiran.</p>
+  </div>
+</section>
+
+<!-- ================= EXECUTIVE SUMMARY ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">00</span>Ringkasan Eksekutif</h2>
+  <p class="sec-sub">Gambaran singkat kondisi aplikasi, skor kesiapan, dan temuan paling penting.</p>
+
+  <p><strong>EPINDO ERP &amp; KPI</strong> adalah aplikasi web terpadu yang menggabungkan tiga kepentingan besar perusahaan jasa electroplating: <strong>ERP ISO 9001</strong> (organisasi, proses bisnis, perbaikan/repair order, OPAC), <strong>OPAC/OEE</strong> (produktivitas, NG, cost down, 5S, safety, suggestion system), dan <strong>KPI</strong> (target, realisasi, approval, laporan). Aplikasi dibangun di atas Laravel 13 dengan satu basis data, satu login, dan antarmuka berbahasa Indonesia.</p>
+
+  <p>Secara fungsional, aplikasi sudah <strong>matang untuk demo dan UAT</strong>: seluruh modul utama terpasang, 145 route terdaftar, 52 tampilan, 36 model, dan rangkaian pengujian <strong>56 tes / 259 assertion lulus tanpa kegagalan</strong>. Modul Form Operator terbaru (Incoming s.d. Invoice) telah menerapkan penguncian data dan jejak revisi dengan alasan perubahan — praktik yang sangat baik untuk tata kelola ISO.</p>
+
+  <p>Namun, audit menemukan beberapa <strong>risiko yang harus diselesaikan sebelum go-live produksi</strong>: urutan migrasi yang berpotensi gagal di MySQL, relasi model yang menunjuk kelas tidak ada, konfigurasi lingkungan yang masih mode lokal/demo, serta adanya dua model data paralel (tabel domain vs payload JSON operator) yang berpotensi menimbulkan duplikasi dan ketidakkonsistenan laporan.</p>
+
+  <div class="grid g4" style="margin:5mm 0;">
+    <div class="stat"><div class="num">44</div><div class="lbl">Tabel Database</div></div>
+    <div class="stat"><div class="num">58</div><div class="lbl">Relasi Foreign Key</div></div>
+    <div class="stat"><div class="num">145</div><div class="lbl">Route Terdaftar</div></div>
+    <div class="stat"><div class="num">56</div><div class="lbl">Tes Lulus (100%)</div></div>
+  </div>
+
+  <h3>Skor Kesiapan</h3>
+  <div class="score-row"><div class="lab">Fungsionalitas &amp; Kelengkapan</div><div class="bar"><span style="width:88%;background:#0f766e;"></span></div><div class="val">88</div></div>
+  <div class="score-row"><div class="lab">Keamanan &amp; Kontrol Akses</div><div class="bar"><span style="width:68%;background:#d97706;"></span></div><div class="val">68</div></div>
+  <div class="score-row"><div class="lab">Integritas Data &amp; Relasi</div><div class="bar"><span style="width:72%;background:#d97706;"></span></div><div class="val">72</div></div>
+  <div class="score-row"><div class="lab">Kualitas Kode</div><div class="bar"><span style="width:82%;background:#0f766e;"></span></div><div class="val">82</div></div>
+  <div class="score-row"><div class="lab">Pengujian</div><div class="bar"><span style="width:78%;background:#d97706;"></span></div><div class="val">78</div></div>
+  <div class="score-row"><div class="lab">Operasional &amp; Deployment</div><div class="bar"><span style="width:65%;background:#dc2626;"></span></div><div class="val">65</div></div>
+  <p class="small" style="text-align:right;">Skor kesiapan produksi keseluruhan: <strong style="font-size:12pt;color:#0f2744;">75 / 100 (B−)</strong></p>
+
+  <h3>Lima Temuan Paling Penting</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:12mm;">ID</th><th style="width:22mm;">Tingkat</th><th>Temuan</th><th style="width:34mm;">Dampak Utama</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">F-01</td><td><span class="pill p-high">TINGGI</span></td><td>Migrasi <code>surat_jalans</code> membuat FK ke <code>production_trials</code> yang baru dibuat dua migrasi setelahnya.</td><td>Migrasi gagal di MySQL/PostgreSQL.</td></tr>
+      <tr><td class="mono">F-02</td><td><span class="pill p-high">TINGGI</span></td><td>Relasi <code>Part::customer()</code> menunjuk <code>App\Models\Customer</code> yang tidak ada.</td><td>Error runtime saat relasi dipakai.</td></tr>
+      <tr><td class="mono">F-03</td><td><span class="pill p-high">TINGGI</span></td><td><code>.env</code> masih <code>APP_ENV=local</code>, <code>APP_DEBUG=true</code>, <code>APP_DEMO_MODE=true</code>.</td><td>Kebocoran stack trace &amp; akun demo.</td></tr>
+      <tr><td class="mono">F-04</td><td><span class="pill p-high">TINGGI</span></td><td>Dua model data paralel: tabel domain dan <code>operator_entries</code> berbasis JSON.</td><td>Duplikasi &amp; laporan tidak konsisten.</td></tr>
+      <tr><td class="mono">F-05</td><td><span class="pill p-med">SEDANG</span></td><td>Kode line disimpan sebagai string bebas di banyak tabel, tanpa FK ke <code>production_lines</code>.</td><td>Normalisasi PHC1/PHC rawan salah.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout warn">
+    <p><strong>Kesimpulan singkat.</strong> Aplikasi <strong>layak dilanjutkan ke UAT</strong> dan presentasi manajemen. Untuk produksi, selesaikan temuan F-01 s.d. F-04, matikan mode demo/debug, lalu lakukan uji migrasi bersih di MySQL serta uji integrasi dengan salinan database ERP.</p>
+  </div>
+</section>
+
+<!-- ================= 1. SCOPE ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">01</span>Lingkup, Tujuan &amp; Metodologi</h2>
+  <p class="sec-sub">Apa yang diperiksa, bagaimana caranya, dan batasan yang berlaku.</p>
+
+  <h3>1.1 Tujuan Audit</h3>
+  <ul>
+    <li>Menilai kelengkapan dan konsistensi fungsional aplikasi terhadap kebutuhan ERP + KPI EPINDO.</li>
+    <li>Memetakan seluruh tabel dan hubungan antar tabel (foreign key) secara akurat.</li>
+    <li>Mengidentifikasi risiko keamanan, integritas data, dan kesiapan produksi.</li>
+    <li>Memberikan rekomendasi prioritas yang dapat langsung ditindaklanjuti tim pengembang.</li>
+  </ul>
+
+  <h3>1.2 Ruang Lingkup</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:42mm;">Area</th><th>Yang Diperiksa</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Basis kode</strong></td><td>201 file PHP/Blade (±32.900 baris): controller, model, service, middleware, view, route, seeder, migration, test.</td></tr>
+      <tr><td><strong>Skema database</strong></td><td>44 tabel pada SQLite lokal, 57 foreign key, indeks, kolom JSON, dan constraint.</td></tr>
+      <tr><td><strong>Keamanan</strong></td><td>Autentikasi, sesi, RBAC, CSRF, rate limit, penyimpanan kredensial, audit trail, endpoint API.</td></tr>
+      <tr><td><strong>Kualitas</strong></td><td>Struktur kode, konsistensi penamaan, format (Pint), dan cakupan pengujian.</td></tr>
+      <tr><td><strong>Operasional</strong></td><td>Konfigurasi <code>.env</code>, kesiapan deployment, ketergantungan eksternal (ERP).</td></tr>
+    </tbody>
+  </table>
+
+  <h3>1.3 Metodologi</h3>
+  <div class="grid g2">
+    <div class="card soft"><h4 style="margin-top:0;">Pemeriksaan statis</h4><p class="small" style="margin:0;">Membaca migration, model, controller, service, route, middleware, dan konfigurasi untuk memverifikasi struktur serta alur data.</p></div>
+    <div class="card soft"><h4 style="margin-top:0;">Introspeksi skema</h4><p class="small" style="margin:0;">Membaca langsung <code>sqlite_master</code> dan <code>PRAGMA foreign_key_list</code> sehingga daftar tabel/FK mencerminkan database nyata, bukan hanya kode.</p></div>
+    <div class="card soft"><h4 style="margin-top:0;">Inventaris route</h4><p class="small" style="margin:0;">Menjalankan <code>artisan route:list --json</code> untuk memetakan 145 route, middleware, dan controller.</p></div>
+    <div class="card soft"><h4 style="margin-top:0;">Eksekusi pengujian</h4><p class="small" style="margin:0;">Menjalankan <code>artisan test</code> dan <code>vendor/bin/pint</code> untuk memastikan status tes dan format kode.</p></div>
+  </div>
+
+  <h3>1.4 Batasan Audit</h3>
+  <ul>
+    <li>Database ERP produksi (<code>epindo_master</code>) <strong>belum terkoneksi</strong> (<code>EPINDO_MASTER_ENABLED=false</code>), sehingga sinkronisasi data asli belum dapat diuji secara live.</li>
+    <li>Pengujian performa beban, penetration test menyeluruh, dan uji perangkat nyata berada di luar lingkup audit ini.</li>
+    <li>Data yang ada saat audit sebagian merupakan <strong>data dummy</strong> untuk tampilan awal; jumlah baris tidak merepresentasikan volume produksi.</li>
+    <li>Audit bersifat <em>read-only</em>; tidak ada perubahan kode atau data yang dilakukan selain dokumen ini.</li>
+  </ul>
+</section>
+
+<!-- ================= 2. PROFILE ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">02</span>Profil Aplikasi &amp; Modul</h2>
+  <p class="sec-sub">Identitas teknis, tumpukan teknologi, modul fungsional, dan peran pengguna.</p>
+
+  <h3>2.1 Identitas &amp; Tumpukan Teknologi</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:46mm;">Komponen</th><th>Keterangan</th></tr></thead>
+    <tbody>
+      <tr><td>Framework</td><td>Laravel 13.17 (PHP ^8.3)</td></tr>
+      <tr><td>Runtime terpasang</td><td>PHP 8.4 (CLI <code>C:\Users\sudad\tools\php84\php.exe</code>)</td></tr>
+      <tr><td>Database lokal</td><td>SQLite (<code>database/database.sqlite</code>); MySQL untuk ERP induk</td></tr>
+      <tr><td>PDF / Spreadsheet</td><td><code>barryvdh/laravel-dompdf</code> 3.1, <code>phpoffice/phpspreadsheet</code> 5.12</td></tr>
+      <tr><td>Frontend</td><td>Blade + Tailwind (CDN), JavaScript vanilla, localStorage untuk CBD</td></tr>
+      <tr><td>Autentikasi</td><td>Session database, login tunggal untuk ERP + KPI</td></tr>
+      <tr><td>Integrasi</td><td>REST API v1 (<code>X-API-Key</code>/Bearer) + ingest token + koneksi MySQL read-only (opsional)</td></tr>
+      <tr><td>AI &amp; Suara</td><td>EpiChatService, EpiTtsService (<code>edge-tts</code> suara Indonesia <code>id-ID-GadisNeural</code>)</td></tr>
+    </tbody>
+  </table>
+
+  <h3>2.2 Modul Fungsional</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:40mm;">Modul</th><th>Fungsi Utama</th><th style="width:26mm;">Route</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Organisasi</strong></td><td>Divisi, departemen, kepala unit, target penjualan tahunan.</td><td class="mono">divisions, departments</td></tr>
+      <tr><td><strong>KPI</strong></td><td>Master KPI, target per periode, realisasi, approval, laporan.</td><td class="mono">kpis, periods, actuals, approvals</td></tr>
+      <tr><td><strong>Sales Target</strong></td><td>Target tahunan Rp 56 M dibagi per bulan menurut hari kerja.</td><td class="mono">sales-target</td></tr>
+      <tr><td><strong>ERP Integration</strong></td><td>Pemetaan metrik ERP, sinkronisasi, log integrasi, kamus data.</td><td class="mono">integrations</td></tr>
+      <tr><td><strong>Form Operator</strong></td><td>11 form proses (Incoming s.d. Invoice), kunci data, revisi beralasan.</td><td class="mono">operator</td></tr>
+      <tr><td><strong>OPAC / OEE</strong></td><td>Rencana OPAC, cost down, 5S, safety, suggestion, metrik line.</td><td class="mono">opac</td></tr>
+      <tr><td><strong>Repair Order</strong></td><td>SPK perbaikan ISO 9001: Diminta → Diperiksa → Diterima, BAST, reschedule.</td><td class="mono">repair-orders</td></tr>
+      <tr><td><strong>Line Operations</strong></td><td>Loading/unloading shift, checksheet parameter, workspace line.</td><td class="mono">loading, line, progress</td></tr>
+      <tr><td><strong>CBD</strong></td><td>Kalkulator harga jasa &amp; form penawaran (standalone <code>/cbd</code>).</td><td class="mono">cbd</td></tr>
+      <tr><td><strong>EPI AI / TTS</strong></td><td>Asisten tanya-jawab dan suara bahasa Indonesia.</td><td class="mono">api/v1/epindo/epi-chat</td></tr>
+      <tr><td><strong>Master Data</strong></td><td>User, audit, import dummy, panduan, laporan/ekspor.</td><td class="mono">users, users-audit, import-dummy, guide</td></tr>
+    </tbody>
+  </table>
+
+  <h3>2.3 Peran &amp; Hak Akses</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:34mm;">Peran</th><th>Hak Utama</th><th style="width:44mm;">Batasan Data</th></tr></thead>
+    <tbody>
+      <tr><td><strong>super_admin</strong></td><td>Semua modul, master data, integrasi, edit entri operator.</td><td>Seluruh perusahaan</td></tr>
+      <tr><td><strong>management</strong></td><td>Melihat seluruh dashboard, KPI, laporan; menyetujui realisasi.</td><td>Seluruh perusahaan (read-only master)</td></tr>
+      <tr><td><strong>division_head</strong></td><td>Melihat &amp; menyetujui KPI divisinya, melihat form operator.</td><td>Departemen dalam divisinya</td></tr>
+      <tr><td><strong>department_head</strong></td><td>Input/approve KPI departemen, <strong>mengedit entri operator</strong> + alasan.</td><td>Departemennya sendiri</td></tr>
+      <tr><td><strong>staff</strong></td><td>Input realisasi KPI &amp; form operator sesuai departemen.</td><td>Input miliknya sendiri</td></tr>
+      <tr><td><strong>viewer</strong></td><td>Melihat dashboard dan laporan.</td><td>Seluruh perusahaan (read-only)</td></tr>
+    </tbody>
+  </table>
+  <p class="small">Catatan: level ISO 9001 (1–4: Requester, Examiner, Receiver SPK, Admin ISO) berlaku terpisah untuk modul Repair Order.</p>
+</section>
+
+<!-- ================= 3. ARCHITECTURE ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">03</span>Arsitektur Sistem &amp; Alur Data</h2>
+  <p class="sec-sub">Bagaimana request diproses, bagaimana data mengalir, dan bagaimana integrasi bekerja.</p>
+
+  <h3>3.1 Lapisan Aplikasi</h3>
+  <div class="layer"><div class="tag">Presentation</div><div class="body">52 Blade view, layout sidebar per peran, komponen form dinamis, CBD standalone, ekspor PDF/Excel.</div></div>
+  <div class="layer"><div class="tag">HTTP / Route</div><div class="body">145 route pada <code>routes/web.php</code> dan <code>routes/api.php</code>; middleware <code>auth</code>, <code>role</code>, <code>AllowSessionOrApiKey</code>, throttle login.</div></div>
+  <div class="layer"><div class="tag">Controller</div><div class="body">28 controller, termasuk <code>Operator\OperatorController</code>, <code>RepairOrderController</code>, <code>OpacController</code>, <code>IntegrationController</code>.</div></div>
+  <div class="layer"><div class="tag">Service</div><div class="body">20 service: <code>OperatorEntryService</code>, <code>KpiScoringService</code>, <code>ErpSyncService</code>, <code>OeeCalculatorService</code>, <code>SlaCalculatorService</code>, <code>EpiTtsService</code>, dll.</div></div>
+  <div class="layer"><div class="tag">Model / ORM</div><div class="body">36 model Eloquent dengan relasi, cast, scope visibilitas, dan aturan otorisasi domain.</div></div>
+  <div class="layer"><div class="tag">Data Store</div><div class="body">SQLite lokal (44 tabel); MySQL ERP induk read-only (opsional, saat ini nonaktif).</div></div>
+
+  <h3>3.2 Siklus Request</h3>
+  <div class="flow">
+    <div class="node">Browser<small>Blade + Tailwind</small></div>
+    <div class="arrow">→</div>
+    <div class="node">Route<small>web/api + nama</small></div>
+    <div class="arrow">→</div>
+    <div class="node">Middleware<small>auth · role · CSRF</small></div>
+    <div class="arrow">→</div>
+    <div class="node">Controller<small>validasi + otorisasi</small></div>
+    <div class="arrow">→</div>
+    <div class="node">Service<small>logika bisnis</small></div>
+    <div class="arrow">→</div>
+    <div class="node">Model / DB<small>Eloquent + SQLite</small></div>
+  </div>
+
+  <h3>3.3 Alur Proses Bisnis (Incoming s.d. Invoice)</h3>
+  <div class="flow" style="gap:1.5mm;">
+    <div class="node">Penawaran CBD<small>Marketing</small></div>
+    <div class="arrow">→</div>
+    <div class="node">Part Baru<small>trial</small></div>
+    <div class="arrow">→</div>
+    <div class="node">Incoming<small>surat jalan</small></div>
+    <div class="arrow">→</div>
+    <div class="node">Produksi Trial<small>barcode</small></div>
+    <div class="arrow">→</div>
+    <div class="node">QCPC<small>Engineering</small></div>
+  </div>
+  <div class="flow" style="gap:1.5mm;">
+    <div class="node">Loading<small>scan hanger</small></div>
+    <div class="arrow">→</div>
+    <div class="node">Produksi<small>dm² output</small></div>
+    <div class="arrow">→</div>
+    <div class="node">Inspeksi<small>OK / NG</small></div>
+    <div class="arrow">→</div>
+    <div class="node">Delivery<small>surat jalan</small></div>
+    <div class="arrow">→</div>
+    <div class="node">Invoice<small>Finance</small></div>
+  </div>
+  <p class="small">Cabang proses: <strong>Penerimaan Customer</strong> (konfirmasi terima &amp; surat jalan kembali), <strong>Part Return</strong> (retur NG), dan <strong>Grouping NG</strong> (rework/scrap). Setiap tahap memiliki form operator tersendiri yang terkunci setelah disimpan.</p>
+
+  <h3>3.4 Integrasi Data</h3>
+  <div class="grid g3">
+    <div class="card"><h4 style="margin-top:0;">ERP Read-Only</h4><p class="small" style="margin:0;">Koneksi MySQL ke <code>project_epindo</code> untuk membaca master (part, customer, line, karyawan) dan metrik KPI. Aplikasi tidak menulis ke ERP.</p></div>
+    <div class="card"><h4 style="margin-top:0;">REST API v1</h4><p class="small" style="margin:0;">Endpoint agregat <code>/api/v1/epindo/*</code> untuk Power BI / AI, autentikasi <code>X-API-Key</code> atau sesi login.</p></div>
+    <div class="card"><h4 style="margin-top:0;">Ingest Token</h4><p class="small" style="margin:0;"><code>POST /api/ingest/{source}</code> menerima realisasi KPI dari MES/ERP dengan token yang di-hash SHA-256.</p></div>
+  </div>
+
+  <div class="callout info">
+    <p><strong>Prinsip integrasi.</strong> ERP adalah sumber kebenaran untuk data master dan transaksi produksi; aplikasi KPI/OPAC menyimpan target, realisasi, dan agregasi. Form operator berfungsi sebagai jembatan digitalisasi proses ketika data ERP belum tersedia.</p>
+  </div>
+</section>
+
+<!-- ================= 4. DATABASE INVENTORY ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">04</span>Inventaris Database</h2>
+  <p class="sec-sub">44 tabel: 36 tabel domain/bisnis dan 8 tabel infrastruktur Laravel.</p>
+
+  <p>Database lokal berisi <strong>44 tabel</strong>. Dari jumlah tersebut, <strong>36 tabel</strong> merupakan tabel domain aplikasi (organisasi, KPI, proses bisnis, operator, OPAC, repair order, sales target), sedangkan <strong>8 tabel</strong> adalah infrastruktur framework (cache, jobs, sesi, migrasi). Angka <em>baris</em> di bawah diambil saat audit dan sebagian berasal dari data dummy.</p>
+
+  <h3>4.1 Organisasi &amp; Pengguna</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:44mm;">Tabel</th><th>Fungsi</th><th style="width:16mm;">Baris</th><th style="width:14mm;">Kolom</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">divisions</td><td>Divisi perusahaan (6 divisi), kode unik, kepala divisi.</td><td class="num-r">6</td><td class="num-r">9</td></tr>
+      <tr><td class="mono">departments</td><td>Departemen (13), relasi ke divisi, target penjualan tahunan.</td><td class="num-r">13</td><td class="num-r">11</td></tr>
+      <tr><td class="mono">users</td><td>Akun pengguna (33), peran, level ISO, divisi/departemen, status aktif.</td><td class="num-r">33</td><td class="num-r">18</td></tr>
+      <tr><td class="mono">sessions</td><td>Sesi login berbasis database.</td><td class="num-r">39</td><td class="num-r">6</td></tr>
+      <tr><td class="mono">password_reset_tokens</td><td>Token reset password (fitur belum aktif).</td><td class="num-r">0</td><td class="num-r">3</td></tr>
+    </tbody>
+  </table>
+
+  <h3>4.2 KPI</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:44mm;">Tabel</th><th>Fungsi</th><th style="width:16mm;">Baris</th><th style="width:14mm;">Kolom</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">kpi_periods</td><td>Periode bulanan (12), status open/closed.</td><td class="num-r">12</td><td class="num-r">7</td></tr>
+      <tr><td class="mono">kpis</td><td>Master KPI (109) per departemen/line: satuan, polaritas, bobot, target default.</td><td class="num-r">109</td><td class="num-r">19</td></tr>
+      <tr><td class="mono">kpi_targets</td><td>Target per KPI per periode (1.308).</td><td class="num-r">1.308</td><td class="num-r">6</td></tr>
+      <tr><td class="mono">kpi_actuals</td><td>Realisasi (327) + status draft/submitted/approved + reviewer.</td><td class="num-r">327</td><td class="num-r">14</td></tr>
+    </tbody>
+  </table>
+
+  <h3>4.3 Integrasi &amp; Audit</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:44mm;">Tabel</th><th>Fungsi</th><th style="width:16mm;">Baris</th><th style="width:14mm;">Kolom</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">integration_sources</td><td>Sumber integrasi (ERP, mesin, CSV, API), kredensial terenkripsi, token hash.</td><td class="num-r">1</td><td class="num-r">12</td></tr>
+      <tr><td class="mono">integration_logs</td><td>Riwayat sinkronisasi/ingest, status, payload, jumlah record.</td><td class="num-r">7</td><td class="num-r">9</td></tr>
+      <tr><td class="mono">erp_metric_mappings</td><td>Pemetaan KPI ke query/metrik ERP (numerator/denominator, API field).</td><td class="num-r">0</td><td class="num-r">22</td></tr>
+      <tr><td class="mono">audit_logs</td><td>Jejak audit gabungan KPI + ERP: aksi, model, nilai lama/baru, IP.</td><td class="num-r">45</td><td class="num-r">13</td></tr>
+      <tr><td class="mono">master_sync_logs</td><td>Log sinkronisasi master line metrics.</td><td class="num-r">1</td><td class="num-r">8</td></tr>
+    </tbody>
+  </table>
+
+  <h3>4.4 Proses Bisnis &amp; Form Operator</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:44mm;">Tabel</th><th>Fungsi</th><th style="width:16mm;">Baris</th><th style="width:14mm;">Kolom</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">production_lines</td><td>Master 6 line (PZ6, PZIR, PN1, PBR, PHC, PEN) + alias ERP (PHC1).</td><td class="num-r">6</td><td class="num-r">11</td></tr>
+      <tr><td class="mono">parts</td><td>Master part (6): status trial/continue/discontinue, dm² per unit.</td><td class="num-r">6</td><td class="num-r">16</td></tr>
+      <tr><td class="mono">production_trials</td><td>Kartu produksi trial + barcode + status QCPC.</td><td class="num-r">6</td><td class="num-r">13</td></tr>
+      <tr><td class="mono">surat_jalans</td><td>Surat jalan masuk/keluar, barcode, status draft/sent/returned/invoiced.</td><td class="num-r">7</td><td class="num-r">14</td></tr>
+      <tr><td class="mono">part_returns</td><td>Retur part dari customer, jenis NG, status inspeksi/rework/scrap.</td><td class="num-r">6</td><td class="num-r">15</td></tr>
+      <tr><td class="mono">operator_entries</td><td>Input operator 11 bagian proses dalam payload JSON, terkunci setelah simpan.</td><td class="num-r">11</td><td class="num-r">16</td></tr>
+      <tr><td class="mono">operator_entry_revisions</td><td>Riwayat perubahan oleh Kepala Departemen: alasan, data lama, data baru.</td><td class="num-r">1</td><td class="num-r">8</td></tr>
+    </tbody>
+  </table>
+
+  <h3>4.5 OPAC / OEE</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:44mm;">Tabel</th><th>Fungsi</th><th style="width:16mm;">Baris</th><th style="width:14mm;">Kolom</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">opac_plans</td><td>Rencana OPAC tahunan (Form 5.6-1D), signatory, jam kerja terencana.</td><td class="num-r">1</td><td class="num-r">24</td></tr>
+      <tr><td class="mono">opac_items</td><td>Baris KPI OPAC per section/line, target &amp; realisasi bulanan (JSON).</td><td class="num-r">21</td><td class="num-r">18</td></tr>
+      <tr><td class="mono">opac_cost_downs</td><td>Program cost down bulanan per line/kategori.</td><td class="num-r">11</td><td class="num-r">12</td></tr>
+      <tr><td class="mono">opac_five_s_audits</td><td>Audit 5S bulanan per line (Seiri..Shitsuke).</td><td class="num-r">66</td><td class="num-r">15</td></tr>
+      <tr><td class="mono">opac_safety_records</td><td>Monitoring K3: insiden, near miss, kepatuhan APD.</td><td class="num-r">66</td><td class="num-r">14</td></tr>
+      <tr><td class="mono">opac_suggestions</td><td>Suggestion system / SS per karyawan.</td><td class="num-r">11</td><td class="num-r">13</td></tr>
+      <tr><td class="mono">master_line_metrics</td><td>Metrik line bulanan (46 kolom): forecast, kapasitas, jig, MP, QCPC, OEE.</td><td class="num-r">72</td><td class="num-r">46</td></tr>
+    </tbody>
+  </table>
+
+  <h3>4.6 Operasional Line, Repair Order &amp; Sales Target</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:44mm;">Tabel</th><th>Fungsi</th><th style="width:16mm;">Baris</th><th style="width:14mm;">Kolom</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">loading_shifts</td><td>Shift loading/unloading: target &amp; hasil hanger/dm², inspeksi.</td><td class="num-r">0</td><td class="num-r">28</td></tr>
+      <tr><td class="mono">loading_items</td><td>Detail item loading per hanger/part/warna/jig.</td><td class="num-r">0</td><td class="num-r">20</td></tr>
+      <tr><td class="mono">line_checksheet_entries</td><td>Checksheet parameter proses (suhu, pH, ampere, chemical, jig).</td><td class="num-r">0</td><td class="num-r">17</td></tr>
+      <tr><td class="mono">repair_orders</td><td>SPK perbaikan ISO 9001, 3 tanda tangan, SLA, downtime, BAST.</td><td class="num-r">0</td><td class="num-r">49</td></tr>
+      <tr><td class="mono">repair_order_jobs</td><td>Rincian pekerjaan perbaikan + target/realisasi.</td><td class="num-r">0</td><td class="num-r">10</td></tr>
+      <tr><td class="mono">repair_order_spareparts</td><td>Sparepart yang dipakai.</td><td class="num-r">0</td><td class="num-r">7</td></tr>
+      <tr><td class="mono">repair_order_photos</td><td>Foto before/after + uploader.</td><td class="num-r">0</td><td class="num-r">8</td></tr>
+      <tr><td class="mono">repair_order_workers</td><td>Pekerja + tanda tangan digital (slot unik).</td><td class="num-r">0</td><td class="num-r">9</td></tr>
+      <tr><td class="mono">repair_order_reschedules</td><td>Pengajuan perubahan tanggal + alasan + keputusan.</td><td class="num-r">0</td><td class="num-r">17</td></tr>
+      <tr><td class="mono">sales_target_monthly</td><td>Target penjualan bulanan per departemen (12 baris).</td><td class="num-r">12</td><td class="num-r">10</td></tr>
+    </tbody>
+  </table>
+
+  <h3>4.7 Infrastruktur Laravel</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:44mm;">Tabel</th><th>Fungsi</th><th style="width:16mm;">Baris</th><th style="width:14mm;">Kolom</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">cache</td><td>Cache aplikasi.</td><td class="num-r">2</td><td class="num-r">3</td></tr>
+      <tr><td class="mono">cache_locks</td><td>Lock cache.</td><td class="num-r">0</td><td class="num-r">3</td></tr>
+      <tr><td class="mono">jobs</td><td>Antrean job.</td><td class="num-r">0</td><td class="num-r">7</td></tr>
+      <tr><td class="mono">job_batches</td><td>Batch job.</td><td class="num-r">0</td><td class="num-r">10</td></tr>
+      <tr><td class="mono">failed_jobs</td><td>Job gagal.</td><td class="num-r">0</td><td class="num-r">7</td></tr>
+      <tr><td class="mono">migrations</td><td>Riwayat migrasi (24 batch).</td><td class="num-r">24</td><td class="num-r">3</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ================= 5. ERD ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">05</span>Peta Hubungan Antar Tabel (ERD)</h2>
+  <p class="sec-sub">Enam diagram relasi per cluster, dilengkapi matriks foreign key lengkap.</p>
+
+  <div class="legend">
+    <span><i class="dot"></i> Tabel entitas</span>
+    <span><i></i> Relasi foreign key (1 → N)</span>
+    <span><i class="dash"></i> Referensi tambahan / non-FK</span>
+    <span><span class="tag-inline pk">PK</span> Primary Key</span>
+    <span><span class="tag-inline fk">FK</span> Foreign Key</span>
+    <span><span class="tag-inline">*</span> Referensi ke ERP eksternal</span>
+  </div>
+
+  <p>Relasi digambarkan per kelompok agar mudah dibaca. <strong>Gambar 1</strong> menunjukkan inti organisasi dan KPI; <strong>Gambar 2</strong> integrasi dan audit; <strong>Gambar 3</strong> rantai proses bisnis dan form operator; <strong>Gambar 4</strong> OPAC/OEE; <strong>Gambar 5</strong> loading dan checksheet; <strong>Gambar 6</strong> repair order ISO 9001. Matriks lengkap seluruh 57 foreign key berada di sub-bab 5.7.</p>
+
+  <h3>5.1 Organisasi, Pengguna &amp; KPI</h3>
+  <div class="figure">
+    <svg viewBox="0 0 1000 670" xmlns="http://www.w3.org/2000/svg" role="img"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker></defs><path d="M 300.0 81.5 L 350.0 90.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 620.0 90.0 L 670.0 90.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 485.0 150.0 L 485.0 250.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 300.0 310.0 L 350.0 318.5" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 485.0 150.0 L 485.0 200.0 L 805.0 200.0 L 805.0 250.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 485.0 387.0 L 485.0 500.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 300.0 551.5 L 350.0 551.5" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 485.0 387.0 L 485.0 443.5 L 805.0 443.5 L 805.0 500.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 165.0 603.0 L 165.0 656.0 L 805.0 656.0 L 805.0 637.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 940.0 90.0 L 986.0 90.0 L 986.0 568.5 L 940.0 568.5" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><clipPath id="clip_divisions"><rect x="30" y="30" width="270" height="103" rx="9"/></clipPath><g clip-path="url(#clip_divisions)"><rect x="30" y="30" width="270" height="103" fill="#ffffff"/><rect x="30" y="30" width="270" height="26" fill="#0f766e"/></g><rect x="30" y="30" width="270" height="103" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="41" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">divisions</text><text x="41" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="41" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">code</tspan></text><text x="41" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">name</tspan></text><text x="41" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">head_name</tspan></text><clipPath id="clip_departments"><rect x="350" y="30" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_departments)"><rect x="350" y="30" width="270" height="120" fill="#ffffff"/><rect x="350" y="30" width="270" height="26" fill="#0f766e"/></g><rect x="350" y="30" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="361" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">departments</text><text x="361" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="361" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">division_id</tspan></text><text x="361" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">code</tspan></text><text x="361" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">name</tspan></text><text x="361" y="139" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">sales_target_annual</tspan></text><clipPath id="clip_users"><rect x="670" y="30" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_users)"><rect x="670" y="30" width="270" height="120" fill="#ffffff"/><rect x="670" y="30" width="270" height="26" fill="#0f766e"/></g><rect x="670" y="30" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="681" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">users</text><text x="681" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="681" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">role</tspan></text><text x="681" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">division_id</tspan></text><text x="681" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">department_id</tspan></text><text x="681" y="139" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">level</tspan></text><clipPath id="clip_production_lines"><rect x="30" y="250" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_production_lines)"><rect x="30" y="250" width="270" height="120" fill="#ffffff"/><rect x="30" y="250" width="270" height="26" fill="#0f766e"/></g><rect x="30" y="250" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="41" y="268" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">production_lines</text><text x="41" y="291" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="41" y="308" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">code</tspan></text><text x="41" y="325" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">name</tspan></text><text x="41" y="342" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">erp_code</tspan></text><text x="41" y="359" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">erp_aliases</tspan></text><clipPath id="clip_kpis"><rect x="350" y="250" width="270" height="137" rx="9"/></clipPath><g clip-path="url(#clip_kpis)"><rect x="350" y="250" width="270" height="137" fill="#ffffff"/><rect x="350" y="250" width="270" height="26" fill="#123a5c"/></g><rect x="350" y="250" width="270" height="137" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="361" y="268" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">kpis</text><text x="361" y="291" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="361" y="308" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">department_id</tspan></text><text x="361" y="325" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">production_line_id</tspan></text><text x="361" y="342" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">code</tspan></text><text x="361" y="359" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">name</tspan></text><text x="361" y="376" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">weight</tspan></text><clipPath id="clip_sales_target_monthly"><rect x="670" y="250" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_sales_target_monthly)"><rect x="670" y="250" width="270" height="120" fill="#ffffff"/><rect x="670" y="250" width="270" height="26" fill="#123a5c"/></g><rect x="670" y="250" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="681" y="268" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">sales_target_monthly</text><text x="681" y="291" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="681" y="308" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">department_id</tspan></text><text x="681" y="325" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">year</tspan></text><text x="681" y="342" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">month</tspan></text><text x="681" y="359" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">target_value</tspan></text><clipPath id="clip_kpi_periods"><rect x="30" y="500" width="270" height="103" rx="9"/></clipPath><g clip-path="url(#clip_kpi_periods)"><rect x="30" y="500" width="270" height="103" fill="#ffffff"/><rect x="30" y="500" width="270" height="26" fill="#123a5c"/></g><rect x="30" y="500" width="270" height="103" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="41" y="518" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">kpi_periods</text><text x="41" y="541" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="41" y="558" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">year</tspan></text><text x="41" y="575" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">month</tspan></text><text x="41" y="592" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">status</tspan></text><clipPath id="clip_kpi_targets"><rect x="350" y="500" width="270" height="103" rx="9"/></clipPath><g clip-path="url(#clip_kpi_targets)"><rect x="350" y="500" width="270" height="103" fill="#ffffff"/><rect x="350" y="500" width="270" height="26" fill="#123a5c"/></g><rect x="350" y="500" width="270" height="103" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="361" y="518" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">kpi_targets</text><text x="361" y="541" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="361" y="558" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">kpi_id</tspan></text><text x="361" y="575" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">kpi_period_id</tspan></text><text x="361" y="592" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">target_value</tspan></text><clipPath id="clip_kpi_actuals"><rect x="670" y="500" width="270" height="137" rx="9"/></clipPath><g clip-path="url(#clip_kpi_actuals)"><rect x="670" y="500" width="270" height="137" fill="#ffffff"/><rect x="670" y="500" width="270" height="26" fill="#123a5c"/></g><rect x="670" y="500" width="270" height="137" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="681" y="518" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">kpi_actuals</text><text x="681" y="541" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="681" y="558" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">kpi_id</tspan></text><text x="681" y="575" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">kpi_period_id</tspan></text><text x="681" y="592" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">submitted_by</tspan></text><text x="681" y="609" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">reviewed_by</tspan></text><text x="681" y="626" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">status</tspan></text></svg>
+    <div class="cap"><b>Gambar 1.</b> Divisi → Departemen → Pengguna, serta KPI → Target/Realisasi. Garis putus-putus menunjukkan referensi <code>submitted_by</code>/<code>reviewed_by</code> ke <code>users</code>.</div>
+  </div>
+
+  <h3>5.2 Integrasi, Pemetaan ERP &amp; Audit</h3>
+  <div class="figure">
+    <svg viewBox="0 0 1000 560" xmlns="http://www.w3.org/2000/svg" role="img"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker></defs><path d="M 300.0 73.0 L 350.0 90.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 165.0 30.0 L 165.0 14.0 L 805.0 14.0 L 805.0 30.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="6 4" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 300.0 293.0 L 350.0 310.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 805.0 353.0 L 805.0 450.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><clipPath id="clip_users2"><rect x="30" y="30" width="270" height="86" rx="9"/></clipPath><g clip-path="url(#clip_users2)"><rect x="30" y="30" width="270" height="86" fill="#ffffff"/><rect x="30" y="30" width="270" height="26" fill="#0f766e"/></g><rect x="30" y="30" width="270" height="86" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="41" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">users</text><text x="41" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="41" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">name</tspan></text><text x="41" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">role</tspan></text><clipPath id="clip_audit_logs"><rect x="350" y="30" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_audit_logs)"><rect x="350" y="30" width="270" height="120" fill="#ffffff"/><rect x="350" y="30" width="270" height="26" fill="#7c3aed"/></g><rect x="350" y="30" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="361" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">audit_logs</text><text x="361" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="361" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">user_id</tspan></text><text x="361" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">repair_order_id</tspan></text><text x="361" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">action</tspan></text><text x="361" y="139" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">model_type</tspan></text><clipPath id="clip_master_sync_logs"><rect x="670" y="30" width="270" height="103" rx="9"/></clipPath><g clip-path="url(#clip_master_sync_logs)"><rect x="670" y="30" width="270" height="103" fill="#ffffff"/><rect x="670" y="30" width="270" height="26" fill="#7c3aed"/></g><rect x="670" y="30" width="270" height="103" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="681" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">master_sync_logs</text><text x="681" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="681" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">synced_by</tspan></text><text x="681" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">status</tspan></text><text x="681" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">synced_at</tspan></text><clipPath id="clip_kpis2"><rect x="30" y="250" width="270" height="86" rx="9"/></clipPath><g clip-path="url(#clip_kpis2)"><rect x="30" y="250" width="270" height="86" fill="#ffffff"/><rect x="30" y="250" width="270" height="26" fill="#123a5c"/></g><rect x="30" y="250" width="270" height="86" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="41" y="268" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">kpis</text><text x="41" y="291" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="41" y="308" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">code</tspan></text><text x="41" y="325" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">name</tspan></text><clipPath id="clip_erp_metric_mappings"><rect x="350" y="250" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_erp_metric_mappings)"><rect x="350" y="250" width="270" height="120" fill="#ffffff"/><rect x="350" y="250" width="270" height="26" fill="#7c3aed"/></g><rect x="350" y="250" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="361" y="268" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">erp_metric_mappings</text><text x="361" y="291" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="361" y="308" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">kpi_id</tspan></text><text x="361" y="325" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">code</tspan></text><text x="361" y="342" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">source_type</tspan></text><text x="361" y="359" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">api_endpoint</tspan></text><clipPath id="clip_integration_sources"><rect x="670" y="250" width="270" height="103" rx="9"/></clipPath><g clip-path="url(#clip_integration_sources)"><rect x="670" y="250" width="270" height="103" fill="#ffffff"/><rect x="670" y="250" width="270" height="26" fill="#7c3aed"/></g><rect x="670" y="250" width="270" height="103" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="681" y="268" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">integration_sources</text><text x="681" y="291" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="681" y="308" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">name</tspan></text><text x="681" y="325" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">type</tspan></text><text x="681" y="342" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">token_hash</tspan></text><clipPath id="clip_integration_logs"><rect x="670" y="450" width="270" height="103" rx="9"/></clipPath><g clip-path="url(#clip_integration_logs)"><rect x="670" y="450" width="270" height="103" fill="#ffffff"/><rect x="670" y="450" width="270" height="26" fill="#7c3aed"/></g><rect x="670" y="450" width="270" height="103" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="681" y="468" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">integration_logs</text><text x="681" y="491" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="681" y="508" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">integration_source_id</tspan></text><text x="681" y="525" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">status</tspan></text><text x="681" y="542" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">records_affected</tspan></text></svg>
+    <div class="cap"><b>Gambar 2.</b> Sumber integrasi menghasilkan log; KPI dipetakan ke metrik ERP; audit logs mencatat pengguna dan aksi.</div>
+  </div>
+
+  <h3>5.3 Proses Bisnis &amp; Form Operator</h3>
+  <div class="figure">
+    <svg viewBox="0 0 1000 620" xmlns="http://www.w3.org/2000/svg" role="img"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker></defs><path d="M 300.0 98.5 L 350.0 98.5" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 620.0 98.5 L 670.0 98.5" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 165.0 30.0 L 165.0 14.0 L 805.0 14.0 L 805.0 30.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 165.0 167.0 L 165.0 208.5 L 485.0 208.5 L 485.0 250.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 805.0 167.0 L 805.0 318.5 L 620.0 318.5" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 165.0 387.0 L 165.0 450.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><clipPath id="clip_parts"><rect x="30" y="30" width="270" height="137" rx="9"/></clipPath><g clip-path="url(#clip_parts)"><rect x="30" y="30" width="270" height="137" fill="#ffffff"/><rect x="30" y="30" width="270" height="26" fill="#b45309"/></g><rect x="30" y="30" width="270" height="137" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="41" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">parts</text><text x="41" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="41" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">code</tspan></text><text x="41" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">name</tspan></text><text x="41" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b91c1c" font-weight="700" font-size="8.5">* </tspan><tspan fill="#334155" font-size="10">customer_id</tspan></text><text x="41" y="139" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">dm2_per_unit</tspan></text><text x="41" y="156" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">status</tspan></text><clipPath id="clip_production_trials"><rect x="350" y="30" width="270" height="137" rx="9"/></clipPath><g clip-path="url(#clip_production_trials)"><rect x="350" y="30" width="270" height="137" fill="#ffffff"/><rect x="350" y="30" width="270" height="26" fill="#b45309"/></g><rect x="350" y="30" width="270" height="137" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="361" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">production_trials</text><text x="361" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="361" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">part_id</tspan></text><text x="361" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">production_line_id</tspan></text><text x="361" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">trial_date</tspan></text><text x="361" y="139" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">qcpc_status</tspan></text><text x="361" y="156" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">barcode</tspan></text><clipPath id="clip_surat_jalans"><rect x="670" y="30" width="270" height="137" rx="9"/></clipPath><g clip-path="url(#clip_surat_jalans)"><rect x="670" y="30" width="270" height="137" fill="#ffffff"/><rect x="670" y="30" width="270" height="26" fill="#b45309"/></g><rect x="670" y="30" width="270" height="137" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="681" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">surat_jalans</text><text x="681" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="681" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">part_id</tspan></text><text x="681" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">production_trial_id</tspan></text><text x="681" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">created_by</tspan></text><text x="681" y="139" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">number</tspan></text><text x="681" y="156" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">status</tspan></text><clipPath id="clip_part_returns"><rect x="350" y="250" width="270" height="137" rx="9"/></clipPath><g clip-path="url(#clip_part_returns)"><rect x="350" y="250" width="270" height="137" fill="#ffffff"/><rect x="350" y="250" width="270" height="26" fill="#b45309"/></g><rect x="350" y="250" width="270" height="137" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="361" y="268" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">part_returns</text><text x="361" y="291" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="361" y="308" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">surat_jalan_id</tspan></text><text x="361" y="325" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">part_id</tspan></text><text x="361" y="342" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">received_by</tspan></text><text x="361" y="359" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">ng_type</tspan></text><text x="361" y="376" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">status</tspan></text><clipPath id="clip_operator_entries"><rect x="30" y="250" width="270" height="137" rx="9"/></clipPath><g clip-path="url(#clip_operator_entries)"><rect x="30" y="250" width="270" height="137" fill="#ffffff"/><rect x="30" y="250" width="270" height="26" fill="#0f766e"/></g><rect x="30" y="250" width="270" height="137" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="41" y="268" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">operator_entries</text><text x="41" y="291" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="41" y="308" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">department_id</tspan></text><text x="41" y="325" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">created_by</tspan></text><text x="41" y="342" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">section</tspan></text><text x="41" y="359" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">status</tspan></text><text x="41" y="376" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">locked_at</tspan></text><clipPath id="clip_operator_entry_revisions"><rect x="30" y="450" width="270" height="137" rx="9"/></clipPath><g clip-path="url(#clip_operator_entry_revisions)"><rect x="30" y="450" width="270" height="137" fill="#ffffff"/><rect x="30" y="450" width="270" height="26" fill="#0f766e"/></g><rect x="30" y="450" width="270" height="137" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="41" y="468" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">operator_entry_revisions</text><text x="41" y="491" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="41" y="508" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">operator_entry_id</tspan></text><text x="41" y="525" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">edited_by</tspan></text><text x="41" y="542" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">reason</tspan></text><text x="41" y="559" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">old_data</tspan></text><text x="41" y="576" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">new_data</tspan></text></svg>
+    <div class="cap"><b>Gambar 3.</b> Rantai <code>parts</code> → trial → surat jalan → retur, berdampingan dengan <code>operator_entries</code> → revisi. Kolom <code>customer_id</code> bertanda * merujuk ke master customer ERP.</div>
+  </div>
+
+  <h3>5.4 OPAC / OEE</h3>
+  <div class="figure">
+    <svg viewBox="0 0 1000 600" xmlns="http://www.w3.org/2000/svg" role="img"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker></defs><path d="M 300.0 90.0 L 350.0 90.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 165.0 30.0 L 165.0 14.0 L 805.0 14.0 L 805.0 30.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 165.0 150.0 L 165.0 250.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 165.0 150.0 L 165.0 200.0 L 485.0 200.0 L 485.0 250.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 165.0 150.0 L 165.0 200.0 L 805.0 200.0 L 805.0 250.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><clipPath id="clip_opac_plans"><rect x="30" y="30" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_opac_plans)"><rect x="30" y="30" width="270" height="120" fill="#ffffff"/><rect x="30" y="30" width="270" height="26" fill="#0369a1"/></g><rect x="30" y="30" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="41" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">opac_plans</text><text x="41" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="41" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">year</tspan></text><text x="41" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">period_label</tspan></text><text x="41" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">planned_hours_per_month</tspan></text><text x="41" y="139" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">active_headcount</tspan></text><clipPath id="clip_opac_items"><rect x="350" y="30" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_opac_items)"><rect x="350" y="30" width="270" height="120" fill="#ffffff"/><rect x="350" y="30" width="270" height="26" fill="#0369a1"/></g><rect x="350" y="30" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="361" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">opac_items</text><text x="361" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="361" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">opac_plan_id</tspan></text><text x="361" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">section_code</tspan></text><text x="361" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">production_line</tspan></text><text x="361" y="139" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">monthly_targets</tspan></text><clipPath id="clip_opac_cost_downs"><rect x="670" y="30" width="270" height="137" rx="9"/></clipPath><g clip-path="url(#clip_opac_cost_downs)"><rect x="670" y="30" width="270" height="137" fill="#ffffff"/><rect x="670" y="30" width="270" height="26" fill="#0369a1"/></g><rect x="670" y="30" width="270" height="137" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="681" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">opac_cost_downs</text><text x="681" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="681" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">opac_plan_id</tspan></text><text x="681" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">created_by</tspan></text><text x="681" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">month</tspan></text><text x="681" y="139" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">line</tspan></text><text x="681" y="156" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">saving_juta</tspan></text><clipPath id="clip_opac_five_s_audits"><rect x="30" y="250" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_opac_five_s_audits)"><rect x="30" y="250" width="270" height="120" fill="#ffffff"/><rect x="30" y="250" width="270" height="26" fill="#0369a1"/></g><rect x="30" y="250" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="41" y="268" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">opac_five_s_audits</text><text x="41" y="291" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="41" y="308" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">opac_plan_id</tspan></text><text x="41" y="325" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">month</tspan></text><text x="41" y="342" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">line</tspan></text><text x="41" y="359" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">avg_score</tspan></text><clipPath id="clip_opac_safety_records"><rect x="350" y="250" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_opac_safety_records)"><rect x="350" y="250" width="270" height="120" fill="#ffffff"/><rect x="350" y="250" width="270" height="26" fill="#0369a1"/></g><rect x="350" y="250" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="361" y="268" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">opac_safety_records</text><text x="361" y="291" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="361" y="308" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">opac_plan_id</tspan></text><text x="361" y="325" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">month</tspan></text><text x="361" y="342" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">line</tspan></text><text x="361" y="359" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">safety_score_pct</tspan></text><clipPath id="clip_opac_suggestions"><rect x="670" y="250" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_opac_suggestions)"><rect x="670" y="250" width="270" height="120" fill="#ffffff"/><rect x="670" y="250" width="270" height="26" fill="#0369a1"/></g><rect x="670" y="250" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="681" y="268" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">opac_suggestions</text><text x="681" y="291" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="681" y="308" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">opac_plan_id</tspan></text><text x="681" y="325" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">month</tspan></text><text x="681" y="342" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">line</tspan></text><text x="681" y="359" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">status</tspan></text><clipPath id="clip_master_line_metrics"><rect x="350" y="450" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_master_line_metrics)"><rect x="350" y="450" width="270" height="120" fill="#ffffff"/><rect x="350" y="450" width="270" height="26" fill="#0f766e"/></g><rect x="350" y="450" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="361" y="468" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">master_line_metrics</text><text x="361" y="491" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="361" y="508" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">year</tspan></text><text x="361" y="525" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">month</tspan></text><text x="361" y="542" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">line</tspan></text><text x="361" y="559" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">qcpc_overall_pct</tspan></text></svg>
+    <div class="cap"><b>Gambar 4.</b> Satu <code>opac_plans</code> tahunan menaungi item, cost down, audit 5S, safety, dan suggestion. <code>master_line_metrics</code> menyimpan metrik line bulanan.</div>
+  </div>
+
+  <h3>5.5 Loading &amp; Checksheet</h3>
+  <div class="figure">
+    <svg viewBox="0 0 1000 210" xmlns="http://www.w3.org/2000/svg" role="img"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker></defs><path d="M 330.0 90.0 L 380.0 90.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><clipPath id="clip_loading_shifts"><rect x="30" y="30" width="300" height="120" rx="9"/></clipPath><g clip-path="url(#clip_loading_shifts)"><rect x="30" y="30" width="300" height="120" fill="#ffffff"/><rect x="30" y="30" width="300" height="26" fill="#0f766e"/></g><rect x="30" y="30" width="300" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="41" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">loading_shifts</text><text x="41" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="41" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">line</tspan></text><text x="41" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">shift_code</tspan></text><text x="41" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">shift_date</tspan></text><text x="41" y="139" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">target_dm</tspan></text><clipPath id="clip_loading_items"><rect x="380" y="30" width="300" height="120" rx="9"/></clipPath><g clip-path="url(#clip_loading_items)"><rect x="380" y="30" width="300" height="120" fill="#ffffff"/><rect x="380" y="30" width="300" height="26" fill="#0f766e"/></g><rect x="380" y="30" width="300" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="391" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">loading_items</text><text x="391" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="391" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">loading_shift_id</tspan></text><text x="391" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">line</tspan></text><text x="391" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">nama_part</tspan></text><text x="391" y="139" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">luas_dm</tspan></text><clipPath id="clip_line_checksheet_entries"><rect x="730" y="30" width="240" height="120" rx="9"/></clipPath><g clip-path="url(#clip_line_checksheet_entries)"><rect x="730" y="30" width="240" height="120" fill="#ffffff"/><rect x="730" y="30" width="240" height="26" fill="#0369a1"/></g><rect x="730" y="30" width="240" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="741" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">line_checksheet_entries</text><text x="741" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="741" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">line</tspan></text><text x="741" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">check_date</tspan></text><text x="741" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">category</tspan></text><text x="741" y="139" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">status</tspan></text></svg>
+    <div class="cap"><b>Gambar 5.</b> Satu shift loading memiliki banyak item; checksheet parameter berdiri sebagai tabel fakta per line/tanggal.</div>
+  </div>
+
+  <h3>5.6 Repair Order ISO 9001</h3>
+  <div class="figure">
+    <svg viewBox="0 0 1000 640" xmlns="http://www.w3.org/2000/svg" role="img"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker></defs><path d="M 500.0 184.0 L 500.0 227.0 L 165.0 227.0 L 165.0 270.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 500.0 184.0 L 485.0 270.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 500.0 184.0 L 500.0 227.0 L 805.0 227.0 L 805.0 270.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 500.0 184.0 L 500.0 327.0 L 325.0 327.0 L 325.0 470.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><path d="M 500.0 184.0 L 500.0 327.0 L 645.0 327.0 L 645.0 470.0" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/><clipPath id="clip_repair_orders"><rect x="365" y="30" width="270" height="154" rx="9"/></clipPath><g clip-path="url(#clip_repair_orders)"><rect x="365" y="30" width="270" height="154" fill="#ffffff"/><rect x="365" y="30" width="270" height="26" fill="#b91c1c"/></g><rect x="365" y="30" width="270" height="154" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="376" y="48" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">repair_orders</text><text x="376" y="71" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="376" y="88" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">nomor</tspan></text><text x="376" y="105" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">requester_id</tspan></text><text x="376" y="122" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">diminta_by</tspan></text><text x="376" y="139" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">diperiksa_by</tspan></text><text x="376" y="156" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">diterima_by</tspan></text><text x="376" y="173" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">status</tspan></text><clipPath id="clip_repair_order_jobs"><rect x="30" y="270" width="270" height="103" rx="9"/></clipPath><g clip-path="url(#clip_repair_order_jobs)"><rect x="30" y="270" width="270" height="103" fill="#ffffff"/><rect x="30" y="270" width="270" height="26" fill="#b91c1c"/></g><rect x="30" y="270" width="270" height="103" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="41" y="288" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">repair_order_jobs</text><text x="41" y="311" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="41" y="328" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">repair_order_id</tspan></text><text x="41" y="345" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">jenis_pekerjaan</tspan></text><text x="41" y="362" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">target_date</tspan></text><clipPath id="clip_repair_order_spareparts"><rect x="350" y="270" width="270" height="103" rx="9"/></clipPath><g clip-path="url(#clip_repair_order_spareparts)"><rect x="350" y="270" width="270" height="103" fill="#ffffff"/><rect x="350" y="270" width="270" height="26" fill="#b91c1c"/></g><rect x="350" y="270" width="270" height="103" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="361" y="288" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">repair_order_spareparts</text><text x="361" y="311" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="361" y="328" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">repair_order_id</tspan></text><text x="361" y="345" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">nama_sparepart</tspan></text><text x="361" y="362" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">jumlah</tspan></text><clipPath id="clip_repair_order_photos"><rect x="670" y="270" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_repair_order_photos)"><rect x="670" y="270" width="270" height="120" fill="#ffffff"/><rect x="670" y="270" width="270" height="26" fill="#b91c1c"/></g><rect x="670" y="270" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="681" y="288" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">repair_order_photos</text><text x="681" y="311" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="681" y="328" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">repair_order_id</tspan></text><text x="681" y="345" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">uploaded_by</tspan></text><text x="681" y="362" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">category</tspan></text><text x="681" y="379" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">file_path</tspan></text><clipPath id="clip_repair_order_workers"><rect x="190" y="470" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_repair_order_workers)"><rect x="190" y="470" width="270" height="120" fill="#ffffff"/><rect x="190" y="470" width="270" height="26" fill="#b91c1c"/></g><rect x="190" y="470" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="201" y="488" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">repair_order_workers</text><text x="201" y="511" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="201" y="528" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">repair_order_id</tspan></text><text x="201" y="545" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">slot</tspan></text><text x="201" y="562" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">nama</tspan></text><text x="201" y="579" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">signed</tspan></text><clipPath id="clip_repair_order_reschedules"><rect x="510" y="470" width="270" height="120" rx="9"/></clipPath><g clip-path="url(#clip_repair_order_reschedules)"><rect x="510" y="470" width="270" height="120" fill="#ffffff"/><rect x="510" y="470" width="270" height="26" fill="#b91c1c"/></g><rect x="510" y="470" width="270" height="120" rx="9" fill="none" stroke="#94a3b8" stroke-width="1.2"/><text x="521" y="488" font-size="11.5" font-weight="700" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif">repair_order_reschedules</text><text x="521" y="511" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#b45309" font-weight="700" font-size="8.5">PK </tspan><tspan fill="#334155" font-size="10">id</tspan></text><text x="521" y="528" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#1d4ed8" font-weight="700" font-size="8.5">FK </tspan><tspan fill="#334155" font-size="10">repair_order_id</tspan></text><text x="521" y="545" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">old_date</tspan></text><text x="521" y="562" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">new_date</tspan></text><text x="521" y="579" font-family="Segoe UI, Arial, sans-serif"><tspan fill="#334155" font-size="10">status</tspan></text></svg>
+    <div class="cap"><b>Gambar 6.</b> <code>repair_orders</code> sebagai induk dengan lima tabel anak: pekerjaan, sparepart, foto, pekerja, dan reschedule.</div>
+  </div>
+
+  <h3>5.7 Matriks Foreign Key Lengkap (58 Relasi)</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:8mm;">#</th><th style="width:48mm;">Tabel Anak</th><th style="width:40mm;">Kolom</th><th style="width:40mm;">Tabel Induk</th><th>On Delete</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td class="mono">audit_logs</td><td class="mono">user_id</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>2</td><td class="mono">departments</td><td class="mono">division_id</td><td class="mono">divisions.id</td><td>CASCADE</td></tr>
+      <tr><td>3</td><td class="mono">erp_metric_mappings</td><td class="mono">kpi_id</td><td class="mono">kpis.id</td><td>CASCADE</td></tr>
+      <tr><td>4</td><td class="mono">integration_logs</td><td class="mono">integration_source_id</td><td class="mono">integration_sources.id</td><td>CASCADE</td></tr>
+      <tr><td>5</td><td class="mono">kpi_actuals</td><td class="mono">reviewed_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>6</td><td class="mono">kpi_actuals</td><td class="mono">submitted_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>7</td><td class="mono">kpi_actuals</td><td class="mono">kpi_period_id</td><td class="mono">kpi_periods.id</td><td>CASCADE</td></tr>
+      <tr><td>8</td><td class="mono">kpi_actuals</td><td class="mono">kpi_id</td><td class="mono">kpis.id</td><td>CASCADE</td></tr>
+      <tr><td>9</td><td class="mono">kpi_targets</td><td class="mono">kpi_period_id</td><td class="mono">kpi_periods.id</td><td>CASCADE</td></tr>
+      <tr><td>10</td><td class="mono">kpi_targets</td><td class="mono">kpi_id</td><td class="mono">kpis.id</td><td>CASCADE</td></tr>
+      <tr><td>11</td><td class="mono">kpis</td><td class="mono">production_line_id</td><td class="mono">production_lines.id</td><td>SET NULL</td></tr>
+      <tr><td>12</td><td class="mono">kpis</td><td class="mono">department_id</td><td class="mono">departments.id</td><td>CASCADE</td></tr>
+      <tr><td>13</td><td class="mono">loading_items</td><td class="mono">loading_shift_id</td><td class="mono">loading_shifts.id</td><td>CASCADE</td></tr>
+      <tr><td>14</td><td class="mono">master_sync_logs</td><td class="mono">synced_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>15</td><td class="mono">opac_cost_downs</td><td class="mono">created_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>16</td><td class="mono">opac_cost_downs</td><td class="mono">opac_plan_id</td><td class="mono">opac_plans.id</td><td>CASCADE</td></tr>
+      <tr><td>17</td><td class="mono">opac_five_s_audits</td><td class="mono">created_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>18</td><td class="mono">opac_five_s_audits</td><td class="mono">opac_plan_id</td><td class="mono">opac_plans.id</td><td>CASCADE</td></tr>
+      <tr><td>19</td><td class="mono">opac_items</td><td class="mono">opac_plan_id</td><td class="mono">opac_plans.id</td><td>CASCADE</td></tr>
+      <tr><td>20</td><td class="mono">opac_safety_records</td><td class="mono">created_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>21</td><td class="mono">opac_safety_records</td><td class="mono">opac_plan_id</td><td class="mono">opac_plans.id</td><td>CASCADE</td></tr>
+      <tr><td>22</td><td class="mono">opac_suggestions</td><td class="mono">created_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>23</td><td class="mono">opac_suggestions</td><td class="mono">opac_plan_id</td><td class="mono">opac_plans.id</td><td>CASCADE</td></tr>
+      <tr><td>24</td><td class="mono">operator_entries</td><td class="mono">last_edited_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>25</td><td class="mono">operator_entries</td><td class="mono">locked_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>26</td><td class="mono">operator_entries</td><td class="mono">created_by</td><td class="mono">users.id</td><td>CASCADE</td></tr>
+      <tr><td>27</td><td class="mono">operator_entries</td><td class="mono">department_id</td><td class="mono">departments.id</td><td>SET NULL</td></tr>
+      <tr><td>28</td><td class="mono">operator_entry_revisions</td><td class="mono">edited_by</td><td class="mono">users.id</td><td>CASCADE</td></tr>
+      <tr><td>29</td><td class="mono">operator_entry_revisions</td><td class="mono">operator_entry_id</td><td class="mono">operator_entries.id</td><td>CASCADE</td></tr>
+      <tr><td>30</td><td class="mono">part_returns</td><td class="mono">inspected_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>31</td><td class="mono">part_returns</td><td class="mono">received_by</td><td class="mono">users.id</td><td>CASCADE</td></tr>
+      <tr><td>32</td><td class="mono">part_returns</td><td class="mono">part_id</td><td class="mono">parts.id</td><td>CASCADE</td></tr>
+      <tr><td>33</td><td class="mono">part_returns</td><td class="mono">surat_jalan_id</td><td class="mono">surat_jalans.id</td><td>CASCADE</td></tr>
+      <tr><td>34</td><td class="mono">parts</td><td class="mono">discontinued_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>35</td><td class="mono">production_lines</td><td class="mono">department_id</td><td class="mono">departments.id</td><td>SET NULL</td></tr>
+      <tr><td>36</td><td class="mono">production_trials</td><td class="mono">created_by</td><td class="mono">users.id</td><td>CASCADE</td></tr>
+      <tr><td>37</td><td class="mono">production_trials</td><td class="mono">production_line_id</td><td class="mono">production_lines.id</td><td>CASCADE</td></tr>
+      <tr><td>38</td><td class="mono">production_trials</td><td class="mono">part_id</td><td class="mono">parts.id</td><td>CASCADE</td></tr>
+      <tr><td>39</td><td class="mono">repair_order_jobs</td><td class="mono">repair_order_id</td><td class="mono">repair_orders.id</td><td>CASCADE</td></tr>
+      <tr><td>40</td><td class="mono">repair_order_photos</td><td class="mono">uploaded_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>41</td><td class="mono">repair_order_photos</td><td class="mono">repair_order_id</td><td class="mono">repair_orders.id</td><td>CASCADE</td></tr>
+      <tr><td>42</td><td class="mono">repair_order_reschedules</td><td class="mono">decided_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>43</td><td class="mono">repair_order_reschedules</td><td class="mono">proposed_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>44</td><td class="mono">repair_order_reschedules</td><td class="mono">repair_order_id</td><td class="mono">repair_orders.id</td><td>CASCADE</td></tr>
+      <tr><td>45</td><td class="mono">repair_order_spareparts</td><td class="mono">repair_order_id</td><td class="mono">repair_orders.id</td><td>CASCADE</td></tr>
+      <tr><td>46</td><td class="mono">repair_order_workers</td><td class="mono">repair_order_id</td><td class="mono">repair_orders.id</td><td>CASCADE</td></tr>
+      <tr><td>47</td><td class="mono">repair_orders</td><td class="mono">handover_diterima_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>48</td><td class="mono">repair_orders</td><td class="mono">handover_dibuat_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>49</td><td class="mono">repair_orders</td><td class="mono">diterima_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>50</td><td class="mono">repair_orders</td><td class="mono">diperiksa_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>51</td><td class="mono">repair_orders</td><td class="mono">diminta_by</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>52</td><td class="mono">repair_orders</td><td class="mono">requester_id</td><td class="mono">users.id</td><td>SET NULL</td></tr>
+      <tr><td>53</td><td class="mono">sales_target_monthly</td><td class="mono">department_id</td><td class="mono">departments.id</td><td>CASCADE</td></tr>
+      <tr><td>54</td><td class="mono">surat_jalans</td><td class="mono">production_trial_id</td><td class="mono">production_trials.id</td><td>SET NULL</td></tr>
+      <tr><td>55</td><td class="mono">surat_jalans</td><td class="mono">created_by</td><td class="mono">users.id</td><td>CASCADE</td></tr>
+      <tr><td>56</td><td class="mono">surat_jalans</td><td class="mono">part_id</td><td class="mono">parts.id</td><td>CASCADE</td></tr>
+      <tr><td>57</td><td class="mono">users</td><td class="mono">department_id</td><td class="mono">departments.id</td><td>SET NULL</td></tr>
+      <tr><td>58</td><td class="mono">users</td><td class="mono">division_id</td><td class="mono">divisions.id</td><td>SET NULL</td></tr>
+    </tbody>
+  </table>
+  <p class="small">Catatan: total 58 constraint foreign key. Beberapa tabel memiliki lebih dari satu FK (mis. <code>kpi_actuals</code>, <code>repair_orders</code>, <code>operator_entries</code>).</p>
+
+  <h3>5.8 Relasi Logis Tanpa Foreign Key Fisik</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:44mm;">Kolom</th><th style="width:40mm;">Target Logis</th><th>Alasan / Risiko</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">parts.customer_id</td><td>ERP <code>mstcustomer.cus_id</code></td><td>Master customer berada di database ERP terpisah; tidak bisa di-FK lintas database.</td></tr>
+      <tr><td class="mono">surat_jalans.customer_id</td><td>ERP <code>mstcustomer.cus_id</code></td><td>Sama seperti di atas; perlu validasi aplikasi.</td></tr>
+      <tr><td class="mono">production_trials.customer_id</td><td>ERP <code>mstcustomer.cus_id</code></td><td>Sama seperti di atas.</td></tr>
+      <tr><td class="mono">sales_target_monthly.created_by / updated_by</td><td><code>users.id</code></td><td>Disimpan sebagai <code>unsignedBigInteger</code> tanpa constraint; berpotensi orphan.</td></tr>
+      <tr><td class="mono">audit_logs.repair_order_id</td><td><code>repair_orders.id</code></td><td>Hanya indeks, tanpa FK; log tetap ada meski SPK dihapus (soft delete).</td></tr>
+      <tr><td class="mono">audit_logs.model_type / model_id</td><td>Polimorfik</td><td>Relasi polimorfik tidak dapat di-FK; validasi dilakukan di aplikasi.</td></tr>
+      <tr><td class="mono">line (9 tabel)</td><td><code>production_lines.code</code></td><td>Disimpan sebagai string bebas (PZ6, PHC, PHC1, dll.); normalisasi manual.</td></tr>
+    </tbody>
+  </table>
+  <p class="small">Tabel dengan kolom <code>line</code> berupa string: <code>loading_shifts</code>, <code>loading_items</code>, <code>line_checksheet_entries</code>, <code>master_line_metrics</code>, <code>opac_items</code>, <code>opac_cost_downs</code>, <code>opac_five_s_audits</code>, <code>opac_safety_records</code>, <code>opac_suggestions</code>.</p>
+</section>
+
+<!-- ================= 6. DATA DICTIONARY ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">06</span>Kamus Data Tabel Utama</h2>
+  <p class="sec-sub">Kolom kunci pada tabel yang paling sering dipakai, beserta makna bisnisnya.</p>
+
+  <h3>6.1 <code>users</code> — Pengguna &amp; RBAC</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:36mm;">Kolom</th><th style="width:26mm;">Tipe</th><th>Keterangan</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">id</td><td>bigint PK</td><td>Identitas pengguna.</td></tr>
+      <tr><td class="mono">name, email, password</td><td>string</td><td>Kredensial dasar; password di-hash otomatis.</td></tr>
+      <tr><td class="mono">role</td><td>string(30)</td><td>super_admin, management, division_head, department_head, staff, viewer.</td></tr>
+      <tr><td class="mono">division_id / department_id</td><td>FK nullable</td><td>Penempatan organisasi; menentukan visibilitas data.</td></tr>
+      <tr><td class="mono">department_label</td><td>string(120)</td><td>Label bebas ERP (mis. "Line PZIR", "GA").</td></tr>
+      <tr><td class="mono">production_line</td><td>string(30)</td><td>Line tempat pengguna bertugas (untuk Repair Order).</td></tr>
+      <tr><td class="mono">role_title</td><td>string(120)</td><td>Jabatan yang dicetak pada tanda tangan.</td></tr>
+      <tr><td class="mono">level</td><td>tinyint</td><td>Level ISO 1–4 (Requester, Examiner, Receiver SPK, Admin ISO).</td></tr>
+      <tr><td class="mono">is_active, last_login_at</td><td>bool, timestamp</td><td>Status akun dan jejak login terakhir.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>6.2 <code>kpis</code>, <code>kpi_targets</code>, <code>kpi_actuals</code></h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:36mm;">Tabel.Kolom</th><th style="width:26mm;">Tipe</th><th>Keterangan</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">kpis.code</td><td>string(40)</td><td>Kode KPI unik per departemen (mis. MKT-01).</td></tr>
+      <tr><td class="mono">kpis.perspective</td><td>string(30)</td><td>Perspektif BSC: financial, customer, internal, learning.</td></tr>
+      <tr><td class="mono">kpis.polarity</td><td>string(20)</td><td><code>max</code> (semakin tinggi semakin baik) atau <code>min</code>.</td></tr>
+      <tr><td class="mono">kpis.weight</td><td>decimal(6,2)</td><td>Bobot KPI dalam departemen.</td></tr>
+      <tr><td class="mono">kpis.production_line_id</td><td>FK nullable</td><td>KPI spesifik line; null untuk KPI departemen.</td></tr>
+      <tr><td class="mono">kpi_targets.target_value</td><td>decimal(15,4)</td><td>Target per KPI per periode.</td></tr>
+      <tr><td class="mono">kpi_actuals.actual_value</td><td>decimal(15,4)</td><td>Realisasi; boleh null sebelum diisi.</td></tr>
+      <tr><td class="mono">kpi_actuals.status</td><td>string(20)</td><td>draft → submitted → approved/rejected.</td></tr>
+      <tr><td class="mono">kpi_actuals.submitted_by / reviewed_by</td><td>FK users</td><td>Jejak pengaju dan penyetuju.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>6.3 <code>parts</code> — Master Part</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:36mm;">Kolom</th><th style="width:26mm;">Tipe</th><th>Keterangan</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">code</td><td>string unique</td><td>Kode part internal EPINDO.</td></tr>
+      <tr><td class="mono">customer_id</td><td>bigint nullable*</td><td>Pemilik material di ERP (<code>mstcustomer.cus_id</code>).</td></tr>
+      <tr><td class="mono">customer_part_code</td><td>string</td><td>Kode part versi customer.</td></tr>
+      <tr><td class="mono">dm2_per_unit</td><td>decimal(12,4)</td><td>Luas permukaan per unit (dm²) — dasar KPI produktivitas.</td></tr>
+      <tr><td class="mono">status</td><td>enum</td><td>trial → continue (reguler) → discontinue.</td></tr>
+      <tr><td class="mono">months_inactive</td><td>integer</td><td>Auto-discontinue setelah 6 bulan tidak aktif.</td></tr>
+      <tr><td class="mono">discontinued_by</td><td>FK users</td><td>Marketing yang menonaktifkan part.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>6.4 <code>operator_entries</code> — Form Operator Terkunci</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:36mm;">Kolom</th><th style="width:26mm;">Tipe</th><th>Keterangan</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">section</td><td>string(40)</td><td>incoming, trial, engineering, loading, production, inspection, delivery, receipt, invoice, part_return, ng_grouping.</td></tr>
+      <tr><td class="mono">reference</td><td>string(60) unique</td><td>Nomor otomatis <code>OP-&lt;PREFIX&gt;-&lt;YYYYMMDD&gt;-&lt;0001&gt;</code>.</td></tr>
+      <tr><td class="mono">data</td><td>JSON</td><td>Payload field sesuai definisi <code>OperatorSections</code>.</td></tr>
+      <tr><td class="mono">status</td><td>string(20)</td><td><code>submitted</code>; data langsung terkunci.</td></tr>
+      <tr><td class="mono">locked_at / locked_by</td><td>timestamp / FK</td><td>Bukti penguncian setelah simpan.</td></tr>
+      <tr><td class="mono">last_edited_by / last_edit_reason</td><td>FK / text</td><td>Kepala Departemen terakhir dan alasan perubahan (min. 10 karakter).</td></tr>
+      <tr><td class="mono">edit_count</td><td>integer</td><td>Jumlah perubahan pasca-kunci.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>6.5 <code>surat_jalans</code>, <code>production_trials</code>, <code>part_returns</code></h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:36mm;">Tabel.Kolom</th><th style="width:26mm;">Tipe</th><th>Keterangan</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">surat_jalans.number</td><td>string unique</td><td>Nomor surat jalan.</td></tr>
+      <tr><td class="mono">surat_jalans.barcode</td><td>string unique</td><td>Barcode untuk scan.</td></tr>
+      <tr><td class="mono">surat_jalans.status</td><td>enum</td><td>draft → sent → returned → invoiced.</td></tr>
+      <tr><td class="mono">surat_jalans.production_trial_id</td><td>FK nullable</td><td>Menghubungkan surat jalan part baru ke kartu trial.</td></tr>
+      <tr><td class="mono">production_trials.qcpc_status</td><td>enum</td><td>pending / passed / failed.</td></tr>
+      <tr><td class="mono">production_trials.quantity_dm2</td><td>decimal(12,4)</td><td>Kuantitas trial dalam dm².</td></tr>
+      <tr><td class="mono">part_returns.ng_type</td><td>enum</td><td>coating, thickness, adhesion, appearance, dimension, other.</td></tr>
+      <tr><td class="mono">part_returns.status</td><td>enum</td><td>received → inspected → reworked / scrapped / credited.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>6.6 <code>opac_plans</code> &amp; <code>repair_orders</code></h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:36mm;">Tabel.Kolom</th><th style="width:26mm;">Tipe</th><th>Keterangan</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">opac_plans.year</td><td>smallint unique</td><td>Satu rencana OPAC per tahun.</td></tr>
+      <tr><td class="mono">opac_plans.planned_hours_per_month</td><td>decimal(8,2)</td><td>Dasar perhitungan OEE.</td></tr>
+      <tr><td class="mono">opac_plans.active_headcount</td><td>integer</td><td>Jumlah manpower aktif.</td></tr>
+      <tr><td class="mono">repair_orders.nomor</td><td>string unique</td><td>Nomor SPK.</td></tr>
+      <tr><td class="mono">repair_orders.status</td><td>string(40)</td><td>Menunggu Pemeriksa, Direvisi, Diterima, Selesai, dst.</td></tr>
+      <tr><td class="mono">repair_orders.effective_commitment_date</td><td>date</td><td>Tanggal komitmen efektif (dapat berubah via reschedule).</td></tr>
+      <tr><td class="mono">repair_orders.diminta_at / diperiksa_at / diterima_at</td><td>timestamp</td><td>Tiga tahap otorisasi ISO 9001.</td></tr>
+      <tr><td class="mono">repair_orders.repair_hours / downtime_hours</td><td>decimal(8,2)</td><td>Dasar KPI maintenance &amp; SLA.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <p><strong>Prinsip kamus data.</strong> Tabel transaksi menyimpan nilai dalam satuan <strong>dm²</strong> (bukan unit) untuk produksi, sesuai kebutuhan KPI produktivitas, NG internal, dan kepatuhan standar. KPI QC menggunakan jumlah <strong>part return</strong>.</p>
+  </div>
+</section>
+
+<!-- ================= 7. SECURITY ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">07</span>Audit Keamanan &amp; Kontrol Akses</h2>
+  <p class="sec-sub">Autentikasi, otorisasi, perlindungan input, rahasia, dan jejak audit.</p>
+
+  <h3>7.1 Yang Sudah Baik</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:44mm;">Kontrol</th><th>Bukti / Implementasi</th></tr></thead>
+    <tbody>
+      <tr><td>Password hashing</td><td>Cast <code>'password' => 'hashed'</code> pada model <code>User</code>; password tidak pernah disimpan plaintext.</td></tr>
+      <tr><td>Rate limit login</td><td>Route login memakai <code>throttle:10,1</code> (10 percobaan/menit).</td></tr>
+      <tr><td>CSRF</td><td>Seluruh route web berada pada grup middleware <code>web</code> (token CSRF aktif).</td></tr>
+      <tr><td>Otorisasi berlapis</td><td>Middleware <code>EnsureRole</code>, scope <code>visibleTo</code>, dan aturan <code>canBeEditedBy</code> pada entri operator.</td></tr>
+      <tr><td>Kredensial integrasi</td><td><code>IntegrationSource.credentials</code> memakai cast <code>encrypted:array</code> dan disembunyikan dari serialisasi.</td></tr>
+      <tr><td>Token ingest</td><td>Disimpan sebagai hash SHA-256; verifikasi memakai <code>hash_equals</code> (timing-safe).</td></tr>
+      <tr><td>Audit trail</td><td><code>audit_logs</code> mencatat pengguna, aksi, model, nilai lama/baru, IP; revisi operator menyimpan alasan.</td></tr>
+      <tr><td>Demo switch terkunci</td><td><code>/demo/switch-user</code> menolak (403) bila <code>app.demo_mode</code> mati.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>7.2 Temuan Keamanan</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:12mm;">ID</th><th style="width:20mm;">Tingkat</th><th>Temuan</th><th>Rekomendasi</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">F-03</td><td><span class="pill p-high">TINGGI</span></td><td><code>.env</code> masih <code>APP_ENV=local</code>, <code>APP_DEBUG=true</code>, <code>APP_DEMO_MODE=true</code>. Stack trace dan pemilih akun demo dapat terekspos bila dipakai apa adanya.</td><td>Set <code>APP_ENV=production</code>, <code>APP_DEBUG=false</code>, <code>APP_DEMO_MODE=false</code>; jalankan <code>config:cache</code>.</td></tr>
+      <tr><td class="mono">F-07</td><td><span class="pill p-med">SEDANG</span></td><td><code>AllowSessionOrApiKey</code> memanggil <code>env('EPINDO_API_KEY')</code> saat runtime. Saat <code>config:cache</code> aktif, <code>env()</code> di luar file config dapat mengembalikan null sehingga autentikasi API gagal.</td><td>Pindahkan ke <code>config/epindo.php</code> dan baca via <code>config()</code>.</td></tr>
+      <tr><td class="mono">F-08</td><td><span class="pill p-med">SEDANG</span></td><td>Route <code>POST /api/v1/epindo/epi-chat</code> dan <code>/tts</code> didefinisikan di <code>routes/web.php</code> sehingga terkena CSRF. Klien API eksternal akan menerima 419.</td><td>Pindahkan endpoint tulis ke <code>routes/api.php</code> atau kecualikan URI pada <code>validateCsrfTokens(except: [...])</code>.</td></tr>
+      <tr><td class="mono">F-12</td><td><span class="pill p-med">SEDANG</span></td><td><code>SESSION_ENCRYPT=false</code> dan <code>SESSION_SECURE_COOKIE</code> belum diaktifkan. Berisiko bila diakses via HTTP.</td><td>Aktifkan enkripsi sesi dan cookie <code>Secure</code> di belakang HTTPS.</td></tr>
+      <tr><td class="mono">F-13</td><td><span class="pill p-low">RENDAH</span></td><td>Endpoint ingest belum memiliki rate limit eksplisit.</td><td>Tambahkan <code>throttle</code> pada route ingest.</td></tr>
+      <tr><td class="mono">F-18</td><td><span class="pill p-low">RENDAH</span></td><td>Saat <code>demo_mode</code> aktif, pengguna terautentikasi mana pun dapat mengubah tanggal simulasi SLA.</td><td>Batasi ke Admin ISO; matikan saat produksi.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>7.3 Matriks Akses Modul</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:36mm;">Modul</th><th>super_admin</th><th>management</th><th>division_head</th><th>department_head</th><th>staff</th><th>viewer</th></tr></thead>
+    <tbody>
+      <tr><td>Master Data (tulis)</td><td>✔</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+      <tr><td>Master Data (lihat)</td><td>✔</td><td>✔</td><td>✔</td><td>—</td><td>—</td><td>—</td></tr>
+      <tr><td>Realisasi KPI (input)</td><td>✔</td><td>—</td><td>—</td><td>✔</td><td>✔</td><td>—</td></tr>
+      <tr><td>Approval KPI</td><td>✔</td><td>✔</td><td>✔</td><td>✔</td><td>—</td><td>—</td></tr>
+      <tr><td>Form Operator (input)</td><td>✔</td><td>—</td><td>—</td><td>✔</td><td>✔ (dept sendiri)</td><td>—</td></tr>
+      <tr><td>Form Operator (edit)</td><td>✔</td><td>—</td><td>—</td><td>✔ (dept sendiri)</td><td>—</td><td>—</td></tr>
+      <tr><td>Integrasi / Import</td><td>✔</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+      <tr><td>Repair Order</td><td>✔</td><td>lihat</td><td>lihat</td><td>sesuai level</td><td>sesuai level</td><td>lihat</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ================= 8. DATA INTEGRITY ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">08</span>Audit Integritas Data</h2>
+  <p class="sec-sub">Konsistensi relasi, normalisasi, validasi payload, dan risiko duplikasi.</p>
+
+  <h3>8.1 Ringkasan Integritas</h3>
+  <div class="grid g3">
+    <div class="stat"><div class="num">58</div><div class="lbl">Kolom Foreign Key</div></div>
+    <div class="stat"><div class="num">7</div><div class="lbl">Relasi Logis Tanpa FK</div></div>
+    <div class="stat"><div class="num">9</div><div class="lbl">Tabel dengan Line String</div></div>
+  </div>
+  <p style="margin-top:4mm;">Secara umum, tabel transaksi inti sudah memiliki foreign key dengan kebijakan <code>CASCADE</code> atau <code>SET NULL</code> yang wajar. Namun terdapat tiga area yang perlu perhatian: <strong>referensi eksternal ERP</strong>, <strong>representasi line</strong>, dan <strong>payload JSON</strong>.</p>
+
+  <h3>8.2 Temuan Integritas Data</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:12mm;">ID</th><th style="width:20mm;">Tingkat</th><th>Temuan</th><th>Dampak</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">F-01</td><td><span class="pill p-high">TINGGI</span></td><td>Migrasi <code>2026_12_05_215808_create_surat_jalans_table.php</code> membuat FK <code>production_trial_id</code> ke tabel <code>production_trials</code> yang baru dibuat pada migrasi <code>...215810</code>.</td><td>Migrasi bersih gagal di MySQL/PostgreSQL (<em>errno 1824</em>). SQLite toleran sehingga bug tidak terlihat di lokal.</td></tr>
+      <tr><td class="mono">F-02</td><td><span class="pill p-high">TINGGI</span></td><td><code>Part::customer()</code> memanggil <code>App\Models\Customer</code> yang tidak ada di direktori model.</td><td>Setiap pemanggilan relasi melempar <em>Class not found</em>; fitur yang memakai customer akan gagal.</td></tr>
+      <tr><td class="mono">F-04</td><td><span class="pill p-high">TINGGI</span></td><td>Terdapat dua jalur penyimpanan proses: tabel domain (<code>parts</code>, <code>production_trials</code>, <code>surat_jalans</code>, <code>part_returns</code>) dan <code>operator_entries</code> (JSON) untuk bagian yang sama.</td><td>Data ganda, laporan lintas bagian tidak konsisten, dan sulit menentukan sumber kebenaran.</td></tr>
+      <tr><td class="mono">F-05</td><td><span class="pill p-med">SEDANG</span></td><td>Kolom <code>line</code> pada 9 tabel berupa string bebas; normalisasi <code>PHC1 → PHC</code> dilakukan manual di kode.</td><td>Salah ketik/varian kode menyebabkan data tidak teragregasi dan KPI per line meleset.</td></tr>
+      <tr><td class="mono">F-06</td><td><span class="pill p-med">SEDANG</span></td><td>FK hilang pada <code>sales_target_monthly.created_by/updated_by</code>, <code>audit_logs.repair_order_id</code>, dan relasi polimorfik.</td><td>Data yatim (orphan) dan audit yang menunjuk entitas tidak ada.</td></tr>
+      <tr><td class="mono">F-09</td><td><span class="pill p-med">SEDANG</span></td><td>Kolom JSON (<code>operator_entries.data</code>, <code>opac_items.monthly_targets/actuals</code>, <code>erp_metric_mappings.numerator/denominator</code>) tidak divalidasi skema di level database.</td><td>Struktur payload dapat berubah tanpa migrasi; laporan bisa error saat membaca kunci yang hilang.</td></tr>
+      <tr><td class="mono">F-14</td><td><span class="pill p-low">RENDAH</span></td><td><code>IngestController</code> menulis <code>'submitted_by' => $submit ? null : null</code> (selalu null).</td><td>Jejak pengaju realisasi via API tidak tercatat; indikasi kode belum selesai.</td></tr>
+      <tr><td class="mono">F-17</td><td><span class="pill p-low">RENDAH</span></td><td>Komentar migrasi mengandung karakter mojibake (mis. <code>dmA�</code>) akibat encoding.</td><td>Kosmetik; tidak memengaruhi data, tetapi mengurangi keterbacaan.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>8.3 Analisis Relasi Kunci</h3>
+  <h4>Rantai Organisasi → KPI</h4>
+  <p><code>divisions</code> 1→N <code>departments</code> 1→N <code>kpis</code> 1→N <code>kpi_targets</code>/<code>kpi_actuals</code>. Setiap KPI terikat pada satu departemen; KPI dapat pula terikat pada satu line melalui <code>production_line_id</code>. Relasi ini bersih dan mendukung agregasi per divisi/departemen/line.</p>
+
+  <h4>Rantai Proses Bisnis</h4>
+  <p><code>parts</code> 1→N <code>production_trials</code> 1→N <code>surat_jalans</code> 1→N <code>part_returns</code>. Surat jalan dapat merujuk trial (untuk part baru) dan part; retur selalu merujuk surat jalan dan part. Rantai ini sudah mendukung penelusuran (traceability) dari trial hingga retur.</p>
+
+  <h4>Form Operator &amp; Revisi</h4>
+  <p><code>operator_entries</code> 1→N <code>operator_entry_revisions</code>. Setiap entri menyimpan pembuat, pengunci, editor terakhir, dan alasan. Revisi menyimpan snapshot <code>old_data</code> dan <code>new_data</code>, sehingga perubahan dapat diaudit tanpa kehilangan histori. Ini adalah pola yang tepat untuk kebutuhan “data terkunci, hanya Kepala Departemen yang boleh mengedit”.</p>
+
+  <h4>OPAC &amp; Repair Order</h4>
+  <p><code>opac_plans</code> 1→N seluruh tabel <code>opac_*</code>; <code>repair_orders</code> 1→N jobs, spareparts, photos, workers, reschedules. Keduanya memakai <code>CASCADE</code> untuk tabel anak, sehingga penghapusan induk membersihkan detail — sesuai untuk data operasional, tetapi perlu kehati-hatian karena <code>repair_orders</code> juga memakai <em>soft delete</em>.</p>
+
+  <div class="callout danger">
+    <p><strong>Risiko utama.</strong> Kombinasi F-01 dan F-04 dapat menyebabkan kegagalan deployment sekaligus inkonsistensi laporan. Keduanya perlu diselesaikan sebelum UAT dengan data nyata.</p>
+  </div>
+</section>
+
+<!-- ================= 9. CODE & TESTS ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">09</span>Kualitas Kode &amp; Pengujian</h2>
+  <p class="sec-sub">Struktur, konsistensi, format, dan cakupan tes.</p>
+
+  <h3>9.1 Statistik Kode</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:60mm;">Metrik</th><th>Nilai</th></tr></thead>
+    <tbody>
+      <tr><td>File PHP/Blade</td><td>201 file</td></tr>
+      <tr><td>Baris kode (app, database, routes, resources, tests)</td><td>±32.878 baris</td></tr>
+      <tr><td>Controller</td><td>28 (termasuk 4 di namespace Api/Operator)</td></tr>
+      <tr><td>Service</td><td>20</td></tr>
+      <tr><td>Model</td><td>36</td></tr>
+      <tr><td>View Blade</td><td>52</td></tr>
+      <tr><td>Route</td><td>145</td></tr>
+      <tr><td>Migration</td><td>24</td></tr>
+      <tr><td>Test file</td><td>12</td></tr>
+    </tbody>
+  </table>
+
+  <h3>9.2 Hasil Pengujian</h3>
+  <div class="grid g3">
+    <div class="stat"><div class="num" style="color:#15803d;">56</div><div class="lbl">Tes Lulus</div></div>
+    <div class="stat"><div class="num">259</div><div class="lbl">Assertion</div></div>
+    <div class="stat"><div class="num" style="color:#15803d;">0</div><div class="lbl">Tes Gagal</div></div>
+  </div>
+  <p style="margin-top:4mm;">Rangkaian tes mencakup autentikasi, RBAC, master data, form departemen/divisi, serta aturan penguncian dan revisi form operator. Format kode telah dirapikan dengan <strong>Laravel Pint</strong> pada folder <code>app</code>, <code>database</code>, <code>routes</code>, dan <code>tests</code>.</p>
+
+  <h3>9.3 Cakupan yang Perlu Ditambah</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:52mm;">Area</th><th>Status</th><th>Rekomendasi</th></tr></thead>
+    <tbody>
+      <tr><td>Form operator (lock/edit/reason)</td><td><span class="pill p-ok">TERUJI</span></td><td>Pertahankan; tambah kasus batas alasan &amp; akses lintas divisi.</td></tr>
+      <tr><td>Autentikasi &amp; RBAC</td><td><span class="pill p-ok">TERUJI</span></td><td>Tambah uji sesi kedaluwarsa &amp; akun nonaktif.</td></tr>
+      <tr><td>Master data &amp; form unit</td><td><span class="pill p-ok">TERUJI</span></td><td>Tambah uji validasi target penjualan.</td></tr>
+      <tr><td>OPAC / OEE</td><td><span class="pill p-med">BELUM</span></td><td>Uji kalkulasi OEE, cost down, 5S, safety.</td></tr>
+      <tr><td>Repair Order ISO</td><td><span class="pill p-med">BELUM</span></td><td>Uji alur 3 tanda tangan, reschedule, BAST.</td></tr>
+      <tr><td>Integrasi ERP / API</td><td><span class="pill p-med">BELUM</span></td><td>Uji kontrak API, ingest token, penanganan error.</td></tr>
+      <tr><td>Loading &amp; checksheet</td><td><span class="pill p-med">BELUM</span></td><td>Uji agregasi hanger/dm² dan status inspeksi.</td></tr>
+      <tr><td>Migrasi bersih (MySQL)</td><td><span class="pill p-high">BELUM</span></td><td>Uji <code>migrate:fresh</code> di MySQL — akan menangkap F-01.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>9.4 Kekuatan &amp; Kelemahan</h3>
+  <div class="grid g2">
+    <div class="card">
+      <h4 style="margin-top:0;color:#15803d;">Kekuatan</h4>
+      <ul style="margin-bottom:0;">
+        <li>Pemisahan controller/service/model cukup konsisten.</li>
+        <li>Domain operator memakai service + revisi + audit (pola baik).</li>
+        <li>Kebijakan <code>CASCADE</code>/<code>SET NULL</code> dipilih secara sadar.</li>
+        <li>Format kode seragam (Pint) dan UI berbahasa Indonesia.</li>
+        <li>Data dummy terpisah dengan prefix yang mudah dibersihkan.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4 style="margin-top:0;color:#b91c1c;">Kelemahan</h4>
+      <ul style="margin-bottom:0;">
+        <li>Beberapa controller/view sangat besar (Repair Order, OPAC).</li>
+        <li>Dua model data paralel untuk proses yang sama (F-04).</li>
+        <li>Validasi payload JSON belum terpusat.</li>
+        <li>Cakupan tes belum merata ke seluruh modul.</li>
+        <li>Ketergantungan CDN Tailwind &amp; kelas dinamis.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 10. RISK REGISTER ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">10</span>Register Risiko &amp; Rekomendasi</h2>
+  <p class="sec-sub">Prioritas perbaikan berdasarkan dampak dan kemungkinan.</p>
+
+  <h3>10.1 Register Risiko</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:12mm;">ID</th><th>Risiko</th><th style="width:16mm;">Dampak</th><th style="width:18mm;">Kemungkinan</th><th style="width:16mm;">Level</th><th style="width:42mm;">Prioritas</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">F-01</td><td>Migrasi gagal di MySQL karena urutan FK.</td><td>Tinggi</td><td>Tinggi</td><td><span class="pill p-high">TINGGI</span></td><td>P0 — sebelum deploy</td></tr>
+      <tr><td class="mono">F-02</td><td>Relasi <code>Customer</code> tidak ada.</td><td>Tinggi</td><td>Sedang</td><td><span class="pill p-high">TINGGI</span></td><td>P0 — sebelum UAT</td></tr>
+      <tr><td class="mono">F-03</td><td>Mode debug/demo aktif di produksi.</td><td>Tinggi</td><td>Tinggi</td><td><span class="pill p-high">TINGGI</span></td><td>P0 — sebelum deploy</td></tr>
+      <tr><td class="mono">F-04</td><td>Duplikasi data domain vs operator JSON.</td><td>Tinggi</td><td>Sedang</td><td><span class="pill p-high">TINGGI</span></td><td>P1 — 2–4 minggu</td></tr>
+      <tr><td class="mono">F-05</td><td>Line string tidak konsisten.</td><td>Sedang</td><td>Tinggi</td><td><span class="pill p-med">SEDANG</span></td><td>P1 — 2–4 minggu</td></tr>
+      <tr><td class="mono">F-06</td><td>FK hilang / data yatim.</td><td>Sedang</td><td>Sedang</td><td><span class="pill p-med">SEDANG</span></td><td>P2 — 1–2 bulan</td></tr>
+      <tr><td class="mono">F-07</td><td>API key gagal saat config cache.</td><td>Sedang</td><td>Sedang</td><td><span class="pill p-med">SEDANG</span></td><td>P1 — 1 minggu</td></tr>
+      <tr><td class="mono">F-08</td><td>POST API terkena CSRF.</td><td>Sedang</td><td>Sedang</td><td><span class="pill p-med">SEDANG</span></td><td>P1 — 1 minggu</td></tr>
+      <tr><td class="mono">F-09</td><td>JSON tanpa validasi skema.</td><td>Sedang</td><td>Sedang</td><td><span class="pill p-med">SEDANG</span></td><td>P2 — 1–2 bulan</td></tr>
+      <tr><td class="mono">F-10</td><td>Cakupan tes belum merata.</td><td>Sedang</td><td>Tinggi</td><td><span class="pill p-med">SEDANG</span></td><td>P2 — 1–3 bulan</td></tr>
+      <tr><td class="mono">F-11</td><td>SQLite untuk produksi multi-user.</td><td>Tinggi</td><td>Sedang</td><td><span class="pill p-med">SEDANG</span></td><td>P1 — sebelum go-live</td></tr>
+      <tr><td class="mono">F-12</td><td>Sesi tidak terenkripsi / cookie tidak secure.</td><td>Sedang</td><td>Sedang</td><td><span class="pill p-med">SEDANG</span></td><td>P1 — sebelum go-live</td></tr>
+      <tr><td class="mono">F-13</td><td>Ingest tanpa rate limit.</td><td>Rendah</td><td>Sedang</td><td><span class="pill p-low">RENDAH</span></td><td>P3 — 1–3 bulan</td></tr>
+      <tr><td class="mono">F-14</td><td><code>submitted_by</code> selalu null.</td><td>Rendah</td><td>Tinggi</td><td><span class="pill p-low">RENDAH</span></td><td>P3 — 1 bulan</td></tr>
+      <tr><td class="mono">F-15</td><td><code>APP_URL</code> tidak sesuai port.</td><td>Rendah</td><td>Tinggi</td><td><span class="pill p-low">RENDAH</span></td><td>P3 — 1 minggu</td></tr>
+      <tr><td class="mono">F-16</td><td>Tailwind CDN &amp; kelas dinamis.</td><td>Rendah</td><td>Sedang</td><td><span class="pill p-low">RENDAH</span></td><td>P3 — 1–2 bulan</td></tr>
+      <tr><td class="mono">F-17</td><td>Mojibake komentar migrasi.</td><td>Rendah</td><td>Tinggi</td><td><span class="pill p-low">RENDAH</span></td><td>P3 — housekeeping</td></tr>
+      <tr><td class="mono">F-18</td><td>Simulasi tanggal bebas saat demo.</td><td>Rendah</td><td>Rendah</td><td><span class="pill p-low">RENDAH</span></td><td>P3 — 1 bulan</td></tr>
+    </tbody>
+  </table>
+
+  <h3>10.2 Rencana Tindak Lanjut</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:34mm;">Jangka Waktu</th><th>Fokus</th><th>Item</th></tr></thead>
+    <tbody>
+      <tr><td><strong>0–7 hari</strong><br><span class="small">Sebelum UAT</span></td><td>Stabilitas &amp; keamanan dasar</td><td>Perbaiki urutan migrasi (F-01); buat/rapikan model Customer (F-02); set <code>.env</code> produksi (F-03); pindahkan API key ke config (F-07); perbaiki CSRF endpoint tulis (F-08); set <code>APP_URL</code> (F-15).</td></tr>
+      <tr><td><strong>1–4 minggu</strong><br><span class="small">Menuju go-live</span></td><td>Integritas &amp; konsistensi</td><td>Sepakati sumber kebenaran data proses (F-04); tambah FK/validasi line (F-05, F-06); validasi JSON (F-09); aktifkan enkripsi sesi (F-12); siapkan MySQL produksi (F-11).</td></tr>
+      <tr><td><strong>1–3 bulan</strong><br><span class="small">Pasca go-live</span></td><td>Pengujian &amp; operasional</td><td>Perluas cakupan tes (F-10); uji integrasi ERP dengan salinan database; tambah rate limit (F-13); perbaiki jejak ingest (F-14); build Tailwind (F-16); monitoring, backup, dan CI.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>10.3 Rekomendasi Arsitektur Data</h3>
+  <ol>
+    <li><strong>Tetapkan sumber kebenaran.</strong> Untuk proses yang sudah punya tabel domain, jadikan tabel domain sebagai sumber utama dan gunakan <code>operator_entries</code> sebagai antarmuka input yang menulis ke tabel domain — atau sebaliknya, jika JSON dipertahankan, buat tabel bayangan/ETL untuk pelaporan.</li>
+    <li><strong>Normalisasi line.</strong> Tambahkan <code>production_line_id</code> (FK) atau minimal validasi <em>enum</em> pada semua kolom <code>line</code>, dengan normalisasi <code>PHC1 → PHC</code> di satu service.</li>
+    <li><strong>Kontrak payload.</strong> Definisikan skema JSON per section (mis. via FormRequest/DTO) dan simpan versi skema di payload agar perubahan field dapat dilacak.</li>
+    <li><strong>Migrasi portabel.</strong> Uji <code>migrate:fresh</code> pada MySQL sejak awal; hindari FK ke tabel yang belum dibuat.</li>
+    <li><strong>Observability.</strong> Aktifkan log terstruktur, health check (<code>/up</code> sudah ada), dan alert untuk kegagalan integrasi.</li>
+  </ol>
+</section>
+
+<!-- ================= 11. CONCLUSION ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">11</span>Kesimpulan</h2>
+  <p class="sec-sub">Penilaian akhir dan langkah berikutnya.</p>
+
+  <p><strong>EPINDO ERP &amp; KPI adalah aplikasi yang ambisius dan sudah mencapai tahap fungsional yang solid.</strong> Dalam satu platform, aplikasi ini menyatukan organisasi, KPI, proses bisnis electroplating, OPAC/OEE, repair order ISO 9001, integrasi ERP, serta asisten AI bersuara Indonesia. Struktur database mencakup 36 tabel domain dengan 58 relasi foreign key, dan modul Form Operator menunjukkan praktik tata kelola data yang matang melalui penguncian dan revisi beralasan.</p>
+
+  <p>Dari sisi kesiapan, aplikasi <strong>sangat layak untuk demo, UAT, dan presentasi manajemen</strong>. Seluruh 56 tes lulus, format kode bersih, dan alur utama telah berjalan. Namun, audit menemukan <strong>empat risiko tinggi</strong> yang harus ditutup sebelum produksi: urutan migrasi yang tidak portabel, relasi model yang hilang, konfigurasi lingkungan yang masih mode lokal/demo, dan duplikasi model data proses.</p>
+
+  <div class="grid g2" style="margin:5mm 0;">
+    <div class="card" style="border-left:5px solid #15803d;">
+      <h4 style="margin-top:0;color:#15803d;">Siap untuk</h4>
+      <ul style="margin-bottom:0;">
+        <li>Demo internal &amp; presentasi manajemen.</li>
+        <li>UAT dengan data dummy / data terbatas.</li>
+        <li>Pelatihan operator &amp; kepala departemen.</li>
+        <li>Pengumpulan umpan balik proses bisnis.</li>
+      </ul>
+    </div>
+    <div class="card" style="border-left:5px solid #b91c1c;">
+      <h4 style="margin-top:0;color:#b91c1c;">Belum siap untuk</h4>
+      <ul style="margin-bottom:0;">
+        <li>Go-live produksi tanpa perbaikan P0.</li>
+        <li>Migrasi database MySQL bersih.</li>
+        <li>Akses publik lewat internet.</li>
+        <li>Klaim integritas laporan lintas bagian.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="callout">
+    <p><strong>Rekomendasi utama.</strong> Bentuk <em>sprint perbaikan 2 minggu</em> untuk menutup F-01 s.d. F-04 dan F-07/F-08, lalu jalankan <em>migrate:fresh</em> di MySQL serta uji integrasi dengan salinan ERP. Setelah itu, aplikasi dapat dinaikkan statusnya menjadi <strong>siap produksi terbatas</strong> dengan pengawasan.</p>
+  </div>
+
+  <p class="footer-note">Laporan ini disusun berdasarkan kondisi basis kode dan database pada 6 Desember 2026. Temuan bersifat point-in-time dan perlu diverifikasi ulang setelah perbaikan dilakukan.</p>
+</section>
+
+<!-- ================= 12. APPENDIX ================= -->
+<section class="section">
+  <h2 class="sec"><span class="sec-num">12</span>Lampiran Teknis</h2>
+  <p class="sec-sub">Inventaris route, model, file kunci, dan glosarium.</p>
+
+  <h3>A. Route per Modul</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:46mm;">Prefiks</th><th style="width:20mm;">Jumlah</th><th>Fungsi</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">opac</td><td class="num-r">16</td><td>Rencana OPAC, item, cost down, 5S, safety, suggestion, ekspor.</td></tr>
+      <tr><td class="mono">api</td><td class="num-r">14</td><td>API v1 EPINDO, EPI chat/TTS, ingest.</td></tr>
+      <tr><td class="mono">repair-orders</td><td class="num-r">14</td><td>SPK, tanda tangan, progres, BAST, foto.</td></tr>
+      <tr><td class="mono">progress</td><td class="num-r">8</td><td>Progres perbaikan &amp; reschedule.</td></tr>
+      <tr><td class="mono">operator</td><td class="num-r">7</td><td>Form operator 11 bagian (index, section, create, store, show, edit, update).</td></tr>
+      <tr><td class="mono">integrations</td><td class="num-r">7</td><td>Integrasi, mapping, sinkronisasi, log.</td></tr>
+      <tr><td class="mono">departments / divisions</td><td class="num-r">6 / 6</td><td>Master organisasi.</td></tr>
+      <tr><td class="mono">kpis</td><td class="num-r">6</td><td>Master KPI.</td></tr>
+      <tr><td class="mono">loading</td><td class="num-r">6</td><td>Loading/unloading shift &amp; item.</td></tr>
+      <tr><td class="mono">users / users-audit</td><td class="num-r">6 / 4</td><td>Manajemen pengguna &amp; audit.</td></tr>
+      <tr><td class="mono">actuals / periods / approvals</td><td class="num-r">5 / 4 / 4</td><td>Realisasi, periode, approval KPI.</td></tr>
+      <tr><td class="mono">sales-target</td><td class="num-r">4</td><td>Target penjualan bulanan.</td></tr>
+      <tr><td class="mono">reports / import-dummy</td><td class="num-r">3 / 3</td><td>Laporan &amp; manajemen data dummy.</td></tr>
+      <tr><td class="mono">dashboard / manager / line / oee</td><td class="num-r">2 / 2 / 2 / 1</td><td>Dashboard, portal manajer, workspace line, OEE.</td></tr>
+      <tr><td class="mono">cbd / guide / print / export / demo</td><td class="num-r">1 masing-masing</td><td>CBD, panduan, cetak, ekspor, demo.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>B. Daftar Model (36)</h3>
+  <p class="small mono" style="line-height:1.9;">
+    AuditLog · Department · Division · ErpMetricMapping · IntegrationLog · IntegrationSource · Kpi · KpiActual · KpiPeriod · KpiTarget · LineChecksheetEntry · LoadingItem · LoadingShift · MasterLineMetric · MasterSyncLog · OpacCostDown · OpacFiveSAudit · OpacItem · OpacPlan · OpacSafetyRecord · OpacSuggestion · OperatorEntry · OperatorEntryRevision · Part · PartReturn · ProductionLine · ProductionTrial · RepairOrder · RepairOrderJob · RepairOrderPhoto · RepairOrderReschedule · RepairOrderSparepart · RepairOrderWorker · SalesTargetMonthly · SuratJalan · User
+  </p>
+
+  <h3>C. File Kunci</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:64mm;">Path</th><th>Peran</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">app/Support/OperatorSections.php</td><td>Definisi 11 bagian form operator, field, departemen, prefix.</td></tr>
+      <tr><td class="mono">app/Services/OperatorEntryService.php</td><td>Simpan + kunci, revisi + audit, nomor referensi.</td></tr>
+      <tr><td class="mono">app/Http/Controllers/Operator/OperatorController.php</td><td>Alur index/create/store/show/edit/update + otorisasi.</td></tr>
+      <tr><td class="mono">app/Models/OperatorEntry.php</td><td>Scope visibilitas &amp; aturan edit.</td></tr>
+      <tr><td class="mono">app/Models/OperatorEntryRevision.php</td><td>Riwayat alasan &amp; snapshot data.</td></tr>
+      <tr><td class="mono">app/Http/Middleware/EnsureRole.php</td><td>Pemeriksaan peran &amp; akun aktif.</td></tr>
+      <tr><td class="mono">app/Http/Middleware/AllowSessionOrApiKey.php</td><td>Autentikasi sesi atau API key.</td></tr>
+      <tr><td class="mono">app/Services/KpiScoringService.php</td><td>Perhitungan skor KPI.</td></tr>
+      <tr><td class="mono">app/Services/OeeCalculatorService.php</td><td>Perhitungan OEE.</td></tr>
+      <tr><td class="mono">app/Services/ErpSyncService.php</td><td>Sinkronisasi metrik dari ERP.</td></tr>
+      <tr><td class="mono">config/epindo.php</td><td>Peta line, master table ERP, sumber KPI.</td></tr>
+      <tr><td class="mono">config/erp.php</td><td>Driver, API, allowlist tabel/kolom ERP.</td></tr>
+      <tr><td class="mono">routes/web.php</td><td>145 route utama.</td></tr>
+      <tr><td class="mono">routes/api.php</td><td>Endpoint ingest.</td></tr>
+      <tr><td class="mono">database/migrations/</td><td>24 migrasi skema.</td></tr>
+      <tr><td class="mono">tests/Feature/OperatorEntryTest.php</td><td>9 tes aturan lock/edit/reason/akses.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>D. Metrik Pengujian</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:60mm;">Metrik</th><th>Nilai</th></tr></thead>
+    <tbody>
+      <tr><td>Total tes</td><td>56</td></tr>
+      <tr><td>Lulus</td><td>56 (100%)</td></tr>
+      <tr><td>Gagal</td><td>0</td></tr>
+      <tr><td>Assertion</td><td>259</td></tr>
+      <tr><td>Durasi eksekusi</td><td>±5–7 detik</td></tr>
+      <tr><td>Format kode</td><td>Laravel Pint — bersih</td></tr>
+    </tbody>
+  </table>
+
+  <h3>E. Glosarium</h3>
+  <table class="tbl-tight">
+    <thead><tr><th style="width:40mm;">Istilah</th><th>Makna</th></tr></thead>
+    <tbody>
+      <tr><td><strong>dm²</strong></td><td>Desimeter persegi — satuan luas permukaan part yang dilapisi; dasar KPI produktivitas.</td></tr>
+      <tr><td><strong>QCPC</strong></td><td>Quality Control Process Chart — kepatuhan parameter proses (chemical, pH, suhu, ampere).</td></tr>
+      <tr><td><strong>OPAC</strong></td><td>Objective Plan &amp; Achievement Control — rencana perbaikan tahunan (Form 5.6-1D).</td></tr>
+      <tr><td><strong>OEE</strong></td><td>Overall Equipment Effectiveness — efektivitas peralatan/line.</td></tr>
+      <tr><td><strong>NG</strong></td><td>Not Good — produk cacat/tidak sesuai.</td></tr>
+      <tr><td><strong>SPK</strong></td><td>Surat Perintah Kerja — perintah perbaikan (Repair Order).</td></tr>
+      <tr><td><strong>BAST</strong></td><td>Berita Acara Serah Terima — dokumen penyerahan hasil perbaikan.</td></tr>
+      <tr><td><strong>CBD</strong></td><td>Cost Breakdown / kalkulator harga jasa &amp; penawaran.</td></tr>
+      <tr><td><strong>FK</strong></td><td>Foreign Key — kunci asing penghubung antar tabel.</td></tr>
+      <tr><td><strong>ERD</strong></td><td>Entity Relationship Diagram — diagram hubungan antar entitas/tabel.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout info">
+    <p><strong>Akhir dokumen.</strong> Untuk pertanyaan atau tindak lanjut, hubungi Tim Audit Teknis. Dokumen ini bersifat internal dan tidak untuk disebarkan tanpa izin.</p>
+  </div>
+</section>
+
+</body>
+</html>

@@ -1,0 +1,169 @@
+@import 'tailwindcss';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+@source '../../app/Enums/*.php';
+@source '../../app/Services/*.php';
+
+@theme {
+    --font-sans: 'Nunito', 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+body {
+    font-family: var(--font-sans);
+    background-color: #f8f9fc;
+    color: #5a5c69;
+}
+
+/* EPINDO SB-Admin-2 Inspired Sidebar & Theme */
+.epindo-sidebar {
+    background: linear-gradient(180deg, #4e73df 10%, #224abe 100%);
+    transition: width 0.2s ease;
+}
+
+.epindo-sidebar.collapsed {
+    width: 4.75rem;
+}
+
+.epindo-sidebar.collapsed .sidebar-label,
+.epindo-sidebar.collapsed .sidebar-chevron,
+.epindo-sidebar.collapsed .sidebar-brand-text {
+    display: none;
+}
+
+.epindo-sidebar.collapsed .sidebar-link {
+    justify-content: center;
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+}
+
+.epindo-sidebar.collapsed .sidebar-toggle-icon {
+    transform: rotate(180deg);
+}
+
+.epindo-card {
+    background-color: #ffffff;
+    border: 1px solid #e3e6f0;
+    border-radius: 0.5rem;
+    box-shadow: 0 0.15rem 1.75rem 0 rgba(58, 59, 69, 0.08);
+}
+
+.epindo-card-header {
+    background-color: #f8f9fc;
+    border-bottom: 1px solid #e3e6f0;
+    padding: 0.85rem 1.25rem;
+    border-top-left-radius: 0.5rem;
+    border-top-right-radius: 0.5rem;
+}
+
+.btn-epindo-green {
+    background-color: #1cc88a;
+    color: #ffffff;
+}
+.btn-epindo-green:hover {
+    background-color: #17a673;
+}
+
+.btn-epindo-blue {
+    background-color: #4e73df;
+    color: #ffffff;
+}
+.btn-epindo-blue:hover {
+    background-color: #2e59d9;
+}
+
+/* Glowing status dots matching EPINDO Status Mesin table */
+.status-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 9999px;
+    vertical-align: middle;
+}
+.status-dot-red {
+    background-color: #e74a3b;
+    box-shadow: 0 0 6px rgba(231, 74, 59, 0.75);
+}
+.status-dot-yellow {
+    background-color: #f6c23e;
+    box-shadow: 0 0 6px rgba(246, 194, 62, 0.8);
+}
+.status-dot-green {
+    background-color: #1cc88a;
+    box-shadow: 0 0 6px rgba(28, 200, 138, 0.75);
+}
+
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: #eef2f7; }
+::-webkit-scrollbar-thumb { background: #b7b9cc; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #858796; }
+
+.sketch-canvas {
+    touch-action: none;
+    cursor: crosshair;
+    background-color: #FFFFFF;
+    background-image: radial-gradient(#CBD5E1 1px, transparent 1px);
+    background-size: 16px 16px;
+}
+
+.sig-canvas {
+    touch-action: none;
+    cursor: crosshair;
+    background-color: #FFFFFF;
+}
+
+/* ISO 9001 FES-AGA-0-007 Exact Print & Preview Paper */
+.iso-paper {
+    background: #FFFFFF;
+    width: 277mm;
+    min-height: 190mm;
+    margin: 0 auto;
+    padding: 4mm;
+    color: #000000;
+    font-family: 'Times New Roman', Times, serif;
+    box-sizing: border-box;
+}
+
+.iso-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+    color: #000000;
+}
+
+.iso-table th,
+.iso-table td {
+    border: 1px solid #000000;
+    padding: 2px 5px;
+    vertical-align: top;
+}
+
+.iso-sans {
+    font-family: 'Inter', Arial, sans-serif;
+}
+
+@media print {
+    body {
+        background: #FFFFFF !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+    .no-print {
+        display: none !important;
+    }
+    #iso-print-area {
+        box-shadow: none !important;
+        border: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 100% !important;
+    }
+    .page-break {
+        page-break-before: always;
+    }
+    @page {
+        size: A4 landscape;
+        margin: 6mm;
+    }
+}
