@@ -50,6 +50,8 @@ return [
     'api' => [
         'base_url' => env('ERP_API_BASE_URL', 'http://127.0.0.1:8000/api/v1/epindo'),
         'api_key' => env('ERP_API_KEY', ''),
+        // Kunci yang diterima dari klien eksternal (Power BI, AI) pada /api/v1/epindo/* dan /api/v1/ai/*.
+        'inbound_key' => env('EPINDO_API_KEY', ''),
         'timeout' => (int) env('ERP_API_TIMEOUT', 20),
         'verify' => (bool) env('ERP_API_VERIFY', true),
         'endpoints' => [

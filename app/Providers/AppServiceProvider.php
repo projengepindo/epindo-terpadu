@@ -10,6 +10,7 @@ use App\Policies\RepairOrderPolicy;
 use App\Policies\UserPolicy;
 use App\Services\SlaCalculatorService;
 use App\Support\MasterReplica;
+use App\Support\ProductionConfigGuard;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
@@ -30,6 +31,12 @@ class AppServiceProvider extends ServiceProvider
         // Database slave dipakai bersama project lain: perintah seperti migrate:fresh
         // atau db:wipe di production akan menghapus replika ERP dan data project lain.
         DB::prohibitDestructiveCommands($this->app->isProduction());
+
+        ProductionConfigGuard::assertSafe(
+            $this->app->isProduction(),
+            (bool) config('app.debug'),
+            config('broadcasting.connections.reverb.secret'),
+        );
 
         CarbonImmutable::setLocale('id');
         Date::setLocale('id');

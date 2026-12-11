@@ -31,10 +31,12 @@
                         ERP:
                         {{ $erpLastSync ? \Illuminate\Support\Carbon::parse($erpLastSync)->locale('id')->diffForHumans() : 'belum sinkron' }}
                     </span>
-                    <button type="button" id="erp-sync-btn" onclick="window.syncErpNow({{ $period->id }})"
-                            class="rounded-full bg-slate-900 px-3 py-1 font-semibold text-white hover:bg-slate-800">
-                        Sinkron Sekarang
-                    </button>
+                    @if (auth()->user()?->isSuperAdmin())
+                        <button type="button" id="erp-sync-btn" onclick="window.syncErpNow({{ $period->id }})"
+                                class="rounded-full bg-slate-900 px-3 py-1 font-semibold text-white hover:bg-slate-800">
+                            Sinkron Sekarang
+                        </button>
+                    @endif
                 @else
                     <span class="rounded-full bg-slate-100 px-3 py-1 font-medium text-slate-500 ring-1 ring-inset ring-slate-200">ERP nonaktif</span>
                 @endif

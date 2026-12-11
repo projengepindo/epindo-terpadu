@@ -62,19 +62,17 @@ Ada dua jalur integrasi:
 
 | Driver | Sumber | Kegunaan |
 |---|---|---|
-| `api` (disarankan) | REST API ERP EPINDO di `http://127.0.0.1:8000/api/v1/epindo/*` | Agregat siap pakai: OEE, NG, QCPC, incoming, downtime, produktivitas OPAC per line |
+| `api` (disarankan) | Tabel ERP lokal (replika) lewat `ErpApiService` → `EpindoTableApiService`, tanpa HTTP | Agregat siap pakai: OEE, NG, QCPC, incoming, downtime, produktivitas OPAC per line |
 | `database` | MySQL ERP `project_epindo` (`192.168.1.121:3306`) | Query tabel/kolom langsung (read-only) |
 | `auto` | Keduanya | Menjalankan pemetaan `api` dan `sql` yang aktif |
 
-Aplikasi KPI **hanya membaca** data ERP. Jangan pernah memakai akun ERP dengan hak tulis. Untuk driver API, buat `EPINDO_API_KEY` di aplikasi ERP; untuk driver database gunakan user read-only atau read-replica.
+Aplikasi KPI **hanya membaca** data ERP. Jangan pernah memakai akun ERP dengan hak tulis. Driver `api` tidak memerlukan API key; untuk driver database gunakan user read-only atau read-replica.
 
 ### Konfigurasi `.env`
 
 ```dotenv
 ERP_ENABLED=true
 ERP_DRIVER=api
-ERP_API_BASE_URL=http://127.0.0.1:8000/api/v1/epindo
-ERP_API_KEY=********
 ERP_API_TIMEOUT=20
 ERP_API_VERIFY=true
 
@@ -85,7 +83,7 @@ ERP_SYNC_TTL=900
 ERP_SYNC_STATUS=submitted
 ```
 
-API key dikirim sebagai header `X-API-Key` (atau `Authorization: Bearer`). Endpoint yang boleh dipanggil dibatasi allowlist di `config/erp.php` (`catalog`, `forecast-hours`, `customer-incoming`, `production-capacity`, `jig-availability`, `manpower`, `maintenance-downtime`, `quality-ng`, `qcpc-chemical`, `qcpc-parameters`, `oee-analytics`).
+Klien eksternal (Power BI, AI) memanggil `/api/v1/epindo/*` dan `/api/v1/ai/*` dengan header `X-API-Key` (atau `Authorization: Bearer`) berisi nilai `EPINDO_API_KEY`, atau dengan sesi login. Endpoint `/api/v1/kpi/*`, `/api/v1/master/*`, `/api/v1/report/*`, `/api/v1/sales-target`, dan `/api/v1/surat-perintaan-perbaikan` hanya menerima sesi login. Allowlist endpoint ERP ada di `config/erp.php` (`catalog`, `forecast-hours`, `customer-incoming`, `production-capacity`, `jig-availability`, `manpower`, `maintenance-downtime`, `quality-ng`, `qcpc-chemical`, `qcpc-parameters`, `oee-analytics`).
 
 Jika `ERP_ENABLED=false` atau koneksi gagal, seluruh KPI tetap dapat diisi manual atau lewat import CSV. Nilai realisasi menyimpan `source` (`erp`, `manual`, `import`, `machine`, `api`) dan halaman Integrasi menampilkan nilai terakhir, waktu sinkron, serta error per pemetaan.
 
@@ -261,6 +259,20 @@ Database production dipakai bersama aplikasi eaisy-v2, jadi aturan berikut wajib
 - Web server: IIS dengan `public/web.config` (URL Rewrite). Reverb berjalan sebagai layanan terpisah: `php artisan reverb:start --host=0.0.0.0 --port=8080` (mis. lewat NSSM). Batasi port dengan firewall.
 - Variabel penting: `REVERB_SERVER_HOST`, `REVERB_ALLOWED_ORIGINS` (origin situs, dipisah koma), `VITE_REVERB_HOST` (nama host yang diketik pengguna; dibakar saat `npm run build`), dan `SESSION_SECURE_COOKIE=false` untuk akses HTTP.
 - Sinkron ERP dijalankan manual dari halaman Integrasi. Tidak ada scheduler.
+- Sebelum migrasi, bandingkan tabel yang akan dibuat migrasi (`database/migrations`) dengan tabel yang sudah ada di slave (`information_schema.TABLES`), dan jalankan `php artisan migrate:status` serta `php artisan migrate --pretend --force`. Tabel milik eaisy-v2 yang sudah ada akan membuat migrasi gagal di tengah jalan.
+- Isi `.env` production minimal sebagai berikut. Aplikasi menolak boot bila `APP_DEBUG=true` atau `REVERB_APP_SECRET` masih `epindo-secret`.
+
+  ```dotenv
+  APP_ENV=production
+  APP_DEBUG=false
+  DB_CONNECTION=mysql
+  REVERB_APP_SECRET=<acak, minimal 32 karakter>
+  REVERB_ALLOWED_ORIGINS=<origin situs, dipisah koma>
+  EPINDO_API_KEY=<acak; hanya bila ada klien Power BI/AI>
+  ```
+
+- Setelah `.env` final, jalankan `php artisan config:cache`. Gunakan `config:clear` untuk membatalkannya. Jangan jalankan `route:cache`: `routes/web.php` memiliki route closure (`/`) yang membuat perintah itu gagal.
+- Ekstensi PHP yang harus aktif di IIS: `curl`, `pdo_mysql`, `mbstring`, `openssl`, `fileinfo`, `zip`, dan `gd`.
 
 ---
 
@@ -414,7 +426,7 @@ tests/Unit/              rumus pencapaian, cap, grade
 
 ## Verifikasi
 
-- **82 test** lulus (**306 assertions**) pada `main` (11 Desember 2026), mencakup:
+- **99 test** lulus (**350 assertions**) pada `main` (11 Desember 2026), mencakup:
   - alur simpan → ajukan → setujui,
   - penolakan akses lintas departemen,
   - larangan menyetujui pengajuan sendiri,

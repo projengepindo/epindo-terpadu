@@ -1,16 +1,11 @@
 <?php
 
 use App\Http\Controllers\Api\AiIntegrationController;
-use App\Http\Controllers\Api\ApiController;
 use App\Http\Controllers\Api\IngestController;
 use App\Http\Middleware\AllowSessionOrApiKey;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/ingest/{source}', [IngestController::class, 'store'])->name('api.ingest');
-
-Route::prefix('v1/erp')->name('erp.')->group(function () {
-    Route::post('/sync-now', [ApiController::class, 'erpSyncNow'])->name('sync-now');
-});
 
 /*
 |--------------------------------------------------------------------------

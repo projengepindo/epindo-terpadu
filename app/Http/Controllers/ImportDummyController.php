@@ -24,6 +24,8 @@ class ImportDummyController extends Controller
 
     public function index()
     {
+        $this->abortInProduction();
+
         $counts = $this->dummyCleaner->count();
         $stats = [
             'parts' => $counts['parts'],
@@ -44,6 +46,8 @@ class ImportDummyController extends Controller
 
     public function deleteDummy(Request $request)
     {
+        $this->abortInProduction();
+
         $deleted = $this->dummyCleaner->purge('Hapus manual oleh admin');
 
         AuditLogger::log('delete', null, 'Menghapus seluruh data dummy proses & KPI');
@@ -53,6 +57,8 @@ class ImportDummyController extends Controller
 
     public function importReal(Request $request)
     {
+        $this->abortInProduction();
+
         $erpConnected = $this->checkErpConnection();
 
         if (! $erpConnected) {
@@ -73,5 +79,13 @@ class ImportDummyController extends Controller
     private function checkErpConnection(): bool
     {
         return MasterReplica::isAvailable();
+    }
+
+    /**
+     * Penghapusan data dummy menyentuh tabel yang dipakai bersama aplikasi lain di production.
+     */
+    private function abortInProduction(): void
+    {
+        abort_if(app()->isProduction(), 404);
     }
 }

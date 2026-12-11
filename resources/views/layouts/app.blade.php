@@ -198,8 +198,10 @@
 
                 <a href="{{ route('integrations.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm {{ request()->routeIs('integrations.*') ? 'bg-slate-800 text-white' : 'hover:bg-slate-800/60 hover:text-white' }}">Integrasi</a>
-                <a href="{{ route('import-dummy.index') }}"
-                   class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm {{ request()->routeIs('import-dummy.*') ? 'bg-slate-800 text-white' : 'hover:bg-slate-800/60 hover:text-white' }}">Import Data</a>
+                @unless (app()->isProduction())
+                    <a href="{{ route('import-dummy.index') }}"
+                       class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm {{ request()->routeIs('import-dummy.*') ? 'bg-slate-800 text-white' : 'hover:bg-slate-800/60 hover:text-white' }}">Import Data</a>
+                @endunless
             @endif
         </nav>
 

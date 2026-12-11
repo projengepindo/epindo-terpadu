@@ -79,15 +79,18 @@ Route::prefix('api/v1/epindo')
 | Master Data, Dashboard & Report.
 */
 Route::prefix('api/v1/auth')->name('api.auth.')->group(function () {
-    Route::post('/login', [ApiController::class, 'login'])->name('login');
-    Route::post('/logout', [ApiController::class, 'logout'])->name('logout');
-    Route::get('/me', [ApiController::class, 'me'])->name('me');
+    Route::post('/login', [ApiController::class, 'login'])->middleware('throttle:10,1')->name('login');
+
+    Route::middleware('auth')->group(function () {
+        Route::post('/logout', [ApiController::class, 'logout'])->name('logout');
+        Route::get('/me', [ApiController::class, 'me'])->name('me');
+    });
 
 });
 
 // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
 
-Route::prefix('api/v1/kpi')->name('api.kpi.')->group(function () {
+Route::middleware('auth')->prefix('api/v1/kpi')->name('api.kpi.')->group(function () {
     Route::get('/periods', [ApiController::class, 'kpiPeriods'])->name('periods');
     Route::get('/kpis', [ApiController::class, 'kpis'])->name('kpis');
     Route::get('/actuals', [ApiController::class, 'kpiActuals'])->name('actuals');
@@ -98,7 +101,7 @@ Route::prefix('api/v1/kpi')->name('api.kpi.')->group(function () {
 
 // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
 
-Route::prefix('api/v1/sales-target')->name('api.sales.')->group(function () {
+Route::middleware('auth')->prefix('api/v1/sales-target')->name('api.sales.')->group(function () {
     Route::get('/', [ApiController::class, 'salesTargets'])->name('index');
     Route::post('/', [ApiController::class, 'salesTargetStore'])->name('store');
 
@@ -106,7 +109,7 @@ Route::prefix('api/v1/sales-target')->name('api.sales.')->group(function () {
 
 // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
 
-Route::prefix('api/v1/surat-perintaan-perbaikan')->name('api.spp.')->group(function () {
+Route::middleware('auth')->prefix('api/v1/surat-perintaan-perbaikan')->name('api.spp.')->group(function () {
     Route::get('/', [ApiController::class, 'suratPermintaanPerbaikan'])->name('index');
     Route::post('/', [ApiController::class, 'suratPermintaanPerbaikanStore'])->name('store');
     Route::get('/{id}', [ApiController::class, 'suratPermintaanPerbaikanShow'])->whereNumber('id')->name('show');
@@ -115,16 +118,18 @@ Route::prefix('api/v1/surat-perintaan-perbaikan')->name('api.spp.')->group(funct
 
 // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
 
-Route::prefix('api/v1/master')->name('api.master.')->group(function () {
+Route::middleware('auth')->prefix('api/v1/master')->name('api.master.')->group(function () {
     Route::get('/departments', [ApiController::class, 'departments'])->name('departments');
     Route::get('/divisions', [ApiController::class, 'divisions'])->name('divisions');
-    Route::get('/users', [ApiController::class, 'users'])->name('users');
+    Route::get('/users', [ApiController::class, 'users'])
+        ->middleware('role:super_admin,management,division_head')
+        ->name('users');
 
 });
 
 // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
 
-Route::prefix('api/v1/report')->name('api.report.')->group(function () {
+Route::middleware('auth')->prefix('api/v1/report')->name('api.report.')->group(function () {
     Route::get('/dashboard', [ApiController::class, 'dashboardSummary'])->name('dashboard');
     Route::get('/kpi', [ApiController::class, 'kpiReport'])->name('kpi');
 
@@ -491,6 +496,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/integrations', [IntegrationController::class, 'store'])->name('integrations.store');
         Route::post('/integrations/erp/test', [IntegrationController::class, 'testErp'])->name('integrations.erp.test');
         Route::post('/integrations/erp/sync', [IntegrationController::class, 'syncErp'])->name('integrations.erp.sync');
+        Route::post('/api/v1/erp/sync-now', [ApiController::class, 'erpSyncNow'])->name('api.v1.erp.sync-now');
         Route::put('/integrations/{integration}', [IntegrationController::class, 'update'])->name('integrations.update');
         Route::post('/integrations/{integration}/rotate', [IntegrationController::class, 'rotateToken'])->name('integrations.rotate');
         Route::delete('/integrations/{integration}', [IntegrationController::class, 'destroy'])->name('integrations.destroy');

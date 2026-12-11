@@ -33,13 +33,6 @@
         @endif
     @endif
 
-    @if ($erpDriver === 'api' && ! $erpApiConfigured)
-        <div class="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            <p class="font-semibold">API key ERP belum dikonfigurasi</p>
-            <p class="mt-1 text-xs">Isi <span class="font-mono">ERP_API_KEY</span> di <span class="font-mono">.env</span> dengan kunci dari aplikasi ERP EPINDO, lalu jalankan <span class="font-mono">php artisan config:clear</span>.</p>
-        </div>
-    @endif
-
     <div class="mb-5 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200"
          x-data="{ showMapping: false }">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
@@ -53,8 +46,7 @@
                 </div>
                 <p class="mt-1 text-xs text-slate-500">
                     @if ($erpDriver === 'api' || $erpDriver === 'auto')
-                        API <span class="font-mono">{{ $erpApiBase }}</span>
-                        · {{ $erpApiConfigured ? 'API key terpasang' : 'API key belum diisi' }}
+                        API internal · data dibaca dari tabel lokal
                     @endif
                     @if ($erpDriver === 'database' || $erpDriver === 'auto')
                         Koneksi <span class="font-mono">{{ config('erp.connection') }}</span>

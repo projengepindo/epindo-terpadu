@@ -22,15 +22,13 @@ class IntegrationController extends Controller
         $mappings = ErpMetricMapping::with('kpi.department.division')->orderBy('code')->get();
         $erpPeriod = KpiPeriod::resolve();
         $erpDriver = config('erp.driver', 'api');
-        $erpApiBase = config('erp.api.base_url');
-        $erpApiConfigured = trim((string) config('erp.api.api_key', '')) !== '';
         $erpLines = $catalog->lineCatalog();
         $erpMasterTables = $catalog->masterTables();
         $erpKpiSources = $catalog->kpiSourceGroups();
 
         return view('integrations.index', compact(
             'sources', 'logs', 'mappings', 'erpPeriod',
-            'erpDriver', 'erpApiBase', 'erpApiConfigured',
+            'erpDriver',
             'erpLines', 'erpMasterTables', 'erpKpiSources',
         ));
     }
