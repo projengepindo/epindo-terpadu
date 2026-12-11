@@ -13,6 +13,7 @@ use App\Support\MasterReplica;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -26,6 +27,10 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Database slave dipakai bersama project lain: perintah seperti migrate:fresh
+        // atau db:wipe di production akan menghapus replika ERP dan data project lain.
+        DB::prohibitDestructiveCommands($this->app->isProduction());
+
         CarbonImmutable::setLocale('id');
         Date::setLocale('id');
 
