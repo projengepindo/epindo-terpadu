@@ -100,7 +100,7 @@ Dengan pemetaan ini, KPI dan OPAC membaca sumber yang sama dengan ERP: `laporan_
 ### Sinkronisasi
 
 ```powershell
-$php = 'C:\Users\sudad\tools\php84\php.exe'
+$php = 'C:\Users\sudad\tools\php85\php.exe'
 
 # periode berjalan
 & $php artisan erp:sync
@@ -166,7 +166,7 @@ Satu KPI memiliki satu pemetaan. Kolom `source_type` menentukan jalur: `api` ata
 | Komponen | Versi / pilihan |
 |---|---|
 | Framework | Laravel 13 (terkunci di 13.45) |
-| PHP | 8.4 atau lebih baru (`config/database.php` memakai `Pdo\Mysql`) |
+| PHP | 8.5 atau lebih baru (samakan dengan eaisy-v2; `config/database.php` memakai `Pdo\Mysql`) |
 | Database | SQLite untuk lokal; MySQL untuk production (`DB_CONNECTION=mysql`) |
 | Frontend | Blade; Tailwind, Alpine.js, dan Chart.js dari CDN di layout; Echo (Reverb) lewat Vite |
 | Build tool | Vite (`npm run build`). Nilai `VITE_*` dibakar saat build |
@@ -177,7 +177,7 @@ Satu KPI memiliki satu pemetaan. Kolom `source_type` menentukan jalur: `api` ata
 
 Toolchain yang dipakai di mesin ini:
 
-- PHP 8.4: `C:\Users\sudad\tools\php84\php.exe`
+- PHP 8.5: `C:\Users\sudad\tools\php85\php.exe`
 - Composer: `C:\Users\sudad\tools\composer.phar`
 
 ```powershell
@@ -185,10 +185,10 @@ Set-Location 'C:\Users\sudad\epindo-terpadu'
 
 # 1. Siapkan environment
 Copy-Item .env.example .env
-C:\Users\sudad\tools\php84\php.exe artisan key:generate
+C:\Users\sudad\tools\php85\php.exe artisan key:generate
 
 # 2. Migrasi + data demo (LOKAL SAJA: perintah ini menghapus seluruh tabel)
-C:\Users\sudad\tools\php84\php.exe artisan migrate:fresh --seed
+C:\Users\sudad\tools\php85\php.exe artisan migrate:fresh --seed
 
 # 3. Jalankan seluruh layanan (Laravel + Reverb + queue)
 .\start-server.bat
@@ -201,13 +201,13 @@ Atau jalankan manual di terminal terpisah:
 
 ```powershell
 # Terminal 1 - Laravel
-C:\Users\sudad\tools\php84\php.exe artisan serve --host=127.0.0.1 --port=8000
+C:\Users\sudad\tools\php85\php.exe artisan serve --host=127.0.0.1 --port=8000
 
 # Terminal 2 - Reverb (WebSocket real-time)
-C:\Users\sudad\tools\php84\php.exe artisan reverb:start --host=127.0.0.1 --port=8080
+C:\Users\sudad\tools\php85\php.exe artisan reverb:start --host=127.0.0.1 --port=8080
 
 # Terminal 3 - Queue worker
-C:\Users\sudad\tools\php84\php.exe artisan queue:work --tries=1
+C:\Users\sudad\tools\php85\php.exe artisan queue:work --tries=1
 ```
 
 Buka **http://127.0.0.1:8000**.
@@ -239,7 +239,7 @@ composer dev
 
 Perintah itu menjalankan server, queue, Reverb, dan Vite sekaligus.
 
-> Jika `php` di `PATH` sudah versi 8.4+, cukup gunakan `php artisan ...`.
+> Jika `php` di `PATH` sudah versi 8.5+, cukup gunakan `php artisan ...`.
 
 ---
 
@@ -383,7 +383,7 @@ Alternatif header token: `X-Ingest-Token: <token>`.
 ## Perintah berguna
 
 ```powershell
-$php = 'C:\Users\sudad\tools\php84\php.exe'
+$php = 'C:\Users\sudad\tools\php85\php.exe'
 
 & $php artisan erp:sync                # tarik realisasi dari ERP (manual)
 & $php artisan test                    # jalankan test suite (lokal)
