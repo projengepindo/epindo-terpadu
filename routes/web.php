@@ -363,6 +363,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/{opacPlan}/excel', [OpacController::class, 'exportExcel'])->name('excel');
 
         Route::get('/kpi-sync', [OpacKpiController::class, 'index'])->name('kpi.index');
+        Route::post('/{opacPlan}/sync-master', [OpacKpiController::class, 'syncMaster'])->name('kpi.sync-master');
         Route::post('/{opacPlan}/cost-down', [OpacKpiController::class, 'storeCostDown'])->name('kpi.cost-down.store');
         Route::delete('/{opacPlan}/cost-down/{costDown}', [OpacKpiController::class, 'destroyCostDown'])->name('kpi.cost-down.destroy');
         Route::post('/{opacPlan}/five-s', [OpacKpiController::class, 'storeFiveS'])->name('kpi.five-s.store');
