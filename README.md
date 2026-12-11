@@ -24,7 +24,7 @@ Antarmuka sepenuhnya berbahasa Indonesia.
 - **Skor otomatis** — skor = bobot × pencapaian, cap 120%, grade A–E.
 - **Dashboard** — skor perusahaan/divisi/departemen, tren 6 periode, peringkat divisi, kelengkapan input, status sinkronisasi ERP.
 - **Laporan & export CSV/PDF** — filter periode, divisi, departemen, dan dasar penilaian (semua input / hanya disetujui). PDF memakai layout landscape A4 siap cetak.
-- **Integrasi ERP real-time** - jalur utama REST API ERP EPINDO (`/api/v1/epindo/*`, header `X-API-Key`) dengan fallback koneksi read-only ke database ERP `project_epindo`, pemetaan KPI per endpoint/field, sinkronisasi otomatis tiap 15 menit, tombol uji koneksi & sinkron manual, status pemetaan, serta fallback manual/CSV.
+- **Integrasi ERP real-time** - jalur utama REST API ERP EPINDO (`/api/v1/epindo/*`, header `X-API-Key`) dengan fallback koneksi read-only ke database ERP `project_epindo`, pemetaan KPI per endpoint/field, sinkron manual lewat tombol (tanpa jadwal otomatis), uji koneksi, status pemetaan, serta fallback manual/CSV.
 - **Integrasi mesin/PLC/API** — endpoint ingest dengan token Bearer yang disimpan sebagai hash.
 - **Audit log** — pencatatan aksi penting (input, approval, perubahan master, ingest, sinkron ERP).
 - **Target penjualan bulanan (Marketing/Sales)** — target penjualan ditetapkan di awal tahun pada departemen Sales & Marketing, lalu dibagi ke masing-masing bulan (`sales-target` di halaman Input Realisasi) sebagai acuan target KPI MKT-01 (Pertumbuhan Penjualan vs Target) per periode.
@@ -115,7 +115,7 @@ $php = 'C:\Users\sudad\tools\php84\php.exe'
 & $php artisan erp:sync 2026-12 --approve
 ```
 
-- Scheduler `routes/console.php` menjalankan `erp:sync` setiap 15 menit tanpa tumpang tindih.
+- Tidak ada penjadwal: `routes/console.php` tidak menjadwalkan `erp:sync`. Sinkron berjalan manual lewat tombol di halaman Integrasi atau perintah di atas.
 - Realisasi yang sudah **disetujui** (manual maupun hasil ERP) tidak ditimpa kecuali memakai `--force`; ini menjaga integritas approval.
 - Periode **tertutup/terkunci** tidak menerima sinkronisasi.
 - Setiap sinkronisasi dicatat di `integration_logs` dan audit log.
@@ -167,11 +167,11 @@ Satu KPI memiliki satu pemetaan. Kolom `source_type` menentukan jalur: `api` ata
 
 | Komponen | Versi / pilihan |
 |---|---|
-| Framework | Laravel 13.45 |
-| PHP | 8.4.28 |
-| Database | SQLite (default; mudah diganti ke MySQL/PostgreSQL) |
-| Frontend | Blade + Tailwind CDN + Alpine.js CDN + Chart.js CDN |
-| Build tool | Tidak perlu npm/Vite |
+| Framework | Laravel 13 (terkunci di 13.45) |
+| PHP | 8.4 atau lebih baru (`config/database.php` memakai `Pdo\Mysql`) |
+| Database | SQLite untuk lokal; MySQL untuk production (`DB_CONNECTION=mysql`) |
+| Frontend | Blade; Tailwind, Alpine.js, dan Chart.js dari CDN di layout; Echo (Reverb) lewat Vite |
+| Build tool | Vite (`npm run build`). Nilai `VITE_*` dibakar saat build |
 
 ---
 
@@ -189,7 +189,7 @@ Set-Location 'C:\Users\sudad\epindo-terpadu'
 Copy-Item .env.example .env
 C:\Users\sudad\tools\php84\php.exe artisan key:generate
 
-# 2. Migrasi + data demo
+# 2. Migrasi + data demo (LOKAL SAJA: perintah ini menghapus seluruh tabel)
 C:\Users\sudad\tools\php84\php.exe artisan migrate:fresh --seed
 
 # 3. Jalankan seluruh layanan (Laravel + Reverb + queue)
@@ -213,6 +213,8 @@ C:\Users\sudad\tools\php84\php.exe artisan queue:work --tries=1
 ```
 
 Buka **http://127.0.0.1:8000**.
+
+Perintah di atas untuk pengembangan. Di production jangan memakai `artisan serve`, `migrate:fresh`, atau `db:seed`; ikuti bagian **Deploy produksi**.
 
 `start-server.bat` otomatis menyalakan Reverb dan tidak akan menjalankan ulang
 layanan yang sudah aktif (port `8000`/`8080` terpakai, atau queue worker sudah
@@ -239,11 +241,32 @@ composer dev
 
 Perintah itu menjalankan server, queue, Reverb, dan Vite sekaligus.
 
-> Jika `php` di `PATH` sudah versi 8.2+, cukup gunakan `php artisan ...`.
+> Jika `php` di `PATH` sudah versi 8.4+, cukup gunakan `php artisan ...`.
+
+---
+
+## Deploy produksi
+
+Database production dipakai bersama aplikasi eaisy-v2, jadi aturan berikut wajib diikuti:
+
+- Atur `APP_ENV=production` dan `APP_DEBUG=false`. Dalam mode ini aplikasi menolak perintah destruktif dan seeder demo.
+- Migrasi dengan `php artisan migrate --force`. Bootstrap master data hanya sekali, lalu buat super admin pertama:
+
+  ```powershell
+  php artisan db:seed --class=ProductionBootstrapSeeder --force
+  php artisan epindo:create-admin
+  ```
+
+  Bootstrap menolak berjalan bila katalog KPI sudah berisi.
+- Web server: IIS dengan `public/web.config` (URL Rewrite). Reverb berjalan sebagai layanan terpisah: `php artisan reverb:start --host=0.0.0.0 --port=8080` (mis. lewat NSSM). Batasi port dengan firewall.
+- Variabel penting: `REVERB_SERVER_HOST`, `REVERB_ALLOWED_ORIGINS` (origin situs, dipisah koma), `VITE_REVERB_HOST` (nama host yang diketik pengguna; dibakar saat `npm run build`), dan `SESSION_SECURE_COOKIE=false` untuk akses HTTP.
+- Sinkron ERP dijalankan manual dari halaman Integrasi. Tidak ada scheduler.
 
 ---
 
 ## Akun demo
+
+Hanya untuk lokal/dev. Akun ini dibuat `KpiMasterSeeder` (lewat `migrate:fresh --seed`) dan tidak dibuat di production.
 
 Semua password: **`password`**
 
@@ -350,14 +373,13 @@ Alternatif header token: `X-Ingest-Token: <token>`.
 ```powershell
 $php = 'C:\Users\sudad\tools\php84\php.exe'
 
-& $php artisan migrate:fresh --seed    # reset + seed data demo
-& $php artisan db:seed                 # seed ulang jika perlu
-& $php artisan erp:sync                # tarik realisasi dari ERP
-& $php artisan test                    # jalankan test suite
-& $php artisan schedule:work           # jalankan scheduler lokal
+& $php artisan erp:sync                # tarik realisasi dari ERP (manual)
+& $php artisan test                    # jalankan test suite (lokal)
 & $php artisan route:list              # daftar route
-& $php artisan optimize:clear          # bersihkan cache
+& $php artisan config:clear            # bersihkan cache konfigurasi
 ```
+
+**Dilarang di production**, karena database dipakai bersama aplikasi lain: `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback`, `db:wipe`, dan `db:seed` (selain `ProductionBootstrapSeeder`). Aplikasi memblokir sebagian besar perintah itu. `cache:clear` dan `optimize:clear` juga tidak boleh dipakai, karena menghapus tabel `cache` yang dipakai eaisy-v2.
 
 ---
 
@@ -392,7 +414,7 @@ tests/Unit/              rumus pencapaian, cap, grade
 
 ## Verifikasi
 
-- **35 test** lulus (**123 assertions**), mencakup:
+- **82 test** lulus (**306 assertions**) pada `main` (11 Desember 2026), mencakup:
   - alur simpan → ajukan → setujui,
   - penolakan akses lintas departemen,
   - larangan menyetujui pengajuan sendiri,
