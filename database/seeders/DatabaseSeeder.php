@@ -17,8 +17,7 @@ class DatabaseSeeder extends Seeder
             ErpDemoSeeder::class,
             // Periode KPI + realisasi demo (diperbarui oleh erp:sync).
             DemoDataSeeder::class,
-            // Form operator Incoming s.d. Invoice (data dummy).
-            OperatorEntrySeeder::class,
+            // OperatorEntrySeeder dinonaktifkan sementara: model OperatorEntry belum ada di repo.
         ]);
     }
 }

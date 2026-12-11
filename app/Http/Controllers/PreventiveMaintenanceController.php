@@ -13,11 +13,11 @@ use App\Models\RepairOrder;
 use App\Services\AuditLogger;
 use App\Services\PreventiveMaintenanceService;
 use App\Services\RealtimeNotifier;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 /**
@@ -323,19 +323,11 @@ class PreventiveMaintenanceController extends Controller
         return back()->with('success', "Rencana PM '{$plan->name}' dinonaktifkan.");
     }
 
-    /** Sinkronisasi Master Mesin (listmesin_mtc) & Breakdown (mtc_mesin) dari ERP existing (epindo_master). */
+    /** Sinkronisasi Master Mesin (listmesin_mtc) & Breakdown (mtc_mesin) dari replika master. */
     public function syncFromErp(): RedirectResponse
     {
-        $enabled = (bool) env('EPINDO_MASTER_ENABLED', true)
-            && ! empty(config('database.connections.epindo_master.host'))
-            && ! empty(config('database.connections.epindo_master.database'))
-            && ! empty(config('database.connections.epindo_master.username'));
 
-        if (! $enabled) {
-            return back()->with('error', 'Koneksi epindo_master belum aktif.');
-        }
-
-        $m = DB::connection('epindo_master');
+        $m = MasterReplica::connection();
         $machinesCreated = 0;
         $machinesUpdated = 0;
         $machineMap = [];

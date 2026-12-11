@@ -78,13 +78,7 @@ ERP_API_KEY=********
 ERP_API_TIMEOUT=20
 ERP_API_VERIFY=true
 
-# Fallback bila memakai driver database
-ERP_CONNECTION=erp
-ERP_DB_HOST=192.168.1.121
-ERP_DB_PORT=3306
-ERP_DB_DATABASE=project_epindo
-ERP_DB_USERNAME=kpi_readonly
-ERP_DB_PASSWORD=********
+# Driver database membaca replika master di database lokal (DB_*); tidak ada kredensial server master.
 
 ERP_SYNC_ON_DASHBOARD=false
 ERP_SYNC_TTL=900

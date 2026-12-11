@@ -9,6 +9,7 @@ use App\Observers\RealtimeObserver;
 use App\Policies\RepairOrderPolicy;
 use App\Policies\UserPolicy;
 use App\Services\SlaCalculatorService;
+use App\Support\MasterReplica;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
@@ -20,7 +21,7 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        $this->app->singleton(MasterReplica::class);
     }
 
     public function boot(): void

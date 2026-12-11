@@ -177,7 +177,7 @@
             <div>
                 <p class="text-sm font-semibold text-slate-800">
                     Kamus Data ERP
-                    <span class="font-mono text-xs font-normal text-slate-400">{{ config('database.connections.epindo_master.database', 'project_epindo') }}</span>
+                    <span class="font-mono text-xs font-normal text-slate-400">{{ config('database.connections.'.config('erp.connection').'.database', 'project_epindo') }}</span>
                 </p>
                 <p class="mt-1 text-xs text-slate-500">
                     Pemetaan line aplikasi ke tabel eksisting ERP. Kode <span class="font-mono">PHC1</span> selalu dinormalisasi menjadi <span class="font-mono">PHC</span>.

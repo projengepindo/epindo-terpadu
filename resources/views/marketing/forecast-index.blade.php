@@ -10,10 +10,6 @@
                         <i class="fas fa-fw fa-chart-line"></i>
                         Forecast Achievement per Customer
                     </h3>
-                    <a href="{{ route('marketing.forecast.create') }}"
-                       class="btn btn-sm btn-success float-right">
-                        <i class="fas fa-plus"></i> Input Forecast
-                    </a>
                 </div>
                 <div class="card-body table-responsive">
                     <table class="table table-bordered table-hover" id="forecastDataTable">

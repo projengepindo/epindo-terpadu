@@ -46,7 +46,6 @@
             </a>
             <div id="collapseCustomer" class="collapse" aria-labelledby="headingCustomer" data-parent="#accordionSidebar">
                 <div class="bg-white py-2 collapse-inner rounded">
-                    <a class="collapse-item" href="{{ route('marketing.customer.create') }}">Tambah Customer Baru</a>
                     <a class="collapse-item" href="{{ route('marketing.customer.index') }}">Lihat Daftar Customer</a>
                 </div>
             </div>
@@ -61,7 +60,6 @@
             <div id="collapseForecast" class="collapse" aria-labelledby="headingForecast" data-parent="#accordionSidebar">
                 <div class="bg-white py-2 collapse-inner rounded">
                     <a class="collapse-item" href="{{ route('marketing.forecast.index') }}">Lihat Forecast per Customer</a>
-                    <a class="collapse-item" href="{{ route('marketing.forecast.create') }}">Input Forecast Baru</a>
                 </div>
             </div>
         </li>
@@ -170,7 +168,6 @@
                 <div class="card-header">
                     <i class="fas fa-fw fa-table"></i>
                     Master Customer List
-                    <a href="{{ route('marketing.customer.create') }}" style="float:right; margin-top: -5px; color: #4e73df;">+ Tambah</a>
                 </div>
                 <div class="card-body">
                     <div class="table-responsive">
@@ -204,8 +201,6 @@
                                     <td>
                                         <a href="{{ route('marketing.customer.show', $c['cus_id']) }}"
                                            class="btn btn-sm btn-info">Detail</a>
-                                        <a href="{{ route('marketing.customer.edit', $c['cus_id']) }}"
-                                           class="btn btn-sm btn-warning">Edit</a>
                                     </td>
                                 </tr>
                                 @endforeach

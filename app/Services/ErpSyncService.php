@@ -17,7 +17,6 @@ class ErpSyncService
     public function __construct(
         private readonly ErpQueryService $query,
         private readonly ErpApiService $api,
-        private readonly DummyDataCleanerService $dummyCleaner,
     ) {}
 
     /**
@@ -156,10 +155,6 @@ class ErpSyncService
         }
 
         $source->update(['last_synced_at' => now()]);
-
-        if (empty($options['dry_run']) && $summary['updated'] > 0 && config('epindo.auto_purge_dummy_on_sync', true) && config('epindo_master.enabled', false)) {
-            $summary['dummy_purged'] = $this->dummyCleaner->purge("Sync KPI {$period->label}");
-        }
 
         IntegrationLog::create([
             'integration_source_id' => $source->id,
@@ -336,7 +331,7 @@ class ErpSyncService
         }
 
         try {
-            DB::connection(config('erp.connection', 'erp'))->getPdo();
+            DB::connection(config('erp.connection'))->getPdo();
 
             return [
                 'ok' => true,

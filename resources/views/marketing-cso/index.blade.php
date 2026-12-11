@@ -18,15 +18,13 @@
                 </p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-                @if($erpEnabled)
-                    <form method="POST" action="{{ route('marketing-cso.sync-erp') }}">
-                        @csrf
-                        <button type="submit" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-[#d1d3e2] flex items-center gap-1.5">
-                            <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-[#4e73df]"></i>
-                            Sinkron Data ERP
-                        </button>
-                    </form>
-                @endif
+                <form method="POST" action="{{ route('marketing-cso.sync-erp') }}">
+                    @csrf
+                    <button type="submit" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-[#d1d3e2] flex items-center gap-1.5">
+                        <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-[#4e73df]"></i>
+                        Sinkron Data ERP
+                    </button>
+                </form>
                 <a href="{{ route('cbd.index') }}" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-[#d1d3e2] flex items-center gap-1.5">
                     <i data-lucide="calculator" class="w-3.5 h-3.5 text-[#4e73df]"></i>
                     Buka CBD Calculator
@@ -135,7 +133,7 @@
         <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
             <div class="bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden">
                 <div class="px-4 py-3 border-b border-[#e3e6f0]">
-                    <h2 class="text-sm font-extrabold text-slate-800">PO Customer Part Regular (`epindo_master.po_customer`) — {{ $month }}/{{ $year }}</h2>
+                    <h2 class="text-sm font-extrabold text-slate-800">PO Customer Part Regular — {{ $month }}/{{ $year }}</h2>
                 </div>
                 <div class="overflow-x-auto max-h-[500px]">
                     <table class="w-full text-left border-collapse text-xs">
@@ -174,7 +172,7 @@
 
             <div class="bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden">
                 <div class="px-4 py-3 border-b border-[#e3e6f0]">
-                    <h2 class="text-sm font-extrabold text-slate-800">Forecast Customer (`epindo_master.forecast`) — {{ $month }}/{{ $year }}</h2>
+                    <h2 class="text-sm font-extrabold text-slate-800">Forecast Customer — {{ $month }}/{{ $year }}</h2>
                 </div>
                 <div class="overflow-x-auto max-h-[500px]">
                     <table class="w-full text-left border-collapse text-xs">
@@ -278,7 +276,7 @@
 
             <div class="bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden">
                 <div class="px-4 py-3 border-b border-[#e3e6f0]">
-                    <h2 class="text-sm font-extrabold text-slate-800">Planning Produksi Dibuat oleh CSO (`epindo_master.planning_produksi`)</h2>
+                    <h2 class="text-sm font-extrabold text-slate-800">Planning Produksi Dibuat oleh CSO</h2>
                 </div>
                 <div class="overflow-x-auto max-h-80">
                     <table class="w-full text-left border-collapse text-xs">
@@ -497,7 +495,7 @@
 
             <div class="bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden">
                 <div class="px-4 py-3 border-b border-[#e3e6f0]">
-                    <h2 class="text-sm font-extrabold text-slate-800">Master Part Regular ERP Existing (`epindo_master.part_all` — 100 Terbaru)</h2>
+                    <h2 class="text-sm font-extrabold text-slate-800">Master Part Regular ERP Existing (100 Terbaru)</h2>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-left border-collapse text-xs">

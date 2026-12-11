@@ -12,9 +12,11 @@ use App\Models\RepairOrder;
 use App\Services\AuditTrailService;
 use App\Services\KpiScoringService;
 use App\Services\LineWorkspaceService;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -138,19 +140,19 @@ class LineLoadingController extends Controller
             ->get()
             ->groupBy(fn (RepairOrder $o) => (int) $o->tanggal_request->day);
 
-        // Ambil dmh_realisasi harian resmi dari laporan_spv + isi_laporan_spv & jam aktif per jam dari epindo_master
+        // Ambil dmh_realisasi harian resmi dari laporan_spv + isi_laporan_spv & jam aktif per jam dari replika master
         $spvDailyDmh = collect();
         $activeHoursByDay = collect();
         $stdMpPerHour = (float) (MasterLineMetric::where('year', $year)->where('month', $month)->whereRaw('UPPER(line) = ?', [$lineCode])->value('mp_standard') ?: 0);
-        if ((bool) env('EPINDO_MASTER_ENABLED', true) && ! empty(config('database.connections.epindo_master.database'))) {
+        if (MasterReplica::isAvailable()) {
             try {
-                $m = \Illuminate\Support\Facades\DB::connection('epindo_master');
+                $m = MasterReplica::connection();
                 $aliases = array_map('strtoupper', config("epindo.lines.{$lineCode}.aliases", [$lineCode]));
                 $spvDailyDmh = $m->table('laporan_spv as l')
                     ->join('isi_laporan_spv as i', 'i.id_laporan', '=', 'l.id')
                     ->whereYear('l.tgl_mulai', $year)
                     ->whereMonth('l.tgl_mulai', $month)
-                    ->whereIn(\Illuminate\Support\Facades\DB::raw('UPPER(l.line)'), $aliases)
+                    ->whereIn(DB::raw('UPPER(l.line)'), $aliases)
                     ->where('i.dmh_realisasi', '>', 0)
                     ->selectRaw('DAY(l.tgl_mulai) as d, ROUND(AVG(i.dmh_realisasi), 2) as dmh')
                     ->groupBy('d')
@@ -221,7 +223,7 @@ class LineLoadingController extends Controller
                         $suggestions[] = 'Lakukan preventive check mesin & percepat respon perbaikan SPP agar jam jalan efektif terjaga.';
                     }
                     if ($totHgr > 0 && ($totDm / max(1, $totHgr)) < 85) {
-                        $causes[] = "Utilisasi luas per hanger rendah (".round($totDm / $totHgr, 1)." dm²/hanger dari {$totHgr} hanger)";
+                        $causes[] = 'Utilisasi luas per hanger rendah ('.round($totDm / $totHgr, 1)." dm²/hanger dari {$totHgr} hanger)";
                         $suggestions[] = 'Optimalkan isi part per jig/hanger dan prioritaskan part dengan luas DM besar pada jam puncak.';
                     }
                     if ($notesText !== '') {

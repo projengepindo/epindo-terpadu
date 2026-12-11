@@ -14,7 +14,9 @@ return [
     */
 
     'enabled' => (bool) env('ERP_ENABLED', false),
-    'connection' => env('ERP_CONNECTION', 'erp'),
+    // Data master (project_epindo) direplikasi ke database lokal, sehingga dibaca
+    // lewat koneksi default aplikasi.
+    'connection' => env('DB_CONNECTION', 'mysql'),
     'source_name' => env('ERP_SOURCE_NAME', 'ERP EPINDO (project_epindo)'),
     'sync_on_dashboard' => (bool) env('ERP_SYNC_ON_DASHBOARD', false),
     'cache_ttl' => (int) env('ERP_SYNC_TTL', 900),

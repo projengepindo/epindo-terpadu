@@ -21,10 +21,10 @@
         <div>
             <h1 class="text-base font-bold text-[#4e73df] flex items-center gap-2">
                 <i data-lucide="database" class="w-4 h-4"></i>
-                Sistem Input KPI OPAC &amp; Sinkronisasi Server Induk (project_epindo)
+                Sistem Input KPI OPAC &amp; Agregasi Replika Master (project_epindo)
             </h1>
             <p class="text-xs text-slate-500 mt-0.5">
-                Data Productivity, NG Internal, Budgeting &amp; Downtime ditarik otomatis dari server induk <b>{{ $masterConfig['host'] }}/{{ $masterConfig['database'] }}</b>.
+                Data Productivity, NG Internal, Budgeting &amp; Downtime dihitung dari data master.
                 Data Cost Down, Audit 5S, Safety K3 &amp; Suggestion System diinput melalui modul di bawah dan otomatis memperbarui OPAC {{ $plan->year }}.
             </p>
         </div>
@@ -58,27 +58,9 @@
             <div class="lg:col-span-7 epindo-card overflow-hidden">
                 <div class="epindo-card-header flex flex-wrap items-center justify-between gap-2">
                     <h2 class="text-sm font-bold text-[#4e73df]">Pemetaan Sumber Database OPAC {{ $plan->year }}</h2>
-                    @if($canEdit)
-                        <form method="POST" action="{{ route('opac.kpi.sync-master', $plan) }}">
-                            @csrf
-                            <button type="submit" class="px-3.5 py-1.5 btn-epindo-green rounded-md text-xs font-bold flex items-center gap-1.5">
-                                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sinkronisasi Sekarang
-                            </button>
-                        </form>
-                    @endif
                 </div>
                 <div class="p-4 space-y-4">
-                    <div class="p-3 rounded-lg border {{ $masterConfigured ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900' }} text-xs flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                            <b>Server Induk:</b> <code class="font-mono">{{ $masterConfig['host'] }}:{{ $masterConfig['port'] }} / {{ $masterConfig['database'] }}</code>
-                            <div class="text-[11px] mt-0.5">
-                                @if($masterConfigured)
-                                    Kredensial `.env` terkonfigurasi — siap sinkronisasi live &amp; terjadwal tiap jam (`php artisan epindo:sync`).
-                                @else
-                                    Isi `EPINDO_MASTER_USERNAME` &amp; `EPINDO_MASTER_PASSWORD` di `.env` saat deploy untuk mengaktifkan koneksi live ke server induk (saat ini menggunakan snapshot real 2026 + input KPI lokal).
-                                @endif
-                            </div>
-                        </div>
+                    <div class="p-3 rounded-lg border bg-emerald-50 border-emerald-200 text-emerald-900 text-xs flex flex-wrap items-center justify-between gap-2">
                         <div class="text-right text-[11px] font-mono">
                             <div>Karyawan Aktif: <b>{{ $plan->active_headcount }}</b></div>
                             <div>Last Sync: <b>{{ $plan->last_synced_at?->format('d-m-Y H:i') ?? '-' }}</b></div>
