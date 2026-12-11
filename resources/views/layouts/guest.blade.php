@@ -5,14 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
+    {!! \Illuminate\Support\Facades\Vite::fonts() !!}
     <title>@yield('title', 'Masuk') · {{ config('app.name') }}</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('images/epindo-logo.svg') }}">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'] } } } };
-    </script>
 </head>
 <body class="h-full font-sans text-slate-800 antialiased">
 <div class="flex min-h-full">

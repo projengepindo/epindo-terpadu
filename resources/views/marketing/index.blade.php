@@ -290,7 +290,7 @@
 
 <!-- Bootstrap Core JS -->
 <script src="{{ asset('assets/vendor/jquery/jquery.min.js') }}"></script>
-<script src="{{ asset('assets/vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
+<script src="{{ asset('assets/vendor/bootstrap/bootstrap.min.js') }}"></script>
 <!-- DataTables JS -->
 <script src="{{ asset('assets/vendor/datatables/jquery.dataTables.js') }}"></script>
 <script src="{{ asset('assets/vendor/datatables/dataTables.bootstrap4.js') }}"></script>
@@ -299,13 +299,13 @@
     $(document).ready(function() {
         $('#customerTable').DataTable({
             "language": {
-                "url": "//cdn.datatables.net/plug-ins/1.10.25/i18n/Indonesian.json"
+                "url": "{{ asset('assets/vendor/datatables/i18n/id.json') }}"
             }
         });
 
         $('#forecastTable').DataTable({
             "language": {
-                "url": "//cdn.datatables.net/plug-ins/1.10.25/i18n/Indonesian.json"
+                "url": "{{ asset('assets/vendor/datatables/i18n/id.json') }}"
             }
         });
     });

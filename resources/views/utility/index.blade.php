@@ -329,7 +329,7 @@
 </div>
 @endsection
 @push('scripts')
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="{{ asset('vendor/chartjs/chart-4.4.4.umd.min.js') }}"></script>
 <script>
     (function () {
         const canvas = document.getElementById('airDailyChart');
