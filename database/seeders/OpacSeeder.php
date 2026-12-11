@@ -9,7 +9,7 @@ use App\Models\OpacFiveSAudit;
 use App\Models\OpacPlan;
 use App\Models\OpacSafetyRecord;
 use App\Models\OpacSuggestion;
-use App\Services\EpindoMasterSyncService;
+use App\Services\OpacSubsystemService;
 use Illuminate\Database\Seeder;
 
 class OpacSeeder extends Seeder
@@ -440,8 +440,8 @@ class OpacSeeder extends Seeder
             }
         }
 
-        // Seed initial records for the 4 built-in OPAC Subsystems (only if empty)
-        if ($plan->costDowns()->count() === 0) {
+        // Seed initial records for the 4 built-in OPAC Subsystems (only if empty, never in production)
+        if (! app()->isProduction() && $plan->costDowns()->count() === 0) {
             $costSeeds = [
                 [1, 'ALL', 'Chemical', 'Optimasi dosis additive plating Line PZ6 & PBR', 31.64, 'Sudadi'],
                 [2, 'ALL', 'Chemical', 'Substitusi bahan cleaner & drag-out recovery', 95.55, 'Sudadi'],
@@ -463,7 +463,7 @@ class OpacSeeder extends Seeder
             }
         }
 
-        if ($plan->fiveSAudits()->count() === 0) {
+        if (! app()->isProduction() && $plan->fiveSAudits()->count() === 0) {
             foreach (['PZ6', 'PZIR', 'PN1', 'PBR', 'PHC', 'PEN'] as $ln) {
                 for ($mo = 1; $mo <= 11; $mo++) {
                     $score = $mo >= 9 ? 4.2 : 4.0;
@@ -477,7 +477,7 @@ class OpacSeeder extends Seeder
             }
         }
 
-        if ($plan->safetyRecords()->count() === 0) {
+        if (! app()->isProduction() && $plan->safetyRecords()->count() === 0) {
             foreach (['PZ6', 'PZIR', 'PN1', 'PBR', 'PHC', 'PEN'] as $ln) {
                 for ($mo = 1; $mo <= 11; $mo++) {
                     OpacSafetyRecord::create([
@@ -490,7 +490,7 @@ class OpacSeeder extends Seeder
             }
         }
 
-        if ($plan->suggestions()->count() === 0) {
+        if (! app()->isProduction() && $plan->suggestions()->count() === 0) {
             $ssCounts = [1 => 62, 2 => 92, 3 => 120, 4 => 146, 5 => 152, 6 => 158, 7 => 176, 8 => 170, 9 => 181, 10 => 187, 11 => 178];
             foreach ($ssCounts as $mo => $cnt) {
                 OpacSuggestion::create([
@@ -502,9 +502,9 @@ class OpacSeeder extends Seeder
             }
         }
 
-        app(EpindoMasterSyncService::class)->recalculateLocalSubsystems($plan->fresh('items'));
+        app(OpacSubsystemService::class)->recalculate($plan->fresh('items'));
 
-        if (MasterSyncLog::count() === 0) {
+        if (! app()->isProduction() && MasterSyncLog::count() === 0) {
             MasterSyncLog::create([
                 'source' => '192.168.1.121/project_epindo',
                 'year' => 2026,
