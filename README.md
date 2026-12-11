@@ -265,7 +265,7 @@ Database production dipakai bersama aplikasi eaisy-v2, jadi aturan berikut wajib
 - **Penjadwal wajib aktif.** Laravel scheduler perlu dipicu tiap menit. Pilih salah satu:
   - Windows Task Scheduler: tugas tiap 1 menit, program path lengkap `php.exe` (alias `php8` tidak dikenali), argumen `artisan schedule:run`, folder kerja folder proyek, centang *Run whether user is logged on or not*, dan *Do not start a new instance*.
   - NSSM: layanan `php.exe artisan schedule:work` (mirip layanan Reverb), startup *Automatic*.
-  - Cek dengan `php artisan schedule:list` (harus memuat tiga perintah sinkron di atas).
+  - Cek dengan `php artisan schedule:list` (harus memuat dua perintah sinkron di atas: opac:sync-master dan erp:sync).
 - Lihat juga bagian **Sinkronisasi**: penarikan data tidak lagi lewat tombol di production.
 - Sebelum migrasi: cadangkan database (`migrate` menambah kolom ke tabel `users` milik bersama). Pastikan tabel `migrations` sudah mencatat tiga migrasi dasar `0001_01_01_*` (dicatat oleh eaisy-v2; migrasi dasar kini melewati tabel yang sudah ada). Bandingkan tabel yang akan dibuat migrasi (`database/migrations`) dengan `information_schema.TABLES`, lalu jalankan `php artisan migrate:status` serta `php artisan migrate --pretend --force`.
 - Isi `.env` production minimal sebagai berikut. Aplikasi menolak boot bila `APP_DEBUG=true` atau `REVERB_APP_SECRET` masih `epindo-secret`.
