@@ -232,7 +232,6 @@ Route::middleware('auth')->group(function () {
         Route::post('/plans', [PreventiveMaintenanceController::class, 'storePlan'])->name('plans.store');
         Route::delete('/plans/{plan}', [PreventiveMaintenanceController::class, 'destroyPlan'])->name('plans.destroy');
         Route::post('/kpi-sync', [PreventiveMaintenanceController::class, 'syncKpi'])->name('kpi-sync');
-        Route::post('/sync-erp', [PreventiveMaintenanceController::class, 'syncFromErp'])->name('sync-erp');
 
     });
 
@@ -243,7 +242,6 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{sparepart}', [SparepartController::class, 'update'])->name('update');
         Route::delete('/{sparepart}', [SparepartController::class, 'destroy'])->name('destroy');
         Route::post('/{sparepart}/movements', [SparepartController::class, 'storeMovement'])->name('movements.store');
-        Route::post('/sync-machines', [SparepartController::class, 'syncMachinesFromErp'])->name('sync-machines');
     });
 
     // Manajemen Pengadaan Barang Non-Chemical (Budget -> PP -> Split/Merge PO -> Gudang -> User Cek -> Stok & Pemakaian).
@@ -257,14 +255,12 @@ Route::middleware('auth')->group(function () {
         Route::post('/receipts/{receipt}/user-check', [ProcurementController::class, 'userCheckReceipt'])->name('receipts.user-check');
         Route::post('/stocks/{stock}/usage', [ProcurementController::class, 'storeStockUsage'])->name('stocks.usage');
         Route::post('/suppliers', [ProcurementController::class, 'storeSupplier'])->name('suppliers.store');
-        Route::post('/sync-erp', [ProcurementController::class, 'syncFromErp'])->name('sync-erp');
     });
 
     // Modul Incoming Customer, Subcont Buffing Loop, Check Card OK/NG/NG Material & SLA <= 1 Hari Kerja.
     Route::prefix('incoming')->name('incoming.')->group(function () {
         Route::get('/', [IncomingController::class, 'index'])->name('index');
         Route::post('/', [IncomingController::class, 'store'])->name('store');
-        Route::post('/sync-erp', [IncomingController::class, 'syncFromErp'])->name('sync-erp');
         Route::post('/{receipt}/verify', [IncomingController::class, 'verifyActual'])->name('verify');
         Route::post('/{receipt}/send-buffing', [IncomingController::class, 'sendToBuffing'])->name('send-buffing');
         Route::post('/{receipt}/return-buffing', [IncomingController::class, 'returnFromBuffing'])->name('return-buffing');
@@ -275,7 +271,6 @@ Route::middleware('auth')->group(function () {
     // Modul Marketing & CSO (Part Regular PO/Forecast, Kontrol CSO & Workflow New Part 6 Tahap a -> f).
     Route::prefix('marketing-cso')->name('marketing-cso.')->group(function () {
         Route::get('/', [MarketingCsoController::class, 'index'])->name('index');
-        Route::post('/sync-erp', [MarketingCsoController::class, 'syncFromErp'])->name('sync-erp');
         Route::post('/new-parts', [MarketingCsoController::class, 'storeNewPart'])->name('new-parts.store');
         Route::post('/new-parts/{newPart}/price', [MarketingCsoController::class, 'calculatePrice'])->name('new-parts.price');
         Route::post('/new-parts/{newPart}/quotation', [MarketingCsoController::class, 'sendQuotation'])->name('new-parts.quotation');
