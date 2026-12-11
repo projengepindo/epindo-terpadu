@@ -354,6 +354,7 @@ Route::middleware('auth')->group(function () {
 
     // Panduan & SOP.
     Route::get('/panduan', [GuideController::class, 'index'])->name('guide.index');
+    Route::get('/panduan/laporan-audit', [GuideController::class, 'auditReport'])->name('guide.audit-report');
 
     // OPAC (Form 5.6-1D) & Sistem KPI OPAC.
     Route::prefix('opac')->name('opac.')->group(function () {
