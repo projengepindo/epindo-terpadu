@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\Kpi;
+use App\Models\OpacItem;
+use Database\Seeders\OpacSeeder;
 use Database\Seeders\ProductionBootstrapSeeder;
 use Illuminate\Database\Seeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -27,6 +29,37 @@ class ProductionBootstrapSeederTest extends TestCase
         $this->assertDatabaseCount('opac_safety_records', 0);
         $this->assertDatabaseCount('opac_suggestions', 0);
         $this->assertDatabaseCount('master_sync_logs', 0);
+    }
+
+    public function test_bootstrap_keeps_opac_targets_but_leaves_actuals_empty_in_production(): void
+    {
+        $this->app->detectEnvironment(fn (): string => 'production');
+
+        $this->runSeeder(new ProductionBootstrapSeeder);
+
+        $this->assertGreaterThan(0, OpacItem::query()->whereNotNull('monthly_targets')->count());
+        $this->assertSame(0, OpacItem::query()->whereNotNull('monthly_actuals')->count());
+    }
+
+    public function test_opac_seeder_writes_snapshot_actuals_outside_production(): void
+    {
+        $this->runSeeder(new OpacSeeder);
+
+        $this->assertGreaterThan(0, OpacItem::query()->whereNotNull('monthly_actuals')->count());
+    }
+
+    public function test_opac_seeder_rerun_in_production_keeps_actuals_synced_from_erp(): void
+    {
+        $this->app->detectEnvironment(fn (): string => 'production');
+        $this->runSeeder(new OpacSeeder);
+
+        OpacItem::query()->update(['monthly_actuals' => json_encode(['1' => 99])]);
+
+        $this->runSeeder(new OpacSeeder);
+
+        $this->assertTrue(OpacItem::query()->get()->every(
+            fn (OpacItem $item): bool => $item->monthly_actuals === ['1' => 99],
+        ));
     }
 
     public function test_bootstrap_refuses_to_run_twice(): void
