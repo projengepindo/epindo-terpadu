@@ -8,9 +8,9 @@ use App\Models\Kpi;
 use App\Models\KpiActual;
 use App\Models\KpiPeriod;
 use App\Models\User;
+use App\Support\MasterReplica;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class DivisionDashboardController extends Controller
@@ -116,7 +116,7 @@ class DivisionDashboardController extends Controller
     private function fetchKaryawanForDivision(string $divCode): Collection
     {
         try {
-            $q = DB::connection('epindo_master')
+            $q = MasterReplica::connection()
                 ->table('karyawan_all')
                 ->where(function ($sub) {
                     $sub->whereNull('status')->orWhereNotIn('status', ['RESIGN', 'KELUAR', 'NONAKTIF']);
@@ -144,7 +144,7 @@ class DivisionDashboardController extends Controller
     private function fetchKaryawanForDepartment(string $deptCode): Collection
     {
         try {
-            $q = DB::connection('epindo_master')
+            $q = MasterReplica::connection()
                 ->table('karyawan_all')
                 ->where(function ($sub) {
                     $sub->whereNull('status')->orWhereNotIn('status', ['RESIGN', 'KELUAR', 'NONAKTIF']);

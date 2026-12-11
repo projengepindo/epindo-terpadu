@@ -6,8 +6,8 @@ use App\Models\KpiActual;
 use App\Models\SalesTargetMonthly;
 use App\Services\AuditLogger;
 use App\Services\DummyDataCleanerService;
+use App\Support\MasterReplica;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Manajemen Data Dummy & Import Data Sesungguhnya.
@@ -57,7 +57,7 @@ class ImportDummyController extends Controller
 
         if (! $erpConnected) {
             return back()->withErrors([
-                'import' => 'Database ERP belum terkoneksi. Aktifkan EPINDO_MASTER_ENABLED dan isi kredensial MySQL di .env sebelum impor data sesungguhnya.',
+                'import' => 'Impor data sesungguhnya belum dapat dijalankan.',
             ]);
         }
 
@@ -72,16 +72,6 @@ class ImportDummyController extends Controller
 
     private function checkErpConnection(): bool
     {
-        if (! config('epindo_master.enabled', false)) {
-            return false;
-        }
-
-        try {
-            DB::connection('epindo_master')->getPdo();
-
-            return true;
-        } catch (\Throwable) {
-            return false;
-        }
+        return MasterReplica::isAvailable();
     }
 }

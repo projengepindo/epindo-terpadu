@@ -7,6 +7,7 @@ use App\Models\IncomingCheckCard;
 use App\Models\IncomingReceipt;
 use App\Services\AuditLogger;
 use App\Services\RealtimeNotifier;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -83,13 +84,12 @@ class IncomingController extends Controller
         $ngCardsCount = $checkCards->where('card_type', 'NG')->count();
         $ngMatCardsCount = $checkCards->where('card_type', 'NG_MATERIAL')->count();
 
-        // Live ERP reference (epindo_master.incoming & inspeksi_incoming_subcon)
-        $erpMasterEnabled = $this->isErpMasterEnabled();
+        // Referensi ERP (replika master: incoming & inspeksi_incoming_subcon)
         $erpIncoming = collect();
         $erpSubcon = collect();
-        if ($erpMasterEnabled && $tab === 'erp-live') {
+        if ($tab === 'erp-live') {
             try {
-                $m = DB::connection('epindo_master');
+                $m = MasterReplica::connection();
                 $erpIncoming = $m->table('incoming as i')
                     ->leftJoin('mstcustomer as c', 'c.cus_id', '=', 'i.cus_id')
                     ->leftJoin('part_all as p', 'p.part_id', '=', 'i.part_id')
@@ -138,7 +138,7 @@ class IncomingController extends Controller
             'receipts', 'groupedReceipts', 'rawLoadingReceipts', 'buffingReceipts', 'checkCards',
             'totalSj', 'lateSjList', 'lateCount', 'onTimePct', 'slaTeamGood',
             'pendingVerif', 'inBuffingCount', 'okCardsCount', 'ngCardsCount', 'ngMatCardsCount',
-            'erpMasterEnabled', 'erpIncoming', 'erpSubcon', 'analysis'
+            'erpIncoming', 'erpSubcon', 'analysis'
         ));
     }
 
@@ -333,7 +333,7 @@ class IncomingController extends Controller
         $expected = (float) $receipt->qty_in_buffing;
 
         if (abs(($qOk + $qRework + $qNgMat) - $expected) > 0.01) {
-            return back()->with('error', "Total (OK + NG Rework + NG Material = ".($qOk + $qRework + $qNgMat).") harus sama dengan qty inspeksi ({$expected}).");
+            return back()->with('error', 'Total (OK + NG Rework + NG Material = '.($qOk + $qRework + $qNgMat).") harus sama dengan qty inspeksi ({$expected}).");
         }
 
         $inspector = $request->user()?->name ?? 'Inspeksi Buffing';
@@ -420,7 +420,7 @@ class IncomingController extends Controller
         return back()->with('success', "Check Card {$card->card_number} ditandai sudah masuk proses Loading Line {$card->line_code}.");
     }
 
-    private function createCheckCard(IncomingReceipt $receipt, string $type, float $qty, int $cycle, string $inspector, string $notes): IncomingCheckCard
+    private function createCheckCard(IncomingReceipt $receipt, string $type, float $qty, int $cycle, string $inspector, ?string $notes): IncomingCheckCard
     {
         $prefix = match ($type) {
             'OK' => 'CC-OK-',
@@ -469,22 +469,11 @@ class IncomingController extends Controller
         return $days;
     }
 
-    private function isErpMasterEnabled(): bool
-    {
-        return (bool) env('EPINDO_MASTER_ENABLED', true)
-            && ! empty(config('database.connections.epindo_master.host'))
-            && ! empty(config('database.connections.epindo_master.database'))
-            && ! empty(config('database.connections.epindo_master.username'));
-    }
-
-    /** Sinkronisasi data Incoming Customer & Inspeksi Subcont Buffing dari epindo_master (bulan berjalan). */
+    /** Sinkronisasi data Incoming Customer & Inspeksi Subcont Buffing dari replika master (bulan berjalan). */
     public function syncFromErp(): RedirectResponse
     {
-        if (! $this->isErpMasterEnabled()) {
-            return back()->with('error', 'Koneksi epindo_master belum aktif.');
-        }
 
-        $m = DB::connection('epindo_master');
+        $m = MasterReplica::connection();
         $minDate = (string) config('epindo.sync_start_date', '2026-01-01');
         $minYear = (int) date('Y', strtotime($minDate));
         $year = max($minYear, (int) now()->year);
@@ -564,7 +553,7 @@ class IncomingController extends Controller
             ]);
 
             if ($hasAkt) {
-                $this->createCheckCard($rc, 'OK', $qtyAkt, 0, $r->pic ?: 'Tim Incoming ERP', 'Sinkron dari epindo_master.incoming #'.$r->id);
+                $this->createCheckCard($rc, 'OK', $qtyAkt, 0, $r->pic ?: 'Tim Incoming ERP', null);
             }
             $incCreated++;
         }

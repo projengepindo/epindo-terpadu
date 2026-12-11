@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -17,24 +18,13 @@ use Throwable;
  * Penelusuran (trace): setiap part punya `id` yang sama di seluruh rantai
  * Surat Jalan Masuk → Incoming → Produksi → Inspeksi → Delivery.
  *
- * SUMBER DATA: saat ini memakai data contoh deterministik (sampleParts()).
- * Ganti isi method `loadParts()` dengan query ke sumber nyata (project_epindo)
- * tanpa mengubah kontrak keluaran, view, filter maupun trace.
+ * SUMBER DATA: tabel replika master di database lokal. Bila data tidak tersedia,
+ * daftar part kosong (tanpa data pengganti).
  */
 class MaterialMonitoringService
 {
     /** Hari kerja per bulan (Senin–Sabtu) dipakai menghitung target harian. */
     private const WORKDAYS_PER_WEEK = 6;
-
-    /** @var array<string, array{customers: array<string,string>, parts: array<int, array{string,string}>}> */
-    private const CATALOG = [
-        'PZ6' => ['parts' => [['C01', 'Bracket Rack A12'], ['C01', 'Hinge Plate H-3'], ['C02', 'Clip Spring CS-7'], ['C02', 'Bolt Flange BF-10'], ['C03', 'Stay Muffler SM-2'], ['C03', 'Bracket Radiator BR-5'], ['C04', 'Plate Seat PS-9'], ['C04', 'Holder Cable HC-1'], ['C05', 'Lever Brake LB-4'], ['C05', 'Pin Lock PL-8']]],
-        'PZIR' => ['parts' => [['C01', 'Cover Bolt CB-21'], ['C02', 'Washer Special WS-6'], ['C02', 'Clamp Hose CH-3'], ['C03', 'Bracket Engine BE-14'], ['C04', 'Plate Reinforce PR-2'], ['C05', 'Stay Battery SB-5'], ['C05', 'Nut Cap NC-11'], ['C06', 'Latch Hood LH-7']]],
-        'PN1' => ['parts' => [['C01', 'Terminal Lug TL-1'], ['C03', 'Bushing Nickel BN-4'], ['C03', 'Connector Pin CP-9'], ['C04', 'Cover Switch CS-12'], ['C06', 'Shaft Small SS-3'], ['C06', 'Spacer Ring SR-6'], ['C07', 'Plate Contact PC-8']]],
-        'PBR' => ['parts' => [['C01', 'Screw M5 x 12'], ['C01', 'Screw M6 x 20'], ['C02', 'Nut Hex M8'], ['C02', 'Washer Plain W-8'], ['C03', 'Rivet Pop RP-4'], ['C04', 'Clip Retainer CR-2'], ['C05', 'Pin Cotter PC-3'], ['C05', 'Bolt Hex BH-10'], ['C06', 'Spring Pin SP-5'], ['C07', 'Collar Sleeve CS-9']]],
-        'PHC' => ['parts' => [['C02', 'Bracket Hanger BH-2'], ['C03', 'Plate Mount PM-6'], ['C03', 'Cover Case CC-1'], ['C04', 'Guide Rail GR-3'], ['C06', 'Housing Cap HCP-4'], ['C07', 'Stay Support SS-7']]],
-        'PEN' => ['parts' => [['C01', 'Frame Panel FP-1'], ['C04', 'Bracket Console BC-8'], ['C05', 'Plate Cover PC-10'], ['C06', 'Support Rod SR-2'], ['C07', 'Holder Plate HP-5'], ['C07', 'Clip Panel CP-3']]],
-    ];
 
     /** @var array<string, string> */
     private const CUSTOMERS = [
@@ -53,7 +43,6 @@ class MaterialMonitoringService
         $workdays = $this->workdays($year, $month);
         $elapsed = $this->elapsedWorkdays($year, $month, $today);
 
-        $this->lastSource = 'sample';
         $parts = $this->loadParts($lineCode, $year, $month)
             ->map(fn (array $p) => $this->computeRow($p, $workdays, $elapsed));
 
@@ -83,11 +72,8 @@ class MaterialMonitoringService
             'customers' => $customers,
             'rows' => $filtered->all(),
             'totals' => $this->totals($filtered),
-            'data_source' => $this->lastSource,
         ];
     }
-
-    private string $lastSource = 'sample';
 
     /** Rantai penelusuran satu part: SJ masuk → incoming → produksi → inspeksi → delivery. */
     public function trace(string $lineCode, int $year, int $month, string $partId): ?array
@@ -226,25 +212,20 @@ class MaterialMonitoringService
      */
     protected function loadParts(string $lineCode, int $year, int $month): Collection
     {
-        if ((bool) env('EPINDO_MASTER_ENABLED', false) && ! empty(config('database.connections.epindo_master.username'))) {
-            try {
-                $live = $this->loadMasterParts($lineCode, $year, $month);
-                $this->lastSource = 'epindo_master_live';
-
-                return $live;
-            } catch (Throwable) {
-                // Fallback ke data contoh jika server induk tidak terjangkau
-            }
+        if (! MasterReplica::isAvailable()) {
+            return collect();
         }
 
-        $this->lastSource = 'sample';
-
-        return $this->sampleParts($lineCode, $year, $month);
+        try {
+            return $this->loadMasterParts($lineCode, $year, $month);
+        } catch (Throwable) {
+            return collect();
+        }
     }
 
     private function loadMasterParts(string $lineCode, int $year, int $month): Collection
     {
-        $m = DB::connection('epindo_master');
+        $m = MasterReplica::connection();
         $cfg = config("epindo.lines.{$lineCode}", []);
         $aliases = array_map('strtoupper', $cfg['aliases'] ?? [$lineCode]);
         $loadTbl = $cfg['tables']['loading'] ?? null;
@@ -378,76 +359,6 @@ class MaterialMonitoringService
                 'deliveries' => $deliveriesByPart[$pid] ?? [],
             ];
         })->values();
-    }
-
-    private function sampleParts(string $lineCode, int $year, int $month): Collection
-    {
-        $catalog = self::CATALOG[$lineCode]['parts'] ?? [];
-        $daysInMonth = Carbon::create($year, $month, 1)->daysInMonth;
-        $out = [];
-
-        foreach ($catalog as $i => [$cus, $name]) {
-            $seed = crc32("$lineCode|$year|$month|$i");
-            $rnd = fn (int $n) => (int) (($seed = ($seed * 1103515245 + 12345) & 0x7fffffff) % $n);
-
-            // Part ke-4, ke-8, dst. masuk tanpa forecast (order spot).
-            $hasForecast = ($i + 1) % 4 !== 0;
-            $forecast = $hasForecast ? (3 + $rnd(12)) * 1000 : 0;
-            $base = $hasForecast ? $forecast : (500 + $rnd(1500));
-
-            $receiptCount = 2 + $rnd(3);
-            $receipts = [];
-            $remaining = (int) round($base * (0.75 + $rnd(35) / 100));
-            for ($r = 0; $r < $receiptCount; $r++) {
-                $qty = $r === $receiptCount - 1 ? $remaining : intdiv($remaining, $receiptCount - $r) + $rnd(50);
-                $qty = max(0, min($qty, $remaining));
-                $remaining -= $qty;
-                $day = min($daysInMonth, 1 + $rnd($daysInMonth));
-                $date = Carbon::create($year, $month, $day);
-                $receipts[] = [
-                    'id' => sprintf('INC-%s-%02d%02d-%02d-%d', $lineCode, $month % 100, $i + 1, $r + 1, $year % 100),
-                    'number' => sprintf('SJM/%s/%04d/%s', $cus, 1000 + $rnd(8999), $date->format('ymd')),
-                    'date' => $date->toDateString(),
-                    'qty' => $qty,
-                ];
-            }
-            usort($receipts, fn ($a, $b) => strcmp($a['date'], $b['date']));
-
-            $incoming = array_sum(array_column($receipts, 'qty'));
-            $production = (int) round($incoming * (0.9 + $rnd(10) / 100));
-            $ng = (int) round($production * ($rnd(40) / 1000));
-            $ok = $production - $ng;
-
-            $deliveryTotal = (int) round($ok * (0.6 + $rnd(35) / 100));
-            $deliveries = [];
-            $dRemaining = $deliveryTotal;
-            $dCount = 1 + $rnd(3);
-            for ($d = 0; $d < $dCount; $d++) {
-                $qty = $d === $dCount - 1 ? $dRemaining : intdiv($dRemaining, $dCount - $d);
-                $dRemaining -= $qty;
-                $day = min($daysInMonth, 1 + $rnd($daysInMonth));
-                $date = Carbon::create($year, $month, $day);
-                $deliveries[] = [
-                    'number' => sprintf('SJK/%s/%04d/%s', $cus, 1000 + $rnd(8999), $date->format('ymd')),
-                    'date' => $date->toDateString(),
-                    'qty' => $qty,
-                ];
-            }
-
-            $out[] = [
-                'id' => sprintf('%s-%s-%03d', $lineCode, $cus, $i + 1),
-                'customer_id' => $cus,
-                'name' => $name,
-                'forecast' => $forecast,
-                'production' => $production,
-                'ok' => $ok,
-                'ng' => $ng,
-                'receipts' => $receipts,
-                'deliveries' => $deliveries,
-            ];
-        }
-
-        return collect($out);
     }
 
     private function workdays(int $year, int $month): int

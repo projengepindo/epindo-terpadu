@@ -6,6 +6,7 @@ use App\Models\MachineSparepart;
 use App\Models\MachineSparepartMovement;
 use App\Models\MaintenanceMachine;
 use App\Services\AuditLogger;
+use App\Support\MasterReplica;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -68,11 +69,9 @@ class SparepartController extends Controller
         $types = $allSpareparts->pluck('type_part')->filter()->unique()->sort()->values();
 
         $erpMachineCount = 0;
-        if ($this->isErpMasterEnabled()) {
-            try {
-                $erpMachineCount = (int) DB::connection('epindo_master')->table('listmesin_mtc')->count();
-            } catch (\Throwable) {
-            }
+        try {
+            $erpMachineCount = (int) MasterReplica::connection()->table('listmesin_mtc')->count();
+        } catch (\Throwable) {
         }
 
         // Analisa & Saran Otomatis
@@ -234,11 +233,8 @@ class SparepartController extends Controller
 
     public function syncMachinesFromErp(): RedirectResponse
     {
-        if (! $this->isErpMasterEnabled()) {
-            return back()->with('error', 'Koneksi epindo_master belum diaktifkan.');
-        }
 
-        $rows = DB::connection('epindo_master')->table('listmesin_mtc')->get();
+        $rows = MasterReplica::connection()->table('listmesin_mtc')->get();
         $created = 0;
 
         foreach ($rows as $r) {
@@ -263,13 +259,5 @@ class SparepartController extends Controller
         }
 
         return back()->with('success', "Sinkronisasi mesin ERP selesai: {$created} mesin baru ditambahkan (total referensi ERP: {$rows->count()}).");
-    }
-
-    private function isErpMasterEnabled(): bool
-    {
-        return (bool) env('EPINDO_MASTER_ENABLED', true)
-            && ! empty(config('database.connections.epindo_master.host'))
-            && ! empty(config('database.connections.epindo_master.database'))
-            && ! empty(config('database.connections.epindo_master.username'));
     }
 }

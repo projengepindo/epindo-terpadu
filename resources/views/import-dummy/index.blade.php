@@ -22,17 +22,6 @@
                 </span>
             </div>
 
-            @if (! $erpConnected)
-                <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-4">
-                    <p class="text-xs text-amber-800 font-medium">Database ERP belum dikonfigurasi.</p>
-                    <ul class="mt-2 text-xs text-amber-700 space-y-1 list-disc list-inside">
-                        <li>Isi <code>EPINDO_MASTER_ENABLED=true</code> di <code>.env</code></li>
-                        <li>Isi <code>EPINDO_MASTER_USERNAME</code> dan <code>EPINDO_MASTER_PASSWORD</code></li>
-                        <li>Pastikan MySQL <code>pdo_mysql</code> terinstall</li>
-                    </ul>
-                </div>
-            @endif
-
             <div class="bg-slate-50 rounded-xl p-4">
                 <p class="text-xs text-slate-600 font-medium">Tabel yang akan diimpor dari ERP:</p>
                 <ul class="mt-2 text-xs text-slate-500 space-y-1 list-disc list-inside">
@@ -151,7 +140,6 @@
     <div class="rounded-2xl bg-blue-50 border border-blue-200 p-5">
         <h3 class="text-sm font-semibold text-blue-900 mb-3">Panduan Import Data Sesungguhnya</h3>
         <ol class="text-xs text-blue-800 space-y-2 list-decimal list-inside">
-            <li>Koneksikan database ERP: isi <code>EPINDO_MASTER_*</code> di <code>.env</code> dan set <code>EPINDO_MASTER_ENABLED=true</code>.</li>
             <li>Buka halaman <strong>Integrasi</strong> dan uji koneksi ERP.</li>
             <li>Kembali ke halaman ini, centang konfirmasi, lalu klik <strong>Impor Data Sesungguhnya</strong>.</li>
             <li>Semua data dummy akan dihapus dan diganti dengan data dari tabel ERP asli.</li>

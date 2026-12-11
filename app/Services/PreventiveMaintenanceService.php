@@ -10,9 +10,9 @@ use App\Models\KpiPeriod;
 use App\Models\MaintenanceMachine;
 use App\Models\MaintenancePmExecution;
 use App\Models\MaintenancePmPlan;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Preventive Maintenance Service.
@@ -706,7 +706,7 @@ class PreventiveMaintenanceService
      *
      * @return array<int, array<int, string>>
      */
-    private function buildBalancedMonthlySchedule(Collection $plans, Carbon $periodStart, Carbon $periodEnd): array
+    public function buildBalancedMonthlySchedule(Collection $plans, Carbon $periodStart, Carbon $periodEnd): array
     {
         $holidays = array_flip((array) config('epindo.national_holidays', []));
         $pmStart = $this->pmStartDate();
@@ -1036,7 +1036,7 @@ class PreventiveMaintenanceService
         ];
 
         try {
-            $employees = DB::connection('epindo_master')
+            $employees = MasterReplica::connection()
                 ->table('karyawan_all')
                 ->where('divisi', 'MAINTENANCE')
                 ->where(function ($q) {
@@ -1072,7 +1072,7 @@ class PreventiveMaintenanceService
                 $defaults['manager']['nik'] = (string) ($manager->nik ?? '-');
             }
         } catch (\Throwable) {
-            // Gunakan fallback default jika koneksi epindo_master tidak tersedia
+            // Gunakan fallback default jika tabel replika master tidak tersedia
         }
 
         return $defaults;
@@ -1088,7 +1088,7 @@ class PreventiveMaintenanceService
         $error = null;
 
         try {
-            $m = DB::connection('epindo_master');
+            $m = MasterReplica::connection();
 
             $machines = $m->table('listmesin_mtc as lm')
                 ->whereIn('lm.id', function ($sub) {

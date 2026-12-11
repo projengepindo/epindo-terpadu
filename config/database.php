@@ -64,54 +64,6 @@ return [
             ]) : [],
         ],
 
-        /*
-        |----------------------------------------------------------------------
-        | Koneksi ERP (read-only)
-        |----------------------------------------------------------------------
-        | Aplikasi KPI hanya membaca dari koneksi ini. Gunakan user database
-        | dengan hak SELECT saja, idealnya di read-replica.
-        |
-        */
-
-        // Server induk ERP EPINDO (opsional; bila kosong, ERP memakai data
-        // lokal hasil sinkronisasi `master_line_metrics`).
-        'epindo_master' => [
-            'driver' => 'mysql',
-            'host' => env('EPINDO_MASTER_HOST', '192.168.1.121'),
-            'port' => env('EPINDO_MASTER_PORT', '3306'),
-            'database' => env('EPINDO_MASTER_DATABASE', 'project_epindo'),
-            'username' => env('EPINDO_MASTER_USERNAME', ''),
-            'password' => env('EPINDO_MASTER_PASSWORD', ''),
-            'charset' => 'utf8mb4',
-            'collation' => 'utf8mb4_unicode_ci',
-            'prefix' => '',
-            'strict' => false,
-            'engine' => null,
-            'options' => extension_loaded('pdo_mysql') ? [
-                PDO::ATTR_TIMEOUT => 5,
-            ] : [],
-        ],
-
-        'erp' => [
-            'driver' => env('ERP_DB_DRIVER', 'mysql'),
-            'url' => env('ERP_DB_URL'),
-            'host' => env('ERP_DB_HOST', '192.168.1.121'),
-            'port' => env('ERP_DB_PORT', '3306'),
-            'database' => env('ERP_DB_DATABASE', 'project_epindo'),
-            'username' => env('ERP_DB_USERNAME', 'kpi_readonly'),
-            'password' => env('ERP_DB_PASSWORD', ''),
-            'unix_socket' => env('ERP_DB_SOCKET', ''),
-            'charset' => env('ERP_DB_CHARSET', 'utf8mb4'),
-            'collation' => env('ERP_DB_COLLATION', 'utf8mb4_unicode_ci'),
-            'prefix' => '',
-            'prefix_indexes' => true,
-            'strict' => true,
-            'engine' => null,
-            'options' => extension_loaded('pdo_mysql') ? array_filter([
-                Mysql::ATTR_SSL_CA => env('ERP_MYSQL_ATTR_SSL_CA'),
-            ]) : [],
-        ],
-
         'mariadb' => [
             'driver' => 'mariadb',
             'url' => env('DB_URL'),

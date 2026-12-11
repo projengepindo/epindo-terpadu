@@ -13,6 +13,7 @@ use App\Models\ProcurementStock;
 use App\Models\ProcurementStockMovement;
 use App\Models\ProcurementSupplier;
 use App\Services\AuditLogger;
+use App\Support\MasterReplica;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -94,40 +95,37 @@ class ProcurementController extends Controller
         $kpiStockCount = $stocks->count();
 
         // ERP Master reference
-        $erpMasterEnabled = $this->isErpMasterEnabled();
         $erpDepts = collect();
         $erpBudgets = collect();
         $erpCatalog = collect();
 
-        if ($erpMasterEnabled) {
-            try {
-                $m = DB::connection('epindo_master');
-                $erpDepts = $m->table('departemen_purch')->whereNull('deleted_at')->orderBy('departemen')->pluck('departemen');
+        try {
+            $m = MasterReplica::connection();
+            $erpDepts = $m->table('departemen_purch')->whereNull('deleted_at')->orderBy('departemen')->pluck('departemen');
 
-                if ($tab === 'erp-ref') {
-                    $erpBudgets = $m->table('item_budget_purch as ib')
-                        ->join('budget_purch as bp', 'bp.id', '=', 'ib.id_budget_purch')
-                        ->whereNull('ib.deleted_at')
-                        ->whereNull('bp.deleted_at')
-                        ->where('bp.tahun', $erpYear)
-                        ->where('bp.bulan', $erpMonth)
-                        ->when($deptFilter !== '', fn ($q) => $q->where('bp.departemen', $deptFilter))
-                        ->orderByDesc('bp.tgl_input')
-                        ->limit(80)
-                        ->get([
-                            'bp.tgl_input', 'bp.departemen', 'bp.keterangan as jenis_budget', 'bp.status as header_status',
-                            'ib.item', 'ib.merk', 'ib.satuan', 'ib.qty_acc', 'ib.qty_blm_pp', 'ib.total_harga_acc',
-                        ]);
+            if ($tab === 'erp-ref') {
+                $erpBudgets = $m->table('item_budget_purch as ib')
+                    ->join('budget_purch as bp', 'bp.id', '=', 'ib.id_budget_purch')
+                    ->whereNull('ib.deleted_at')
+                    ->whereNull('bp.deleted_at')
+                    ->where('bp.tahun', $erpYear)
+                    ->where('bp.bulan', $erpMonth)
+                    ->when($deptFilter !== '', fn ($q) => $q->where('bp.departemen', $deptFilter))
+                    ->orderByDesc('bp.tgl_input')
+                    ->limit(80)
+                    ->get([
+                        'bp.tgl_input', 'bp.departemen', 'bp.keterangan as jenis_budget', 'bp.status as header_status',
+                        'ib.item', 'ib.merk', 'ib.satuan', 'ib.qty_acc', 'ib.qty_blm_pp', 'ib.total_harga_acc',
+                    ]);
 
-                    $erpCatalog = $m->table('harga_purch')
-                        ->whereNull('deleted_at')
-                        ->when($search !== '', fn ($q) => $q->where('item', 'like', "%{$search}%"))
-                        ->orderByDesc('id')
-                        ->limit(60)
-                        ->get(['id', 'item', 'merk', 'model', 'ukuran', 'satuan', 'harga']);
-                }
-            } catch (\Throwable) {
+                $erpCatalog = $m->table('harga_purch')
+                    ->whereNull('deleted_at')
+                    ->when($search !== '', fn ($q) => $q->where('item', 'like', "%{$search}%"))
+                    ->orderByDesc('id')
+                    ->limit(60)
+                    ->get(['id', 'item', 'merk', 'model', 'ukuran', 'satuan', 'harga']);
             }
+        } catch (\Throwable) {
         }
 
         $departments = collect(['Produksi Plating', 'Maintenance', 'QA / QC', 'Engineering & WWTP', 'PPIC', 'GA', 'HRD', 'IT', 'Warehouse'])
@@ -160,7 +158,7 @@ class ProcurementController extends Controller
             'budgets', 'approvedBudgets', 'pps', 'openPpItems', 'pos',
             'openPosForWarehouse', 'receipts', 'stocks', 'stockMovements', 'suppliers',
             'kpiBudgetTotal', 'kpiBudgetPending', 'kpiPpOpen', 'kpiPoOpen', 'kpiWaitingUser', 'kpiStockCount',
-            'erpMasterEnabled', 'erpBudgets', 'erpCatalog', 'departments',
+            'erpBudgets', 'erpCatalog', 'departments',
             'defaultBudgetMonth', 'defaultBudgetYear', 'analysis'
         ));
     }
@@ -250,6 +248,7 @@ class ProcurementController extends Controller
 
         if ($stage === 'reject') {
             $budget->update(['status' => 'rejected']);
+
             return back()->with('success', "Budget {$budget->budget_number} ditolak.");
         }
 
@@ -692,17 +691,14 @@ class ProcurementController extends Controller
 
     public function syncFromErp(Request $request): RedirectResponse
     {
-        if (! $this->isErpMasterEnabled()) {
-            return back()->with('error', 'Koneksi epindo_master belum aktif.');
-        }
 
         $minDate = (string) config('epindo.sync_start_date', '2026-01-01');
         $minYear = (int) date('Y', strtotime($minDate));
         $year = max($minYear, (int) $request->input('erp_year', 2026));
         $month = (int) $request->input('erp_month', 12);
-        $m = DB::connection('epindo_master');
+        $m = MasterReplica::connection();
 
-        // 1. Sync Suppliers (epindo_master.supplier)
+        // 1. Sync Suppliers (replika master: supplier)
         $supCount = 0;
         foreach ($m->table('supplier')->get() as $s) {
             $sup = ProcurementSupplier::firstOrCreate(
@@ -720,7 +716,7 @@ class ProcurementController extends Controller
             }
         }
 
-        // 2. Sync Non-Chemical Stocks (epindo_master.nonchemical_and_stok)
+        // 2. Sync Non-Chemical Stocks (replika master: nonchemical_and_stok)
         $stkCount = 0;
         foreach ($m->table('nonchemical_and_stok')->get() as $nc) {
             $code = 'STK-ERP-'.str_pad((string) $nc->id, 4, '0', STR_PAD_LEFT);
@@ -779,7 +775,6 @@ class ProcurementController extends Controller
                     'divhead_signed_at' => $isApproved ? ($bp->tgl_input ?: now()) : null,
                     'director_name' => $isApproved ? 'Direksi' : null,
                     'director_signed_at' => $isApproved ? ($bp->tgl_input ?: now()) : null,
-                    'notes' => 'Sinkron epindo_master.budget_purch #'.$bp->id.' ('.$bp->keterangan.')',
                 ]
             );
             if ($budget->wasRecentlyCreated) {
@@ -851,7 +846,6 @@ class ProcurementController extends Controller
                     'tanggal_pemakaian' => $first->tgl_pemakaian ?: now()->toDateString(),
                     'status' => $allFullPo ? 'full_po' : ($anyPo ? 'partial_po' : 'open'),
                     'requester_name' => 'ERP User',
-                    'notes' => 'Sinkron epindo_master.item_pp #'.$erpPpId,
                 ]
             );
 
@@ -920,7 +914,6 @@ class ProcurementController extends Controller
                     'tanggal_kedatangan' => substr((string) ($first->waktu_datang ?: ($first->waktu_po ?: now()->toDateString())), 0, 10),
                     'status' => $poStatus,
                     'total_po' => round((float) $group->sum('total_harga_transaksi'), 2),
-                    'notes' => 'Sinkron epindo_master.transaksi_pp',
                 ]
             );
 
@@ -982,13 +975,5 @@ class ProcurementController extends Controller
         AuditLogger::log('sync', null, "Sinkron ERP Pengadaan {$month}/{$year}: {$supCount} supplier, {$stkCount} stok, {$bdgCount} budget, {$ppCount} PP, {$poCount} PO");
 
         return back()->with('success', "Sinkronisasi ERP {$month}/{$year} selesai: {$bdgCount} Budget, {$ppCount} PP, {$poCount} PO, {$rcCount} Penerimaan, {$stkCount} Stok Non-Chemical, {$supCount} Supplier.");
-    }
-
-    private function isErpMasterEnabled(): bool
-    {
-        return (bool) env('EPINDO_MASTER_ENABLED', true)
-            && ! empty(config('database.connections.epindo_master.host'))
-            && ! empty(config('database.connections.epindo_master.database'))
-            && ! empty(config('database.connections.epindo_master.username'));
     }
 }

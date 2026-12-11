@@ -17,6 +17,7 @@ use App\Services\ImageStorageService;
 use App\Services\IsoPdfService;
 use App\Services\OeeCalculatorService;
 use App\Services\SlaCalculatorService;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -392,7 +393,7 @@ class SuratPermintaanPerbaikanController extends Controller
         ];
 
         try {
-            $m = DB::connection('epindo_master');
+            $m = MasterReplica::connection();
             $query = $m->table('mtc_mesin as m')
                 ->leftJoin('listmesin_mtc as lm', 'lm.id', '=', 'm.id_mesin')
                 ->select([

@@ -289,7 +289,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [UtilityController::class, 'index'])->name('index');
     });
 
-    // Modul HRD & Karyawan (Live epindo_master: Karyawan, Absensi, Cuti/Izin/Lembur, Mutasi & Training).
+    // Modul HRD & Karyawan (Replika master: Karyawan, Absensi, Cuti/Izin/Lembur, Mutasi & Training).
     Route::get('/hrd', [HrdController::class, 'index'])->name('hrd.index');
 
     // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
@@ -368,7 +368,6 @@ Route::middleware('auth')->group(function () {
         Route::get('/{opacPlan}/excel', [OpacController::class, 'exportExcel'])->name('excel');
 
         Route::get('/kpi-sync', [OpacKpiController::class, 'index'])->name('kpi.index');
-        Route::post('/{opacPlan}/sync-master', [OpacKpiController::class, 'syncMaster'])->name('kpi.sync-master');
         Route::post('/{opacPlan}/cost-down', [OpacKpiController::class, 'storeCostDown'])->name('kpi.cost-down.store');
         Route::delete('/{opacPlan}/cost-down/{costDown}', [OpacKpiController::class, 'destroyCostDown'])->name('kpi.cost-down.destroy');
         Route::post('/{opacPlan}/five-s', [OpacKpiController::class, 'storeFiveS'])->name('kpi.five-s.store');
@@ -440,19 +439,12 @@ Route::middleware('auth')->group(function () {
         // Dashboard Utama
         Route::get('/', [MarketingController::class, 'index'])->name('index');
 
-        // Master Customer
+        // Master Customer (hanya baca; data milik master)
         Route::get('/customer', [MarketingController::class, 'customerIndex'])->name('customer.index');
-        Route::get('/customer/create', [MarketingController::class, 'customerCreate'])->name('customer.create');
-        Route::post('/customer', [MarketingController::class, 'customerStore'])->name('customer.store');
         Route::get('/customer/{id}', [MarketingController::class, 'customerShow'])->name('customer.show');
-        Route::get('/customer/{id}/edit', [MarketingController::class, 'customerEdit'])->name('customer.edit');
-        Route::put('/customer/{id}', [MarketingController::class, 'customerUpdate'])->name('customer.update');
-        Route::delete('/customer/{id}', [MarketingController::class, 'customerDestroy'])->name('customer.destroy');
 
-        // Forecast Achievement
+        // Forecast Achievement (hanya baca; data milik master)
         Route::get('/forecast', [MarketingController::class, 'forecastIndex'])->name('forecast.index');
-        Route::get('/forecast/create', [MarketingController::class, 'forecastCreate'])->name('forecast.create');
-        Route::post('/forecast', [MarketingController::class, 'forecastStore'])->name('forecast.store');
     });
 
     /*

@@ -11,8 +11,8 @@ use App\Models\OpacCostDown;
 use App\Models\OpacFiveSAudit;
 use App\Models\OpacPlan;
 use App\Models\OpacSafetyRecord;
-use App\Models\OpacSuggestion;
-use Carbon\Carbon;
+use App\Support\MasterReplica;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -100,7 +100,7 @@ class SystemKpiSyncService
     }
 
     /**
-     * @param  \Illuminate\Support\Collection<string, Kpi>  $kpis
+     * @param  Collection<string, Kpi>  $kpis
      * @return array<string, array<int, float|null>>
      */
     private function computeAllMetrics(int $year, $kpis): array
@@ -452,11 +452,11 @@ class SystemKpiSyncService
 
     private function masterConnection()
     {
-        if (! (bool) env('EPINDO_MASTER_ENABLED', true) || empty(config('database.connections.epindo_master.host'))) {
+        if (! MasterReplica::isAvailable()) {
             return null;
         }
         try {
-            $conn = DB::connection('epindo_master');
+            $conn = MasterReplica::connection();
             $conn->getPdo();
 
             return $conn;

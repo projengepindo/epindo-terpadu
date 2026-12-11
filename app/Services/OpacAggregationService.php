@@ -10,9 +10,10 @@ use App\Models\OpacItem;
 use App\Models\OpacPlan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Throwable;
 
-class EpindoMasterSyncService
+class OpacAggregationService
 {
     private const INSPEKSI_TABLES = [
         'PZ6' => 'inspeksi_pz6',
@@ -23,17 +24,38 @@ class EpindoMasterSyncService
         'PEN' => 'inspeksi_pen',
     ];
 
+    /**
+     * Tabel master (hasil replikasi MySQL) yang wajib ada di database lokal
+     * agar agregasi OPAC dapat berjalan.
+     *
+     * @var list<string>
+     */
+    private const REQUIRED_REPLICA_TABLES = [
+        'karyawan_all',
+        'kapasitas_target_productivity',
+        'laporan_spv',
+        'isi_laporan_spv',
+    ];
+
     public function __construct(
         private readonly AuditTrailService $audit,
         private readonly DummyDataCleanerService $dummyCleaner,
+        private readonly OpacSubsystemService $subsystems,
     ) {}
 
-    public function isConfigured(): bool
+    /**
+     * Apakah tabel replika master tersedia di database lokal (koneksi default).
+     * Slave tidak lagi membaca server master secara langsung.
+     */
+    public function hasReplicaTables(): bool
     {
-        return (bool) env('EPINDO_MASTER_ENABLED', true)
-            && ! empty(config('database.connections.epindo_master.host'))
-            && ! empty(config('database.connections.epindo_master.database'))
-            && ! empty(config('database.connections.epindo_master.username'));
+        foreach (self::REQUIRED_REPLICA_TABLES as $table) {
+            if (! Schema::hasTable($table)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -42,7 +64,7 @@ class EpindoMasterSyncService
      *
      * @return array{ok: bool, status: string, message: string, details: array}
      */
-    public function syncFromMaster(int $year = 2026): array
+    public function aggregate(int $year = 2026): array
     {
         $minDate = (string) config('epindo.sync_start_date', '2026-01-01');
         $minYear = (int) date('Y', strtotime($minDate));
@@ -55,9 +77,9 @@ class EpindoMasterSyncService
             return ['ok' => false, 'status' => 'failed', 'message' => "OPAC Plan tahun {$year} belum tersedia.", 'details' => []];
         }
 
-        if (! $this->isConfigured()) {
-            $this->recalculateLocalSubsystems($plan);
-            $msg = 'Kredensial server induk (EPINDO_MASTER_USERNAME / PASSWORD) belum diisi di .env. Data KPI lokal (Cost Down, 5S, Safety, SS) tetap disinkronkan.';
+        if (! $this->hasReplicaTables()) {
+            $this->subsystems->recalculate($plan);
+            $msg = 'Data master untuk OPAC belum lengkap. Data KPI lokal (Cost Down, 5S, Safety, SS) tetap disinkronkan.';
             $this->logSync($year, 'partial', $msg, ['master_connected' => false]);
 
             return ['ok' => false, 'status' => 'partial', 'message' => $msg, 'details' => ['master_connected' => false]];
@@ -66,8 +88,7 @@ class EpindoMasterSyncService
         $details = [];
 
         try {
-            $master = DB::connection('epindo_master');
-            $master->getPdo();
+            $master = DB::connection();
 
             // 1. Active Employee Headcount (karyawan_all)
             $headcount = (int) ($master->table('karyawan_all')
@@ -444,24 +465,24 @@ class EpindoMasterSyncService
             });
 
             // Also recalculate the 4 local subsystems (Cost Down, 5S, Safety, SS)
-            $this->recalculateLocalSubsystems($plan->fresh('items'));
+            $this->subsystems->recalculate($plan->fresh('items'));
 
-            // Sync Data Shift Loading & Inspeksi semua 6 line dari server induk
-            $details['line_shifts_synced'] = $this->syncLineShiftsFromMaster($year);
+            // Sync Data Shift Loading & Inspeksi semua 6 line dari tabel replika master
+            $details['line_shifts_synced'] = $this->aggregateLineShifts($year);
 
             // Hapus seluruh data dummy ERP/KPI setelah sinkronisasi live berhasil
             if (config('epindo.auto_purge_dummy_on_sync', true)) {
                 $details['dummy_purged'] = $this->dummyCleaner->purge("Live sync {$year}");
             }
 
-            $msg = "Sinkronisasi live dari server induk project_epindo (Tahun {$year}) berhasil! Productivity, NG Internal, Budgeting, Maintenance Downtime & Headcount ({$headcount} org) diperbarui.";
+            $msg = "Sinkronisasi OPAC (Tahun {$year}) berhasil! Productivity, NG Internal, Budgeting, Maintenance Downtime & Headcount ({$headcount} org) diperbarui.";
             $this->logSync($year, 'success', $msg, $details);
             $this->audit->record($msg);
 
             return ['ok' => true, 'status' => 'success', 'message' => $msg, 'details' => $details];
         } catch (Throwable $e) {
-            $this->recalculateLocalSubsystems($plan);
-            $msg = 'Gagal menghubungi server induk project_epindo ('.$e->getMessage().'). Data KPI lokal tetap disinkronkan.';
+            $this->subsystems->recalculate($plan);
+            $msg = 'Gagal memproses data OPAC ('.$e->getMessage().'). Data KPI lokal tetap disinkronkan.';
             $this->logSync($year, 'failed', $msg, ['error' => $e->getMessage()]);
 
             return ['ok' => false, 'status' => 'failed', 'message' => $msg, 'details' => ['error' => $e->getMessage()]];
@@ -469,18 +490,18 @@ class EpindoMasterSyncService
     }
 
     /**
-     * Sinkronkan data shift loading & item dari server induk `project_epindo`
+     * Sinkronkan data shift loading & item dari tabel replika master `project_epindo`
      * ke tabel lokal `loading_shifts` dan `loading_items` untuk semua 6 line.
      *
      * @return array<string, int>
      */
-    public function syncLineShiftsFromMaster(int $year = 2026, ?int $month = null): array
+    public function aggregateLineShifts(int $year = 2026, ?int $month = null): array
     {
-        if (! $this->isConfigured()) {
+        if (! $this->hasReplicaTables()) {
             return [];
         }
 
-        $master = DB::connection('epindo_master');
+        $master = DB::connection();
         $partsMap = $master->table('part_all')->pluck('partname', 'part_id');
         $cusMap = $master->table('mstcustomer')->pluck('cus_code', 'cus_id');
 
@@ -677,67 +698,6 @@ class EpindoMasterSyncService
         return $synced;
     }
 
-    /**
-     * Automatically aggregate the 4 built-in KPI subsystems into OPAC monthly_actuals:
-     *  - Cost Down (Row 3)
-     *  - Audit 5S (Row 4)
-     *  - Safety K3 (Row 5)
-     *  - Suggestion System (Row 6)
-     */
-    public function recalculateLocalSubsystems(OpacPlan $plan): void
-    {
-        $plan->loadMissing(['items', 'costDowns', 'fiveSAudits', 'safetyRecords', 'suggestions']);
-        $headcount = max(1, (int) ($plan->active_headcount ?: 292));
-
-        // 3. Cost Down (SUM saving_juta per month)
-        $costItem = $plan->items->firstWhere('section_code', 'cost_down');
-        if ($costItem && $plan->costDowns->isNotEmpty()) {
-            $actuals = $costItem->monthly_actuals ?? [];
-            foreach ($plan->costDowns->groupBy('month') as $m => $rows) {
-                $actuals[(string) $m] = round((float) $rows->sum('saving_juta'), 2);
-            }
-            $costItem->update(['monthly_actuals' => $actuals]);
-        }
-
-        // 4. 5S (AVG avg_score per month)
-        $fiveSItem = $plan->items->firstWhere('section_code', '5s');
-        if ($fiveSItem && $plan->fiveSAudits->isNotEmpty()) {
-            $actuals = $fiveSItem->monthly_actuals ?? [];
-            foreach ($plan->fiveSAudits->groupBy('month') as $m => $rows) {
-                $actuals[(string) $m] = round((float) $rows->avg('avg_score'), 2);
-            }
-            $fiveSItem->update(['monthly_actuals' => $actuals]);
-        }
-
-        // 5. Safety (%) (AVG safety_score_pct per month)
-        $safetyItem = $plan->items->firstWhere('section_code', 'safety');
-        if ($safetyItem && $plan->safetyRecords->isNotEmpty()) {
-            $actuals = $safetyItem->monthly_actuals ?? [];
-            foreach ($plan->safetyRecords->groupBy('month') as $m => $rows) {
-                $actuals[(string) $m] = round((float) $rows->avg('safety_score_pct'), 1);
-            }
-            $safetyItem->update(['monthly_actuals' => $actuals]);
-        }
-
-        // 6. Suggestion System (SUM idea_count of Approved/Implemented / active_headcount)
-        $ssItem = $plan->items->firstWhere('section_code', 'ss');
-        if ($ssItem && $plan->suggestions->isNotEmpty()) {
-            $actuals = $ssItem->monthly_actuals ?? [];
-            $valid = $plan->suggestions->whereIn('status', ['Approved', 'Implemented']);
-            foreach ($valid->groupBy('month') as $m => $rows) {
-                $ideas = (int) $rows->sum('idea_count');
-                $actuals[(string) $m] = round($ideas / $headcount, 2);
-            }
-            $ssItem->update(['monthly_actuals' => $actuals]);
-        }
-    }
-
-    /**
-     * Tabel inspeksi per line, dibaca dari config/epindo.php agar sesuai
-     * penamaan tabel eksisting project_epindo.
-     *
-     * @return array<string, string>
-     */
     private function inspeksiTables(): array
     {
         $tables = [];
@@ -772,7 +732,7 @@ class EpindoMasterSyncService
     private function logSync(int $year, string $status, string $message, array $details = []): void
     {
         MasterSyncLog::create([
-            'source' => config('database.connections.epindo_master.host').'/'.config('database.connections.epindo_master.database'),
+            'source' => 'database-lokal/'.DB::connection()->getDatabaseName(),
             'year' => $year,
             'status' => $status,
             'message' => $message,

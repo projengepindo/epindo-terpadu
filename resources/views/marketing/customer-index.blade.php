@@ -10,10 +10,6 @@
                         <i class="fas fa-fw fa-users"></i>
                         Daftar Customer
                     </h3>
-                    <a href="{{ route('marketing.customer.create') }}"
-                       class="btn btn-sm btn-primary float-right">
-                        <i class="fas fa-plus"></i> Tambah Customer
-                    </a>
                 </div>
                 <div class="card-body table-responsive">
                     <table class="table table-bordered table-hover" id="customerDataTable">
@@ -54,17 +50,6 @@
                                 <td>
                                     <a href="{{ route('marketing.customer.show', $c->cus_id) }}"
                                        class="btn btn-sm btn-info">Detail</a>
-                                    <a href="{{ route('marketing.customer.edit', $c->cus_id) }}"
-                                       class="btn btn-sm btn-warning">Edit</a>
-                                    <form action="{{ route('marketing.customer.destroy', $c->cus_id) }}"
-                                          method="POST" class="d-inline">
-                                        @csrf @method('DELETE')
-                                        <button type="submit"
-                                                class="btn btn-sm btn-danger"
-                                                onclick="return confirm('Yakin ingin menghapus customer {{ $c->cus_name }}?')">
-                                            <i class="fas fa-trash"></i>
-                                        </button>
-                                    </form>
                                 </td>
                             </tr>
                             @endforeach
