@@ -220,8 +220,12 @@ class OpacSeeder extends Seeder
             ],
         ];
 
-        // Upsert OPAC items cleanly so re-running seeder updates 2026 actuals from project_epindo
+        // Di production aktual tidak ditulis: diisi "Sync master" dari ERP, dan seeder ulang tidak menimpanya.
         foreach ($items as $itemData) {
+            if (app()->isProduction()) {
+                unset($itemData['monthly_actuals']);
+            }
+
             $plan->items()->updateOrCreate(
                 ['sort_order' => $itemData['sort_order']],
                 $itemData

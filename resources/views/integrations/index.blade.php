@@ -103,7 +103,7 @@
                 Sinkron sekarang
             </button>
             <p class="pb-2 text-[11px] text-slate-400">
-                Jadwal otomatis tiap 15 menit bila <span class="font-mono">ERP_ENABLED=true</span> dan <span class="font-mono">ERP_DRIVER=api</span>.
+                Tidak ada jadwal otomatis. Sinkron dijalankan manual lewat tombol sinkron, bila <span class="font-mono">ERP_ENABLED=true</span> dan <span class="font-mono">ERP_DRIVER=api</span>.
                 Perubahan data lokal (simpan/ubah/hapus) langsung dikirim ke semua klien melalui WebSocket.
             </p>
         </form>
