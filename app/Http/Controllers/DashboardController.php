@@ -39,7 +39,7 @@ class DashboardController extends Controller
             $user->role->hasCompanyWideView() => 'company',
             $user->isDivisionHead() && $user->division_id !== null => 'division',
             $user->department_id !== null => 'department',
-            default => 'company',
+            default => 'unassigned',
         };
 
         $erpError = null;
