@@ -171,13 +171,13 @@
         </div>
     </div>
 
-    {{-- KAMUS DATA ERP: pemetaan line & tabel eksisting project_epindo --}}
+    {{-- KAMUS DATA ERP: pemetaan line & tabel eksisting ERP --}}
     <div class="mb-5 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
             <div>
                 <p class="text-sm font-semibold text-slate-800">
                     Kamus Data ERP
-                    <span class="font-mono text-xs font-normal text-slate-400">{{ config('database.connections.'.config('erp.connection').'.database', 'project_epindo') }}</span>
+                    <span class="font-mono text-xs font-normal text-slate-400">{{ config('database.connections.'.config('erp.connection').'.database') }}</span>
                 </p>
                 <p class="mt-1 text-xs text-slate-500">
                     Pemetaan line aplikasi ke tabel eksisting ERP. Kode <span class="font-mono">PHC1</span> selalu dinormalisasi menjadi <span class="font-mono">PHC</span>.
@@ -223,7 +223,7 @@
 
         <div class="grid gap-5 border-t border-slate-200 px-5 py-4 sm:grid-cols-2">
             <div>
-                <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Master Data ERP</p>
+                <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Data ERP</p>
                 <ul class="mt-2 space-y-1 text-xs text-slate-600">
                     @foreach ($erpMasterTables as $key => $meta)
                         <li>

@@ -94,7 +94,7 @@ class ProcurementController extends Controller
         $kpiWaitingUser = $receipts->where('status', 'waiting_user_check')->count();
         $kpiStockCount = $stocks->count();
 
-        // ERP Master reference
+        // ERP reference
         $erpDepts = collect();
         $erpBudgets = collect();
         $erpCatalog = collect();
@@ -698,7 +698,7 @@ class ProcurementController extends Controller
         $month = (int) $request->input('erp_month', 12);
         $m = MasterReplica::connection();
 
-        // 1. Sync Suppliers (replika master: supplier)
+        // 1. Sync Suppliers (replika: supplier)
         $supCount = 0;
         foreach ($m->table('supplier')->get() as $s) {
             $sup = ProcurementSupplier::firstOrCreate(
@@ -716,7 +716,7 @@ class ProcurementController extends Controller
             }
         }
 
-        // 2. Sync Non-Chemical Stocks (replika master: nonchemical_and_stok)
+        // 2. Sync Non-Chemical Stocks (replika: nonchemical_and_stok)
         $stkCount = 0;
         foreach ($m->table('nonchemical_and_stok')->get() as $nc) {
             $code = 'STK-ERP-'.str_pad((string) $nc->id, 4, '0', STR_PAD_LEFT);
