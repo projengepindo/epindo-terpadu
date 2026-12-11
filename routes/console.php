@@ -12,4 +12,3 @@ Artisan::command('inspire', function () {
 // agar tidak saling menimpa; withoutOverlapping mencegah run ganda bila lambat.
 Schedule::command('opac:sync-master')->hourlyAt(0)->withoutOverlapping();
 Schedule::command('erp:sync')->hourlyAt(10)->withoutOverlapping();
-Schedule::command('kpi:sync-system', [now()->year])->hourlyAt(20)->withoutOverlapping();

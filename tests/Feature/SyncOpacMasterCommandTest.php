@@ -27,14 +27,14 @@ class SyncOpacMasterCommandTest extends TestCase
             ->assertFailed();
     }
 
-    public function test_schedule_runs_opac_erp_and_kpi_sync_hourly_in_order(): void
+    public function test_schedule_runs_opac_and_erp_sync_hourly_in_order(): void
     {
         $events = collect(app(Schedule::class)->events())
             ->mapWithKeys(fn ($event) => [$this->commandName($event->command) => $event->expression]);
 
         $this->assertSame('0 * * * *', $events['opac:sync-master']);
         $this->assertSame('10 * * * *', $events['erp:sync']);
-        $this->assertSame('20 * * * *', $events['kpi:sync-system']);
+        $this->assertArrayNotHasKey('kpi:sync-system', $events->all());
     }
 
     private function commandName(?string $command): ?string

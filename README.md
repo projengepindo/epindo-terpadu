@@ -113,7 +113,7 @@ $php = 'C:\Users\sudad\tools\php85\php.exe'
 & $php artisan erp:sync 2026-12 --approve
 ```
 
-- Penjadwal (`routes/console.php`) menjalankan `opac:sync-master` tiap jam menit 0, `erp:sync` menit 10, dan `kpi:sync-system` menit 20, dengan `withoutOverlapping`. Di production sinkron hanya berjalan lewat jadwal; tombol sinkron manual dan route-nya mengembalikan 404. Di luar production tombol di halaman Integrasi tetap tersedia.
+- Penjadwal (`routes/console.php`) menjalankan `opac:sync-master` tiap jam menit 0 dan `erp:sync` menit 10, dengan `withoutOverlapping`. `kpi:sync-system` tidak dijadwalkan karena menulis realisasi berstatus Approved dan melewati review. Di production sinkron hanya berjalan lewat jadwal; tombol sinkron manual dan route-nya mengembalikan 404. Di luar production tombol di halaman Integrasi tetap tersedia.
 - Realisasi yang sudah **disetujui** (manual maupun hasil ERP) tidak ditimpa kecuali memakai `--force`; ini menjaga integritas approval.
 - Periode **tertutup/terkunci** tidak menerima sinkronisasi.
 - Setiap sinkronisasi dicatat di `integration_logs` dan audit log.
