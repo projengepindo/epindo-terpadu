@@ -31,13 +31,27 @@ return new class extends Migration
             $table->timestamps();
         });
 
+        // Kolom `is_active` juga dibuat oleh aplikasi lain di database slave yang sama,
+        // sehingga setiap kolom dijaga dengan hasColumn.
         Schema::table('users', function (Blueprint $table) {
-            $table->string('role', 30)->default('staff')->index()->after('password');
-            $table->string('job_title')->nullable()->after('role');
-            $table->foreignId('division_id')->nullable()->after('job_title')->constrained()->nullOnDelete();
-            $table->foreignId('department_id')->nullable()->after('division_id')->constrained()->nullOnDelete();
-            $table->boolean('is_active')->default(true)->after('department_id');
-            $table->timestamp('last_login_at')->nullable()->after('is_active');
+            if (! Schema::hasColumn('users', 'role')) {
+                $table->string('role', 30)->default('staff')->index()->after('password');
+            }
+            if (! Schema::hasColumn('users', 'job_title')) {
+                $table->string('job_title')->nullable()->after('role');
+            }
+            if (! Schema::hasColumn('users', 'division_id')) {
+                $table->foreignId('division_id')->nullable()->after('job_title')->constrained()->nullOnDelete();
+            }
+            if (! Schema::hasColumn('users', 'department_id')) {
+                $table->foreignId('department_id')->nullable()->after('division_id')->constrained()->nullOnDelete();
+            }
+            if (! Schema::hasColumn('users', 'is_active')) {
+                $table->boolean('is_active')->default(true)->after('department_id');
+            }
+            if (! Schema::hasColumn('users', 'last_login_at')) {
+                $table->timestamp('last_login_at')->nullable()->after('is_active');
+            }
         });
     }
 

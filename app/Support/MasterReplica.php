@@ -3,16 +3,18 @@
 namespace App\Support;
 
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Schema\Builder;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 /**
  * Akses ke data master `project_epindo`.
  *
  * Slave tidak lagi membaca server master secara langsung: seluruh tabel master
- * sudah direplikasi ke database lokal, sehingga dibaca lewat koneksi default.
- * Tabel master bersifat read-only di sisi slave.
+ * sudah direplikasi ke database lokal. Bila `DB_REPLICA_HOST` diisi, tabel
+ * tersebut dibaca lewat koneksi `master_replica` (sebaiknya memakai user MySQL
+ * SELECT-only). Bila tidak, dibaca lewat koneksi default. Tabel master bersifat
+ * read-only di sisi slave.
  */
 class MasterReplica
 {
@@ -23,14 +25,24 @@ class MasterReplica
      */
     private const SENTINEL_TABLES = ['mstcustomer', 'part_all', 'laporan_spv', 'karyawan_all'];
 
+    private const REPLICA_CONNECTION = 'master_replica';
+
     private ?bool $available = null;
 
     /**
-     * Koneksi untuk membaca tabel replika master (koneksi default).
+     * Koneksi untuk membaca tabel replika master.
      */
     public static function connection(): ConnectionInterface
     {
-        return DB::connection();
+        return DB::connection(self::connectionName());
+    }
+
+    /**
+     * Builder skema untuk tabel replika master.
+     */
+    public static function schema(): Builder
+    {
+        return self::connection()->getSchemaBuilder();
     }
 
     /**
@@ -46,7 +58,15 @@ class MasterReplica
      */
     public static function databaseName(): string
     {
-        return (string) DB::connection()->getDatabaseName();
+        return (string) self::connection()->getDatabaseName();
+    }
+
+    /**
+     * Nama koneksi replika, atau null (koneksi default) bila replika tidak diaktifkan.
+     */
+    private static function connectionName(): ?string
+    {
+        return config('database.replica.enabled') ? self::REPLICA_CONNECTION : null;
     }
 
     private function detect(): bool
@@ -57,7 +77,7 @@ class MasterReplica
 
         try {
             foreach (self::SENTINEL_TABLES as $table) {
-                if (! Schema::hasTable($table)) {
+                if (! self::schema()->hasTable($table)) {
                     return $this->available = false;
                 }
             }

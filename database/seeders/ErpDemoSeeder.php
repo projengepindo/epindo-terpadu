@@ -13,11 +13,19 @@ use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use RuntimeException;
 
 class ErpDemoSeeder extends Seeder
 {
+    /**
+     * @throws RuntimeException Selalu di production: data demo memakai akun dengan password tetap.
+     */
     public function run(): void
     {
+        if (app()->isProduction()) {
+            throw new RuntimeException('Seeder demo ditolak di production: database ini adalah slave yang dipakai bersama eaisy-v2.');
+        }
+
         $password = Hash::make('epindo123');
 
         $users = [

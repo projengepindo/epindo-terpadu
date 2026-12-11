@@ -27,4 +27,18 @@ class MasterReplicaTest extends TestCase
         $this->assertTrue(MasterReplica::isAvailable());
         $this->assertSame(MasterReplica::connection()->getDatabaseName(), MasterReplica::databaseName());
     }
+
+    public function test_master_tables_are_read_from_replica_connection_when_enabled(): void
+    {
+        config(['database.replica.enabled' => true]);
+
+        $this->assertSame('master_replica', MasterReplica::connection()->getName());
+    }
+
+    public function test_master_tables_are_read_from_default_connection_when_replica_is_disabled(): void
+    {
+        config(['database.replica.enabled' => false]);
+
+        $this->assertSame(config('database.default'), MasterReplica::connection()->getName());
+    }
 }

@@ -8,9 +8,9 @@ use App\Models\MasterLineMetric;
 use App\Models\MasterSyncLog;
 use App\Models\OpacItem;
 use App\Models\OpacPlan;
+use App\Support\MasterReplica;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 class OpacAggregationService
@@ -50,7 +50,7 @@ class OpacAggregationService
     public function hasReplicaTables(): bool
     {
         foreach (self::REQUIRED_REPLICA_TABLES as $table) {
-            if (! Schema::hasTable($table)) {
+            if (! MasterReplica::schema()->hasTable($table)) {
                 return false;
             }
         }
@@ -88,7 +88,7 @@ class OpacAggregationService
         $details = [];
 
         try {
-            $master = DB::connection();
+            $master = MasterReplica::connection();
 
             // 1. Active Employee Headcount (karyawan_all)
             $headcount = (int) ($master->table('karyawan_all')
@@ -501,7 +501,7 @@ class OpacAggregationService
             return [];
         }
 
-        $master = DB::connection();
+        $master = MasterReplica::connection();
         $partsMap = $master->table('part_all')->pluck('partname', 'part_id');
         $cusMap = $master->table('mstcustomer')->pluck('cus_code', 'cus_id');
 
@@ -732,7 +732,7 @@ class OpacAggregationService
     private function logSync(int $year, string $status, string $message, array $details = []): void
     {
         MasterSyncLog::create([
-            'source' => 'database-lokal/'.DB::connection()->getDatabaseName(),
+            'source' => 'database-lokal/'.MasterReplica::databaseName(),
             'year' => $year,
             'status' => $status,
             'message' => $message,
