@@ -58,6 +58,14 @@
             <div class="lg:col-span-7 epindo-card overflow-hidden">
                 <div class="epindo-card-header flex flex-wrap items-center justify-between gap-2">
                     <h2 class="text-sm font-bold text-[#4e73df]">Pemetaan Sumber Database OPAC {{ $plan->year }}</h2>
+                    @if($canEdit)
+                        <form method="POST" action="{{ route('opac.kpi.sync-master', $plan) }}">
+                            @csrf
+                            <button type="submit" class="px-3.5 py-1.5 btn-epindo-green rounded-md text-xs font-bold flex items-center gap-1.5">
+                                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sinkronisasi Sekarang
+                            </button>
+                        </form>
+                    @endif
                 </div>
                 <div class="p-4 space-y-4">
                     <div class="p-3 rounded-lg border bg-emerald-50 border-emerald-200 text-emerald-900 text-xs flex flex-wrap items-center justify-between gap-2">

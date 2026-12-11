@@ -9,6 +9,7 @@ use App\Models\OpacPlan;
 use App\Models\OpacSafetyRecord;
 use App\Models\OpacSuggestion;
 use App\Services\AuditTrailService;
+use App\Services\OpacAggregationService;
 use App\Services\OpacSubsystemService;
 use Database\Seeders\OpacSeeder;
 use Illuminate\Http\RedirectResponse;
@@ -19,6 +20,7 @@ class OpacKpiController extends Controller
 {
     public function __construct(
         private readonly OpacSubsystemService $subsystems,
+        private readonly OpacAggregationService $aggregation,
         private readonly AuditTrailService $audit,
     ) {}
 
@@ -41,6 +43,17 @@ class OpacKpiController extends Controller
             'syncLogs' => $syncLogs,
             'canEdit' => $request->user()->levelValue() >= 2,
         ]);
+    }
+
+    public function syncMaster(Request $request, OpacPlan $opacPlan): RedirectResponse
+    {
+        abort_unless($request->user()->levelValue() >= 2, 403);
+
+        $result = $this->aggregation->aggregate($opacPlan->year);
+
+        return redirect()
+            ->route('opac.kpi.index', ['tab' => 'sync'])
+            ->with($result['ok'] ? 'success' : 'error', $result['message']);
     }
 
     // 1. COST DOWN (Row 3)
