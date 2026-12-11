@@ -38,10 +38,13 @@
             <div class="text-sm text-amber-800">
                 <p class="font-semibold">Catatan metodologi</p>
                 <ul class="list-disc list-inside text-xs mt-1 space-y-1 text-amber-700">
-                    <li>Pendapatan = (Surat Jalan status sent/invoiced − Part Return) × tarif per dm²</li>
+                    <li>Pendapatan = total DPP invoice ERP pada bulan periode (Rp {{ number_format($invoiceDpp, 0, ',', '.') }}), dibagi ke departemen menurut porsi dm² bersih (Surat Jalan status sent/invoiced − Part Return)</li>
+                    @unless ($invoiceAvailable)
+                        <li class="font-semibold">Data invoice ERP tidak dapat dibaca. Pendapatan ditampilkan 0.</li>
+                    @endunless
                     <li>Biaya = jumlah realisasi KPI keuangan (perspective "financial") per departemen, dikonversi ke Rupiah berdasarkan satuan</li>
                     <li>Biaya non-moneter (persen, unit fisik tanpa tarif) ditampilkan sebagai indikator saja dan tidak dihitung dalam total biaya</li>
-                    <li>Tarif konversi: pendapatan Rp 1.000.000/dm², air Rp 15.000/m³, listrik Rp 1.400/kWh, kimia Rp 75.000/kg</li>
+                    <li>Tarif biaya utilitas (asumsi, belum dari data ERP): air Rp 15.000/m³, listrik Rp 1.400/kWh, kimia Rp 75.000/kg</li>
                 </ul>
             </div>
         </div>

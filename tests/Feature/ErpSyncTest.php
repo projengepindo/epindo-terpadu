@@ -454,6 +454,88 @@ class ErpSyncTest extends TestCase
         $this->assertStringContainsString('allowlist', implode(' ', $result['errors']));
     }
 
+    public function test_unchanged_erp_value_keeps_review_status_and_note(): void
+    {
+        [$department, $period] = $this->makeOrg();
+        $kpi = $this->makeKpi($department, 'ERP-UNCHANGED');
+        $this->makeErpPercentMapping($kpi);
+        $this->insertMetrics([
+            ['tgl' => '2026-12-02', 'value' => 100, 'ng' => 5],
+            ['tgl' => '2026-12-09', 'value' => 300, 'ng' => 10],
+        ]);
+
+        KpiActual::create([
+            'kpi_id' => $kpi->id,
+            'kpi_period_id' => $period->id,
+            'actual_value' => 3.75,
+            'source' => 'erp',
+            'status' => ActualStatus::Rejected,
+            'review_note' => 'Data perlu dicek ulang',
+        ]);
+        $logCount = DB::table('integration_logs')->count();
+
+        $result = app(ErpSyncService::class)->syncPeriod($period);
+
+        $this->assertSame(1, $result['skipped']);
+        $this->assertSame(0, $result['updated']);
+
+        $actual = KpiActual::where('kpi_id', $kpi->id)->where('kpi_period_id', $period->id)->first();
+        $this->assertSame(ActualStatus::Rejected, $actual->status);
+        $this->assertSame('Data perlu dicek ulang', $actual->review_note);
+        $this->assertSame($logCount, DB::table('integration_logs')->count());
+    }
+
+    public function test_changed_erp_value_updates_actual_and_resets_review(): void
+    {
+        [$department, $period] = $this->makeOrg();
+        $kpi = $this->makeKpi($department, 'ERP-CHANGED');
+        $this->makeErpPercentMapping($kpi);
+        $this->insertMetrics([
+            ['tgl' => '2026-12-02', 'value' => 100, 'ng' => 5],
+            ['tgl' => '2026-12-09', 'value' => 300, 'ng' => 10],
+        ]);
+
+        KpiActual::create([
+            'kpi_id' => $kpi->id,
+            'kpi_period_id' => $period->id,
+            'actual_value' => 1.00,
+            'source' => 'erp',
+            'status' => ActualStatus::Rejected,
+            'review_note' => 'Data lama',
+        ]);
+
+        $result = app(ErpSyncService::class)->syncPeriod($period);
+
+        $this->assertSame(1, $result['updated']);
+
+        $actual = KpiActual::where('kpi_id', $kpi->id)->where('kpi_period_id', $period->id)->first();
+        $this->assertEqualsWithDelta(3.75, (float) $actual->actual_value, 0.0001);
+        $this->assertSame(ActualStatus::Submitted, $actual->status);
+        $this->assertNull($actual->review_note);
+    }
+
+    private function makeErpPercentMapping(Kpi $kpi): void
+    {
+        ErpMetricMapping::create([
+            'kpi_id' => $kpi->id,
+            'code' => 'ERP-'.$kpi->code,
+            'numerator' => [
+                'table' => 'erp_metrics',
+                'date_column' => 'tgl',
+                'value_column' => 'ng',
+                'aggregation' => 'sum',
+            ],
+            'denominator' => [
+                'table' => 'erp_metrics',
+                'date_column' => 'tgl',
+                'value_column' => 'value',
+                'aggregation' => 'sum',
+            ],
+            'result_type' => 'percent',
+            'is_active' => true,
+        ]);
+    }
+
     private function configureApi(): void
     {
         config([

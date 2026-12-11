@@ -9,7 +9,7 @@ use App\Models\KpiActual;
 use App\Models\KpiPeriod;
 use App\Models\PartReturn;
 use App\Models\SuratJalan;
-use App\Models\User;
+use App\Services\InvoiceRevenueService;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
@@ -19,12 +19,11 @@ class DivisionPerformanceController extends Controller
      * Dashboard performa keuangan perusahaan (untung/rugi) per divisi.
      * Hanya dapat diakses oleh Kepala Divisi, Manajemen, dan Super Admin.
      *
-     * Pendapatan dihitung dari data transaksi nyata:
-     *   (Total qty_dm² Surat Jalan status sent/invoiced − Total qty_dm² Part Return)
-     *   × tarif per dm².
+     * Pendapatan = total DPP invoice ERP pada bulan periode, dibagi ke departemen
+     * menurut porsi qty_dm² bersih (Surat Jalan status sent/invoiced − Part Return).
      * Biaya dihitung dari realisasi KPI keuangan per departemen (PUR, MNT, ENG, PRD, FIN, dll.).
      */
-    public function index(Request $request): View
+    public function index(Request $request, InvoiceRevenueService $invoices): View
     {
         $user = $request->user();
 
@@ -76,9 +75,8 @@ class DivisionPerformanceController extends Controller
             $period = KpiPeriod::resolve();
         }
 
-        // Tarif konversi unit fisik ke rupiah (asumsi untuk demo/UAT)
+        // Tarif biaya utilitas (asumsi; belum diganti data ERP). Pendapatan kini memakai invoice ERP.
         $tariffs = [
-            'per_dm2' => 1000000,      // Rp per dm² pendapatan plating
             'air_m3' => 15000,         // Rp per m³ air
             'listrik_kwh' => 1400,     // Rp per kWh
             'kimia_kg' => 75000,       // Rp per kg kimia
@@ -109,6 +107,30 @@ class DivisionPerformanceController extends Controller
             $companyWide = false;
         }
 
+        // Porsi pendapatan memakai qty_dm² bersih seluruh departemen (bukan hanya divisi yang terlihat),
+        // sehingga porsi semua departemen menjumlah 100% dari invoice bulan itu.
+        $shipmentDm2ByDepartment = $shipments
+            ->groupBy(fn ($sj) => $sj->createdBy?->department_id)
+            ->map(fn ($rows) => (float) $rows->sum('quantity_dm2'));
+        $returnDm2ByDepartment = $returns
+            ->groupBy(fn ($pr) => $pr->receivedBy?->department_id)
+            ->map(fn ($rows) => (float) $rows->sum('quantity_dm2'));
+
+        $netDm2ByDepartment = [];
+        foreach ($shipmentDm2ByDepartment->keys()->merge($returnDm2ByDepartment->keys())->unique() as $departmentId) {
+            if (! $departmentId) {
+                continue;
+            }
+
+            $netDm2ByDepartment[(int) $departmentId] = max(
+                0.0,
+                (float) ($shipmentDm2ByDepartment[$departmentId] ?? 0.0) - (float) ($returnDm2ByDepartment[$departmentId] ?? 0.0),
+            );
+        }
+
+        $totalNetDm2 = array_sum($netDm2ByDepartment);
+        $invoiceDpp = $invoices->dppForMonth($period->year, $period->month);
+
         $periods = KpiPeriod::orderByDesc('year')->orderByDesc('month')->limit(12)->get();
 
         $divisionPerformance = [];
@@ -121,42 +143,14 @@ class DivisionPerformanceController extends Controller
             $divisionCost = 0;
 
             foreach ($departments as $department) {
-                // Tentukan user IDs yang relevan untuk departemen ini
-                if ($companyWide) {
-                    // Super Admin / Management: atribut berdasarkan department dari creator
-                    $revenueDm2 = $shipments
-                        ->filter(fn ($sj) => $sj->createdBy && $sj->createdBy->department_id === $department->id)
-                        ->sum('quantity_dm2');
+                $shipmentDm2 = (float) ($shipmentDm2ByDepartment[$department->id] ?? 0.0);
+                $returnDm2 = (float) ($returnDm2ByDepartment[$department->id] ?? 0.0);
+                $netDm2 = $netDm2ByDepartment[$department->id] ?? 0.0;
 
-                    $returnDm2 = $returns
-                        ->filter(fn ($pr) => $pr->receivedBy && $pr->receivedBy->department_id === $department->id)
-                        ->sum('quantity_dm2');
-                } elseif ($user->isDivisionHead()) {
-                    // Division Head: semua user di departemen dalam divisi mereka
-                    $userIds = $department->users()->pluck('id')->toArray();
-
-                    $revenueDm2 = $shipments
-                        ->filter(fn ($sj) => $sj->createdBy && in_array($sj->createdBy->id, $userIds))
-                        ->sum('quantity_dm2');
-
-                    $returnDm2 = $returns
-                        ->filter(fn ($pr) => $pr->receivedBy && in_array($pr->receivedBy->id, $userIds))
-                        ->sum('quantity_dm2');
-                } else {
-                    // Department Head: hanya user di departemen mereka
-                    $userIds = [$user->id];
-
-                    $revenueDm2 = $shipments
-                        ->filter(fn ($sj) => $sj->createdBy && in_array($sj->createdBy->id, $userIds))
-                        ->sum('quantity_dm2');
-
-                    $returnDm2 = $returns
-                        ->filter(fn ($pr) => $pr->receivedBy && in_array($pr->receivedBy->id, $userIds))
-                        ->sum('quantity_dm2');
-                }
-
-                $netDm2 = max(0, (float) $revenueDm2 - (float) $returnDm2);
-                $revenue = $netDm2 * $tariffs['per_dm2'];
+                // Null berarti replika invoice tidak terbaca; pendapatan ditampilkan 0, bukan tebakan.
+                $revenue = $invoiceDpp !== null && $totalNetDm2 > 0
+                    ? $invoiceDpp * ($netDm2 / $totalNetDm2)
+                    : 0.0;
 
                 // --- Biaya per departemen dari KPI keuangan ---
                 $cost = 0;
@@ -189,7 +183,7 @@ class DivisionPerformanceController extends Controller
                         $costRp = $value * $tariffs['air_m3'];
                     } elseif (str_contains($unit, 'kwh') || str_contains($unit, 'listrik')) {
                         $costRp = $value * $tariffs['listrik_kwh'];
-                    } elseif (str_contains($unit, 'kg') && str_contains($kpi->name, 'Kimia')) {
+                    } elseif ($unit === 'kg' && str_contains($kpi->name, 'Kimia')) {
                         $costRp = $value * $tariffs['kimia_kg'];
                     } elseif (in_array($unit, ['%', 'ppmm', 'kasus/1jt jam', 'aktivitas', 'studi', 'skor', 'hari', 'kali', 'temuan', 'customer', 'supplier', 'proyek', 'kejadian', 'dm²/man-hour', 'dm/m²', 'kg/m²', 'm³'])) {
                         $costDetails[] = [
@@ -224,8 +218,8 @@ class DivisionPerformanceController extends Controller
                     'department' => $department,
                     'revenue' => $revenue,
                     'revenue_dm2' => $netDm2,
-                    'return_dm2' => (float) $returnDm2,
-                    'shipment_dm2' => (float) $revenueDm2,
+                    'return_dm2' => $returnDm2,
+                    'shipment_dm2' => $shipmentDm2,
                     'cost' => $cost,
                     'profit' => $revenue - $cost,
                     'cost_details' => $costDetails,
@@ -261,6 +255,8 @@ class DivisionPerformanceController extends Controller
             'grandProfit' => $grandProfit,
             'grandMargin' => $grandRevenue > 0 ? ($grandProfit / $grandRevenue) * 100 : 0,
             'tariffs' => $tariffs,
+            'invoiceAvailable' => $invoiceDpp !== null,
+            'invoiceDpp' => $invoiceDpp ?? 0.0,
             'companyWide' => $companyWide ?? false,
         ]);
     }

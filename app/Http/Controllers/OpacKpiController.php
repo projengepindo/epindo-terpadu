@@ -11,6 +11,7 @@ use App\Models\OpacSuggestion;
 use App\Services\AuditTrailService;
 use App\Services\OpacAggregationService;
 use App\Services\OpacSubsystemService;
+use App\Support\SyncFreshness;
 use Database\Seeders\OpacSeeder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -26,7 +27,8 @@ class OpacKpiController extends Controller
 
     public function index(Request $request): View
     {
-        if (OpacPlan::count() === 0) {
+        // Production tidak pernah menanam data contoh; plan dibuat oleh ProductionBootstrapSeeder.
+        if (OpacPlan::count() === 0 && ! app()->isProduction()) {
             app(OpacSeeder::class)->run();
         }
 
@@ -42,11 +44,14 @@ class OpacKpiController extends Controller
             'activeTab' => $activeTab,
             'syncLogs' => $syncLogs,
             'canEdit' => $request->user()->levelValue() >= 2,
+            'syncWarning' => SyncFreshness::warning($plan->last_synced_at),
         ]);
     }
 
     public function syncMaster(Request $request, OpacPlan $opacPlan): RedirectResponse
     {
+        // Production menarik data lewat jadwal otomatis (opac:sync-master), bukan tombol.
+        abort_if(app()->isProduction(), 404);
         abort_unless($request->user()->levelValue() >= 2, 403);
 
         $result = $this->aggregation->aggregate($opacPlan->year);

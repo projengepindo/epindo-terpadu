@@ -311,8 +311,7 @@ class LineWorkspaceService
      * Build detail inspeksi per hanger/lot.
      * Dikelompokkan berdasarkan Shift dan Tanggal terlebih dahulu,
      * lalu di dalamnya dikelompokkan berdasarkan ID Part (nama_part) dan Warna.
-     * Data dari loading_shifts + loading_items. Jika belum ada data real, diisi dummy data
-     * agar tampilan muncul.
+     * Data dari loading_shifts + loading_items; kosong bila belum ada data dari ERP/input.
      *
      * Kolom: Part ID, Nama Part, Warna, Hanger/Lot, Shift, Jam Loading, Jam Inspeksi, Qty/DM, Status.
      * Catatan: 'jam_inspeksi' belum tersedia di tabel loading_items/loading_shifts,
@@ -359,43 +358,6 @@ class LineWorkspaceService
                         'status' => $shift->status ?: 'Belum Diinspeksi',
                     ];
                 }
-            }
-        }
-
-        // Jika tidak ada data real, generate dummy data agar tampilan muncul
-        if (empty($realItems)) {
-            $dummyShifts = ['Shift 1', 'Shift 2', 'Shift 3'];
-            $dummyParts = [
-                ['nama_part' => 'KRK-2045', 'warna' => 'Merah', 'id_hanger' => 'HGR-001', 'no_lot' => 'LOT-20261101-A', 'qty_pcs' => 120, 'luas_dm' => 45.5, 'ok_pcs' => 115, 'ng_pcs' => 5, 'ok_dm' => 43.5, 'ng_dm' => 2.0],
-                ['nama_part' => 'KRK-2045', 'warna' => 'Merah', 'id_hanger' => 'HGR-002', 'no_lot' => 'LOT-20261101-B', 'qty_pcs' => 95, 'luas_dm' => 38.2, 'ok_pcs' => 90, 'ng_pcs' => 5, 'ok_dm' => 36.0, 'ng_dm' => 2.2],
-                ['nama_part' => 'KRK-2045', 'warna' => 'Biru', 'id_hanger' => 'HGR-003', 'no_lot' => 'LOT-20261101-C', 'qty_pcs' => 150, 'luas_dm' => 52.0, 'ok_pcs' => 145, 'ng_pcs' => 5, 'ok_dm' => 50.0, 'ng_dm' => 2.0],
-                ['nama_part' => 'PLT-1080', 'warna' => 'Hitam', 'id_hanger' => 'HGR-004', 'no_lot' => 'LOT-20261101-D', 'qty_pcs' => 80, 'luas_dm' => 30.0, 'ok_pcs' => 75, 'ng_pcs' => 5, 'ok_dm' => 28.0, 'ng_dm' => 2.0],
-                ['nama_part' => 'PLT-1080', 'warna' => 'Hitam', 'id_hanger' => 'HGR-005', 'no_lot' => 'LOT-20261101-E', 'qty_pcs' => 110, 'luas_dm' => 41.0, 'ok_pcs' => 108, 'ng_pcs' => 2, 'ok_dm' => 40.0, 'ng_dm' => 1.0],
-                ['nama_part' => 'ZINC-500', 'warna' => 'Kuning', 'id_hanger' => 'HGR-006', 'no_lot' => 'LOT-20261101-F', 'qty_pcs' => 200, 'luas_dm' => 68.0, 'ok_pcs' => 195, 'ng_pcs' => 5, 'ok_dm' => 66.0, 'ng_dm' => 2.0],
-            ];
-            $shiftIdx = 0;
-            foreach ($dummyParts as $dp) {
-                $shiftCode = $dummyShifts[$shiftIdx % count($dummyShifts)];
-                $shiftIdx++;
-                $realItems[] = [
-                    'shift_code' => $shiftCode,
-                    'shift_date' => date('d-m-Y'),
-                    'shift_time' => $shiftCode === 'Shift 1' ? '06:00 - 14:00' : ($shiftCode === 'Shift 2' ? '14:00 - 22:00' : '22:00 - 06:00'),
-                    'id_hanger' => $dp['id_hanger'],
-                    'no_lot' => $dp['no_lot'],
-                    'nama_part' => $dp['nama_part'],
-                    'warna' => $dp['warna'],
-                    'cus_code' => 'EPINDO-001',
-                    'waktu_input_loading' => date('Y-m-d H:i:s'),
-                    'jam_inspeksi' => $shiftCode === 'Shift 1' ? '13:30' : ($shiftCode === 'Shift 2' ? '21:30' : '05:30'),
-                    'qty_pcs' => $dp['qty_pcs'],
-                    'luas_dm' => $dp['luas_dm'],
-                    'ok_pcs' => $dp['ok_pcs'],
-                    'ng_pcs' => $dp['ng_pcs'],
-                    'ok_dm' => $dp['ok_dm'],
-                    'ng_dm' => $dp['ng_dm'],
-                    'status' => 'Selesai Diinspeksi',
-                ];
             }
         }
 
@@ -1591,10 +1553,6 @@ class LineWorkspaceService
                     'line_code' => $line?->code ?: $lineCode,
                 ];
             }
-
-            if (empty($rows)) {
-                $rows = $this->dummyCustomerReturns($lineCode, $year, $month);
-            }
         }
 
         // Kelompokkan: Tanggal → Nama Part → Customer
@@ -1676,45 +1634,6 @@ class LineWorkspaceService
         }
 
         return 'Tanpa Data Customer';
-    }
-
-    /**
-     * Data dummy claim / balikan customer untuk demo tampilan.
-     */
-    private function dummyCustomerReturns(string $lineCode, int $year, int $month): array
-    {
-        $today = Carbon::create($year, $month, 1)->startOfMonth();
-        $dummy = [
-            ['days' => 2, 'part_code' => 'DUMMY-P001', 'nama_part' => 'Sepatu Plating Nikel', 'customer' => 'PT Sinar Baja Nusantara', 'sj' => 'DUMMY-SJ001', 'pcs' => 120, 'dm2' => 1800.0, 'ng_type' => 'coating', 'desc' => 'Kerat coating tidak merata'],
-            ['days' => 2, 'part_code' => 'DUMMY-P002', 'nama_part' => 'Krak Plating Emas', 'customer' => 'PT Surya Logam', 'sj' => 'DUMMY-SJ002', 'pcs' => 80, 'dm2' => 1600.0, 'ng_type' => 'thickness', 'desc' => 'Ketebalan plating di bawah standar'],
-            ['days' => 5, 'part_code' => 'DUMMY-P003', 'nama_part' => 'Kunci Plating Perak', 'customer' => 'PT Sinar Baja Nusantara', 'sj' => 'DUMMY-SJ003', 'pcs' => 45, 'dm2' => 360.0, 'ng_type' => 'appearance', 'desc' => 'Permukaan buram dan tidak rata'],
-            ['days' => 8, 'part_code' => 'DUMMY-P004', 'nama_part' => 'Kran Plating Chrome', 'customer' => 'PT Mitra Presisi', 'sj' => 'DUMMY-SJ004', 'pcs' => 60, 'dm2' => 1800.0, 'ng_type' => 'adhesion', 'desc' => 'Lapisan chrome mudah terlepas'],
-            ['days' => 8, 'part_code' => 'DUMMY-P001', 'nama_part' => 'Sepatu Plating Nikel', 'customer' => 'PT Mitra Presisi', 'sj' => 'DUMMY-SJ005', 'pcs' => 25, 'dm2' => 375.0, 'ng_type' => 'dimension', 'desc' => 'Dimensi di luar toleransi'],
-            ['days' => 12, 'part_code' => 'DUMMY-P005', 'nama_part' => 'Pipa Plating Tembaga', 'customer' => 'PT Surya Logam', 'sj' => 'DUMMY-SJ006', 'pcs' => 30, 'dm2' => 360.0, 'ng_type' => 'other', 'desc' => 'Cacat lain - perlu investigasi'],
-        ];
-
-        $rows = [];
-        foreach ($dummy as $d) {
-            $rows[] = [
-                'return_date' => $today->copy()->addDays($d['days'])->format('d-m-Y'),
-                'return_date_iso' => $today->copy()->addDays($d['days'])->format('Y-m-d'),
-                'nama_part' => $d['nama_part'],
-                'part_code' => $d['part_code'],
-                'customer_name' => $d['customer'],
-                'customer_id' => null,
-                'nomor_surat_jalan' => $d['sj'],
-                'tanggal_surat_jalan' => $today->copy()->addDays($d['days'] - 2)->format('d-m-Y'),
-                'qty_pcs' => (float) $d['pcs'],
-                'qty_dm2' => (float) $d['dm2'],
-                'ng_type' => $d['ng_type'],
-                'ng_description' => $d['desc'],
-                'status' => 'received',
-                'barcode' => 'DUMMY-PR-'.$d['sj'],
-                'line_code' => $lineCode,
-            ];
-        }
-
-        return $rows;
     }
 
     private function buildWiAndOplDocs(string $lineCode, array $profile): array

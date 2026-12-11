@@ -69,6 +69,7 @@
             </div>
         </div>
 
+        @unless (app()->isProduction())
         <form method="POST" action="{{ route('integrations.erp.sync') }}" class="flex flex-wrap items-end gap-3 px-5 py-4">
             @csrf
             <div>
@@ -95,10 +96,15 @@
                 Sinkron sekarang
             </button>
             <p class="pb-2 text-[11px] text-slate-400">
-                Tidak ada jadwal otomatis. Sinkron dijalankan manual lewat tombol sinkron, bila <span class="font-mono">ERP_ENABLED=true</span> dan <span class="font-mono">ERP_DRIVER=api</span>.
+                Tombol ini hanya tersedia di luar production. Di production sinkron berjalan otomatis lewat jadwal.
                 Perubahan data lokal (simpan/ubah/hapus) langsung dikirim ke semua klien melalui WebSocket.
             </p>
         </form>
+        @else
+        <p class="px-5 py-4 text-xs text-slate-500">
+            Sinkron berjalan otomatis tiap jam lewat jadwal (<span class="font-mono">opac:sync-master</span>, <span class="font-mono">erp:sync</span>, <span class="font-mono">kpi:sync-system</span>), bila <span class="font-mono">ERP_ENABLED=true</span>.
+        </p>
+        @endunless
 
         <div id="erp-sync-badge" class="mx-5 mb-4 hidden" role="status" aria-live="polite">
             <span id="erp-sync-msg"></span>

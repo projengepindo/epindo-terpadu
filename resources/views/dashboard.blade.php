@@ -31,7 +31,7 @@
                         ERP:
                         {{ $erpLastSync ? \Illuminate\Support\Carbon::parse($erpLastSync)->locale('id')->diffForHumans() : 'belum sinkron' }}
                     </span>
-                    @if (auth()->user()?->isSuperAdmin())
+                    @if (auth()->user()?->isSuperAdmin() && ! app()->isProduction())
                         <button type="button" id="erp-sync-btn" onclick="window.syncErpNow({{ $period->id }})"
                                 class="rounded-full bg-slate-900 px-3 py-1 font-semibold text-white hover:bg-slate-800">
                             Sinkron Sekarang
@@ -44,6 +44,9 @@
                     <a href="{{ route('approvals.index', ['period' => $period->id]) }}" class="rounded-full bg-amber-50 px-3 py-1 font-medium text-amber-700 ring-1 ring-inset ring-amber-200 hover:bg-amber-100">
                         {{ $pending }} menunggu persetujuan
                     </a>
+                @endif
+                @if ($erpWarning)
+                    <span class="rounded-full bg-amber-50 px-3 py-1 font-medium text-amber-700 ring-1 ring-inset ring-amber-200">{{ $erpWarning }}</span>
                 @endif
             </div>
         </div>

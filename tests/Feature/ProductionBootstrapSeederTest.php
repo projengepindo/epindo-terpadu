@@ -62,6 +62,15 @@ class ProductionBootstrapSeederTest extends TestCase
         ));
     }
 
+    public function test_bootstrap_does_not_write_sample_master_line_metrics_in_production(): void
+    {
+        $this->app->detectEnvironment(fn (): string => 'production');
+
+        $this->runSeeder(new ProductionBootstrapSeeder);
+
+        $this->assertDatabaseCount('master_line_metrics', 0);
+    }
+
     public function test_bootstrap_refuses_to_run_twice(): void
     {
         $this->runSeeder(new ProductionBootstrapSeeder);

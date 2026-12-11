@@ -535,6 +535,9 @@ class ApiController extends Controller
 
     public function erpSyncNow(Request $request): JsonResponse
     {
+        // Production menarik data lewat jadwal otomatis, bukan lewat pemicu manual.
+        abort_if(app()->isProduction(), 404);
+
         $periodId = $request->integer('period_id');
         $period = $periodId ? KpiPeriod::find($periodId) : KpiPeriod::resolve();
 

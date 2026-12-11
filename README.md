@@ -24,7 +24,7 @@ Antarmuka sepenuhnya berbahasa Indonesia.
 - **Skor otomatis** — skor = bobot × pencapaian, cap 120%, grade A–E.
 - **Dashboard** — skor perusahaan/divisi/departemen, tren 6 periode, peringkat divisi, kelengkapan input, status sinkronisasi ERP.
 - **Laporan & export CSV/PDF** — filter periode, divisi, departemen, dan dasar penilaian (semua input / hanya disetujui). PDF memakai layout landscape A4 siap cetak.
-- **Integrasi ERP real-time** - jalur utama REST API ERP EPINDO (`/api/v1/epindo/*`, header `X-API-Key`) dengan fallback koneksi read-only ke database ERP `project_epindo`, pemetaan KPI per endpoint/field, sinkron manual lewat tombol (tanpa jadwal otomatis), uji koneksi, status pemetaan, serta fallback manual/CSV.
+- **Integrasi ERP real-time** - jalur utama REST API ERP EPINDO (`/api/v1/epindo/*`, header `X-API-Key`) dengan fallback koneksi read-only ke database ERP `project_epindo`, pemetaan KPI per endpoint/field, sinkron otomatis lewat penjadwal (tiap jam; tombol manual hanya di luar production), uji koneksi, status pemetaan, serta fallback manual/CSV.
 - **Integrasi mesin/PLC/API** — endpoint ingest dengan token Bearer yang disimpan sebagai hash.
 - **Audit log** — pencatatan aksi penting (input, approval, perubahan master, ingest, sinkron ERP).
 - **Target penjualan bulanan (Marketing/Sales)** — target penjualan ditetapkan di awal tahun pada departemen Sales & Marketing, lalu dibagi ke masing-masing bulan (`sales-target` di halaman Input Realisasi) sebagai acuan target KPI MKT-01 (Pertumbuhan Penjualan vs Target) per periode.
@@ -113,7 +113,7 @@ $php = 'C:\Users\sudad\tools\php85\php.exe'
 & $php artisan erp:sync 2026-12 --approve
 ```
 
-- Tidak ada penjadwal: `routes/console.php` tidak menjadwalkan `erp:sync`. Sinkron berjalan manual lewat tombol di halaman Integrasi atau perintah di atas.
+- Penjadwal (`routes/console.php`) menjalankan `opac:sync-master` tiap jam menit 0, `erp:sync` menit 10, dan `kpi:sync-system` menit 20, dengan `withoutOverlapping`. Di production sinkron hanya berjalan lewat jadwal; tombol sinkron manual dan route-nya mengembalikan 404. Di luar production tombol di halaman Integrasi tetap tersedia.
 - Realisasi yang sudah **disetujui** (manual maupun hasil ERP) tidak ditimpa kecuali memakai `--force`; ini menjaga integritas approval.
 - Periode **tertutup/terkunci** tidak menerima sinkronisasi.
 - Setiap sinkronisasi dicatat di `integration_logs` dan audit log.
@@ -262,7 +262,11 @@ Database production dipakai bersama aplikasi eaisy-v2, jadi aturan berikut wajib
   Bootstrap menolak berjalan bila katalog KPI sudah berisi.
 - Web server: IIS dengan `public/web.config` (URL Rewrite). Reverb berjalan sebagai layanan terpisah: `php artisan reverb:start --host=0.0.0.0 --port=8080` (mis. lewat NSSM). Batasi port dengan firewall.
 - Variabel penting: `REVERB_SERVER_HOST`, `REVERB_ALLOWED_ORIGINS` (origin situs, dipisah koma), `VITE_REVERB_HOST` (nama host yang diketik pengguna; dibakar saat `npm run build`), dan `SESSION_SECURE_COOKIE=false` untuk akses HTTP.
-- Sinkron ERP dijalankan manual dari halaman Integrasi. Tidak ada scheduler.
+- **Penjadwal wajib aktif.** Laravel scheduler perlu dipicu tiap menit. Pilih salah satu:
+  - Windows Task Scheduler: tugas tiap 1 menit, program path lengkap `php.exe` (alias `php8` tidak dikenali), argumen `artisan schedule:run`, folder kerja folder proyek, centang *Run whether user is logged on or not*, dan *Do not start a new instance*.
+  - NSSM: layanan `php.exe artisan schedule:work` (mirip layanan Reverb), startup *Automatic*.
+  - Cek dengan `php artisan schedule:list` (harus memuat tiga perintah sinkron di atas).
+- Lihat juga bagian **Sinkronisasi**: penarikan data tidak lagi lewat tombol di production.
 - Sebelum migrasi: cadangkan database (`migrate` menambah kolom ke tabel `users` milik bersama). Pastikan tabel `migrations` sudah mencatat tiga migrasi dasar `0001_01_01_*` (dicatat oleh eaisy-v2; migrasi dasar kini melewati tabel yang sudah ada). Bandingkan tabel yang akan dibuat migrasi (`database/migrations`) dengan `information_schema.TABLES`, lalu jalankan `php artisan migrate:status` serta `php artisan migrate --pretend --force`.
 - Isi `.env` production minimal sebagai berikut. Aplikasi menolak boot bila `APP_DEBUG=true` atau `REVERB_APP_SECRET` masih `epindo-secret`.
 
@@ -272,6 +276,8 @@ Database production dipakai bersama aplikasi eaisy-v2, jadi aturan berikut wajib
   DB_CONNECTION=mysql
   LOG_STACK=daily
   LOG_LEVEL=warning
+  ERP_ENABLED=true                    # tanpa ini, penarikan data ERP tidak berjalan
+  ERP_SYNC_ON_DASHBOARD=false         # penarikan dilakukan jadwal, bukan saat dashboard dibuka
   CACHE_PREFIX=epindo-terpadu-
   SESSION_LIFETIME=120                # minimal sama dengan eaisy-v2
   REVERB_APP_SECRET=<acak, minimal 32 karakter>

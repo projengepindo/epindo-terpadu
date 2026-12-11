@@ -50,6 +50,9 @@ class IntegrationController extends Controller
 
     public function syncErp(Request $request, ErpSyncService $sync)
     {
+        // Production menarik data lewat jadwal otomatis (opac:sync-master, erp:sync, kpi:sync-system).
+        abort_if(app()->isProduction(), 404);
+
         $data = $request->validate([
             'period_id' => ['nullable', 'exists:kpi_periods,id'],
             'approve' => ['nullable', 'boolean'],

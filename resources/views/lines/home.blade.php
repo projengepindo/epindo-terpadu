@@ -1911,7 +1911,7 @@
                                         <td colspan="13" class="py-6 text-center text-slate-400">
                                             <i data-lucide="search" class="w-5 h-5 mx-auto mb-1 opacity-40"></i>
                                             <div>Belum ada data inspeksi hanger/lot untuk Line {{ $prof['display'] }} bulan ini.</div>
-                                            <div class="text-[10px] text-slate-400 mt-1">Data akan muncul setelah input loading item atau gunakan data dummy untuk demo.</div>
+                                            <div class="text-[10px] text-slate-400 mt-1">Data akan muncul setelah input loading item tersimpan.</div>
                                         </td>
                                     </tr>
                                 @endforelse
