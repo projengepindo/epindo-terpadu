@@ -38,13 +38,15 @@
         </button>
     </form>
 
-    <div class="mt-8 rounded-xl border border-slate-200 bg-white p-4">
-        <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Akun demo (password: <span class="font-mono">password</span>)</p>
-        <ul class="mt-2 space-y-1 text-xs text-slate-600">
-            <li><span class="font-mono">admin@kpi.test</span> — Super Admin</li>
-            <li><span class="font-mono">direktur@kpi.test</span> — Manajemen (lihat semua)</li>
-            <li><span class="font-mono">kadep.plating@kpi.test</span> — Kepala Departemen</li>
-            <li><span class="font-mono">staff.plating@kpi.test</span> — Staf (input realisasi)</li>
-        </ul>
-    </div>
+    @unless (app()->isProduction())
+        <div class="mt-8 rounded-xl border border-slate-200 bg-white p-4">
+            <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Akun demo (password: <span class="font-mono">password</span>)</p>
+            <ul class="mt-2 space-y-1 text-xs text-slate-600">
+                <li><span class="font-mono">admin@kpi.test</span> — Super Admin</li>
+                <li><span class="font-mono">direktur@kpi.test</span> — Manajemen (lihat semua)</li>
+                <li><span class="font-mono">kadep.plating@kpi.test</span> — Kepala Departemen</li>
+                <li><span class="font-mono">staff.plating@kpi.test</span> — Staf (input realisasi)</li>
+            </ul>
+        </div>
+    @endunless
 @endsection
