@@ -168,7 +168,7 @@ Satu KPI memiliki satu pemetaan. Kolom `source_type` menentukan jalur: `api` ata
 | Framework | Laravel 13 (terkunci di 13.45) |
 | PHP | 8.5 atau lebih baru (samakan dengan eaisy-v2; `config/database.php` memakai `Pdo\Mysql`) |
 | Database | SQLite untuk lokal; MySQL untuk production (`DB_CONNECTION=mysql`) |
-| Frontend | Blade; Tailwind, Alpine.js, dan Chart.js dari CDN di layout; Echo (Reverb) lewat Vite |
+| Frontend | Blade; Tailwind (Vite), Alpine.js, Chart.js, dan pustaka lain disajikan dari `public/` (tanpa CDN); Echo (Reverb) lewat Vite |
 | Build tool | Vite (`npm run build`). Nilai `VITE_*` dibakar saat build |
 
 ---
@@ -247,7 +247,11 @@ Perintah itu menjalankan server, queue, Reverb, dan Vite sekaligus.
 
 Database production dipakai bersama aplikasi eaisy-v2, jadi aturan berikut wajib diikuti:
 
+- Gunakan PHP 8.5 (sama dengan eaisy-v2) dengan ekstensi di bawah ini.
 - Atur `APP_ENV=production` dan `APP_DEBUG=false`. Dalam mode ini aplikasi menolak perintah destruktif dan seeder demo.
+- **Aset tanpa internet.** Build dilakukan di mesin dev, bukan di server: `npm ci && npm run build` dengan nilai `VITE_REVERB_*` final. Salin `public/build`, `public/vendor`, dan `public/assets` bersama kode. Aplikasi tidak memuat resource dari CDN; test `ViewAssetsAreLocalTest` menjaga aturan ini.
+- **Tidak ada queue worker.** Tidak ada job yang dikirim ke antrean; `start-server.bat` hanya untuk pengembangan.
+- **Laporan audit** disimpan di `docs/audit/` (di luar `public/`) dan hanya diunduh pengguna yang sudah login, lewat menu Panduan.
 - Migrasi dengan `php artisan migrate --force`. Bootstrap master data hanya sekali, lalu buat super admin pertama:
 
   ```powershell
@@ -259,17 +263,23 @@ Database production dipakai bersama aplikasi eaisy-v2, jadi aturan berikut wajib
 - Web server: IIS dengan `public/web.config` (URL Rewrite). Reverb berjalan sebagai layanan terpisah: `php artisan reverb:start --host=0.0.0.0 --port=8080` (mis. lewat NSSM). Batasi port dengan firewall.
 - Variabel penting: `REVERB_SERVER_HOST`, `REVERB_ALLOWED_ORIGINS` (origin situs, dipisah koma), `VITE_REVERB_HOST` (nama host yang diketik pengguna; dibakar saat `npm run build`), dan `SESSION_SECURE_COOKIE=false` untuk akses HTTP.
 - Sinkron ERP dijalankan manual dari halaman Integrasi. Tidak ada scheduler.
-- Sebelum migrasi, bandingkan tabel yang akan dibuat migrasi (`database/migrations`) dengan tabel yang sudah ada di slave (`information_schema.TABLES`), dan jalankan `php artisan migrate:status` serta `php artisan migrate --pretend --force`. Tabel milik eaisy-v2 yang sudah ada akan membuat migrasi gagal di tengah jalan.
+- Sebelum migrasi: cadangkan database (`migrate` menambah kolom ke tabel `users` milik bersama). Pastikan tabel `migrations` sudah mencatat tiga migrasi dasar `0001_01_01_*` (dicatat oleh eaisy-v2; migrasi dasar kini melewati tabel yang sudah ada). Bandingkan tabel yang akan dibuat migrasi (`database/migrations`) dengan `information_schema.TABLES`, lalu jalankan `php artisan migrate:status` serta `php artisan migrate --pretend --force`.
 - Isi `.env` production minimal sebagai berikut. Aplikasi menolak boot bila `APP_DEBUG=true` atau `REVERB_APP_SECRET` masih `epindo-secret`.
 
   ```dotenv
   APP_ENV=production
   APP_DEBUG=false
   DB_CONNECTION=mysql
+  LOG_STACK=daily
+  LOG_LEVEL=warning
+  CACHE_PREFIX=epindo-terpadu-
+  SESSION_LIFETIME=120                # minimal sama dengan eaisy-v2
   REVERB_APP_SECRET=<acak, minimal 32 karakter>
   REVERB_ALLOWED_ORIGINS=<origin situs, dipisah koma>
   EPINDO_API_KEY=<acak; hanya bila ada klien Power BI/AI>
   ```
+
+- Jangan jalankan `cache:clear` atau `optimize:clear`: keduanya menghapus tabel `cache` yang dipakai eaisy-v2. Pakai `config:clear` bila perlu.
 
 - Setelah `.env` final, jalankan `php artisan config:cache`. Gunakan `config:clear` untuk membatalkannya. Jangan jalankan `route:cache`: `routes/web.php` memiliki route closure (`/`) yang membuat perintah itu gagal.
 - Ekstensi PHP yang harus aktif di IIS: `curl`, `pdo_mysql`, `mbstring`, `openssl`, `fileinfo`, `zip`, dan `gd`.
@@ -426,7 +436,7 @@ tests/Unit/              rumus pencapaian, cap, grade
 
 ## Verifikasi
 
-- **99 test** lulus (**350 assertions**) pada `main` (11 Desember 2026), mencakup:
+- **110 test** lulus (**382 assertions**) pada `main` (11 Desember 2026), mencakup:
   - alur simpan → ajukan → setujui,
   - penolakan akses lintas departemen,
   - larangan menyetujui pengajuan sendiri,
