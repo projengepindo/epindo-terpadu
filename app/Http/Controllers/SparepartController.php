@@ -6,7 +6,6 @@ use App\Models\MachineSparepart;
 use App\Models\MachineSparepartMovement;
 use App\Models\MaintenanceMachine;
 use App\Services\AuditLogger;
-use App\Support\MasterReplica;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -68,12 +67,6 @@ class SparepartController extends Controller
         $lines = $allSpareparts->pluck('line_code')->filter()->unique()->sort()->values();
         $types = $allSpareparts->pluck('type_part')->filter()->unique()->sort()->values();
 
-        $erpMachineCount = 0;
-        try {
-            $erpMachineCount = (int) MasterReplica::connection()->table('listmesin_mtc')->count();
-        } catch (\Throwable) {
-        }
-
         // Analisa & Saran Otomatis
         $analysis = [];
         if ($lowCount > 0) {
@@ -99,7 +92,6 @@ class SparepartController extends Controller
             'machines',
             'lines',
             'types',
-            'erpMachineCount',
             'analysis',
             'search',
             'line',
@@ -229,35 +221,5 @@ class SparepartController extends Controller
         });
 
         return back()->with('success', "Mutasi stok {$sparepart->nama_part} berhasil dicatat.");
-    }
-
-    public function syncMachinesFromErp(): RedirectResponse
-    {
-
-        $rows = MasterReplica::connection()->table('listmesin_mtc')->get();
-        $created = 0;
-
-        foreach ($rows as $r) {
-            $code = trim((string) ($r->no_seri ?: 'ERP-M-'.$r->id));
-            if ($code === '') {
-                $code = 'ERP-M-'.$r->id;
-            }
-            $machine = MaintenanceMachine::firstOrCreate(
-                ['code' => substr($code, 0, 40)],
-                [
-                    'name' => trim((string) ($r->nama_mesin ?: 'Mesin #'.$r->id)),
-                    'line_code' => strtoupper(trim((string) ($r->line ?: 'ALL'))),
-                    'location' => trim((string) ($r->type_mesin ?? '')),
-                    'brand_model' => trim((string) ($r->maker ?? '')),
-                    'pm_interval_days' => 30,
-                    'is_active' => true,
-                ]
-            );
-            if ($machine->wasRecentlyCreated) {
-                $created++;
-            }
-        }
-
-        return back()->with('success', "Sinkronisasi mesin ERP selesai: {$created} mesin baru ditambahkan (total referensi ERP: {$rows->count()}).");
     }
 }

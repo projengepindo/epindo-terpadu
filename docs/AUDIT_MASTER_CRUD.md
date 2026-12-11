@@ -121,7 +121,11 @@ Pemeriksaan tambahan atas `users`:
 
 Tabel-tabel di bawah **bukan tabel master** (slave-only), jadi C/U/D lokal diperbolehkan dan tidak ada konflik dengan master. Satu-satunya persoalan: nilai hasil input manual ditimpa bila sync berjalan. Sync hanya alat bantu pengembangan dan seharusnya ditiadakan.
 
-**Status (diterapkan 2026-12-10)**: jadwal otomatis `epindo:sync 2026` (tiap 5 menit) dan `erp:sync 2026-12` (tiap 15 menit) **dihapus** dari `routes/console.php` (`schedule:list`: tidak ada tugas terjadwal). **Belum diubah**: tombol sync manual (`procurement.sync-erp`, `incoming.sync-erp`, `preventive-maintenance.sync-erp`, `spareparts.sync-machines`, `marketing-cso.sync-erp`, `opac.kpi.sync-master`, `integrations.erp.sync`), command artisan `epindo:sync`/`erp:sync`, dan service sync. Menunggu keputusan apakah ikut dihapus.
+**Status (diterapkan 2026-12-10)**: jadwal otomatis `epindo:sync 2026` (tiap 5 menit) dan `erp:sync 2026-12` (tiap 15 menit) **dihapus** dari `routes/console.php` (`schedule:list`: tidak ada tugas terjadwal).
+
+**Status (diterapkan 2026-12-11)**: lima tombol sync yang **menyalin** baris dari tabel replika ke tabel milik slave dihapus: `procurement.sync-erp`, `incoming.sync-erp`, `marketing-cso.sync-erp`, `preventive-maintenance.sync-erp`, `spareparts.sync-machines` (route, method controller, dan tombol di view). Alasannya: tabel replika A terus diisi replikasi master, sehingga salinan di tabel B membuat data ganda (contoh: `mtc_mesin` terhitung dua kali lewat `repair_orders` `ERP-MTC-*` pada metrik downtime). Data ERP tetap dibaca langsung dari replika lewat tab ERP yang sudah ada. Mesin baru untuk PM/Sparepart diinput manual. Baris salinan yang sudah ada tidak dibersihkan. Tes: `tests/Feature/ReplicaCopySyncRemovedTest.php`.
+
+**Tidak diubah** (menghitung nilai KPI, bukan menyalin record): `integrations.erp.sync`, `api/v1/erp/sync-now`, `preventive-maintenance.kpi-sync`, command `erp:sync` dan service `ErpSyncService`/`SystemKpiSyncService`. `OpacAggregationService` tetap ada tanpa pemicu.
 
 **Status OPAC (diterapkan 2026-12-10)**: agregasi OPAC/OEE (`EpindoMasterSyncService::syncFromMaster`, `syncLineShiftsFromMaster`) kini membaca **tabel replika di database lokal** (koneksi default), bukan koneksi `epindo_master`. `isConfigured()` berarti tabel replika wajib (`karyawan_all`, `kapasitas_target_productivity`, `laporan_spv`, `isi_laporan_spv`) tersedia. Rumus dan tampilan OPAC tidak berubah; `recalculateLocalSubsystems` (Cost Down, 5S, Safety, SS) tetap berjalan. Log sync mencatat sumber `replika-lokal/<db>`. Kredensial `EPINDO_MASTER_*` tidak lagi dibutuhkan untuk OPAC. Diuji pada DB slave ddev dalam transaksi yang di-rollback: headcount 292, 6 line terbaca, data kembali seperti semula. Konflik C-1 dan C-2 (input manual tertimpa saat agregasi dijalankan) tetap berlaku bila tombol sync dipakai.
 
@@ -155,7 +159,7 @@ Satu log sync di DB ddev: snapshot awal 2026-12-10 13:27.
 
 C-1 sampai C-8 **bukan** penulisan ke master. Pada pola handoff, DB slave sudah memuat seluruh tabel master lewat replikasi, sehingga data bisa dibaca lokal tanpa sync.
 
-**Sisa keputusan**: bila tombol sync manual dan service sync ikut ditiadakan, modul yang kini terisi lewat sync (mis. OPAC actuals, loading) perlu sumber data pengganti, misalnya pembacaan langsung dari tabel replika. Perubahan ini tidak dilakukan tanpa persetujuan.
+**Keputusan pemilik (2026-12-11)**: tombol sync penyalin ditiadakan (lihat bagian 5 status). Modul yang membaca langsung dari replika tidak memerlukan sumber pengganti.
 
 ---
 
@@ -195,7 +199,8 @@ Catatan: perbandingan memakai jumlah baris dan timestamp terbaru, bukan checksum
 
 ## 8. Pertanyaan terbuka
 
-- **Tombol sync manual, command, dan service sync**: ikut dihapus, atau cukup jadwal otomatis (sudah dihapus)? Bila dihapus, tentukan sumber data pengganti untuk modul terkait (C-1 … C-8).
+- ~~**Tombol sync manual, command, dan service sync**~~ **Selesai (2026-12-11)**: lima tombol penyalin dihapus, dan data dibaca langsung dari replika. Command `erp:sync` dan service KPI tetap ada karena menghitung nilai KPI.
+- ~~**Tabel slave yang tidak ada di master lokal (bagian 2)**~~ **Keputusan pemilik (2026-12-11)**: tidak ditambahkan ke master dengan sengaja. Master akan menjadi data arsip pada masa transisi dari sistem lama ke sistem baru, sehingga tabel tersebut tidak dianggap selisih replikasi.
 - ~~**`users` dan master**~~ **Selesai**: `LineWorkspaceService` tidak lagi membaca `users` dari koneksi master. Kolom `leader` dan `created_by` pada `planning_all` hanya berisi ID user master, sehingga tampilan Planning Produksi (`lines/home.blade.php` :3265, :3389, :3392) kini menampilkan `Leader #ID` dan `User #ID`. Tidak ada lagi akses ke `users` master di seluruh `app/`.
 - Hak user DB `epindo_master` di produksi: apakah pernah diberi hak tulis? (tidak dapat diverifikasi dari ddev).
 
