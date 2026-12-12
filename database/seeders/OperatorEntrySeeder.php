@@ -21,6 +21,14 @@ class OperatorEntrySeeder extends Seeder
 {
     public function run(): void
     {
+        // Fitur form operator belum memiliki migrasi tabel — lewati agar db:seed tidak gagal.
+        if (! \Illuminate\Support\Facades\Schema::hasTable('operator_entries')
+            || ! \Illuminate\Support\Facades\Schema::hasTable('operator_entry_revisions')) {
+            $this->command?->warn('OperatorEntrySeeder DILEWATI: tabel operator_entries/operator_entry_revisions belum dimigrasi.');
+
+            return;
+        }
+
         OperatorEntryRevision::whereHas('entry', fn ($query) => $query->where('reference', 'like', 'OP-DUMMY-%'))->delete();
         OperatorEntry::where('reference', 'like', 'OP-DUMMY-%')->delete();
 

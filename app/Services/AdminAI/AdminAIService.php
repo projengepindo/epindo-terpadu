@@ -953,7 +953,7 @@ class AdminAIService
     {
         $isMarketing = in_array($division, ['MARKETING, CSO']);
         
-        if (! $isManagerOrAbove($user) && $isMarketing) {
+        if (! isManagerOrAbove($user) && $isMarketing) {
             // Marketing staff can generate
         } elseif (! $isMarketing) {
             $reply = "Fitur generate quotation khusus untuk divisi **Marketing/CSO**.\n\nAnda bisa:\n• Request quotation ke tim Marketing\n• Lihat daftar quotation existing\n• Tracking status penawaran";

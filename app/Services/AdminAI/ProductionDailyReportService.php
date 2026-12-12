@@ -502,16 +502,10 @@ class ProductionDailyReportService
             $productivityTarget = $this->productivityTarget($line, $date);
         }
 
-        $report = ProductionDailyReport::whereDate('report_date', $date->toDateString())
-            ->where('line', $line)
-            ->first();
-
-        if (! $report) {
-            $report = new ProductionDailyReport([
-                'report_date' => $date->toDateString(),
-                'line' => $line,
-            ]);
-        }
+        $report = ProductionDailyReport::updateOrCreate(
+            ['report_date' => $date->toDateString(), 'line' => $line],
+            []
+        );
 
         // Ambil supervisor user_id dari master
         $supervisorRecord = \App\Models\ProductionLineSupervisor::getRecord($line);
