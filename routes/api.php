@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\KPITerpadu\AdminAIController;
 use App\Http\Controllers\Api\AiIntegrationController;
 use App\Http\Controllers\Api\ApiController;
 use App\Http\Controllers\Api\IngestController;
@@ -41,5 +42,24 @@ Route::prefix('v1/ai')->name('api.v1.ai.')->group(function () {
 
         Route::get('/signatures', [AiIntegrationController::class, 'signatures'])->name('signatures');
         Route::get('/signatures/verify/{hash}', [AiIntegrationController::class, 'signatureVerify'])->name('signatures.verify');
+    });
+});
+
+/*
+|--------------------------------------------------------------------------
+| EPINDO ADMIN AI AGENT API v1 (Administrative Automation)
+|--------------------------------------------------------------------------
+| AI Agent untuk otomatisasi administrasi lintas divisi:
+| Surat, Cuti, Laporan, Quotation, Inventaris, Maintenance, Dashboard, HRD.
+*/
+Route::prefix('v1/admin-ai')->name('api.v1.admin-ai.')->group(function () {
+    // Schema discovery untuk AI (OpenAI, Gemini, LangChain, n8n)
+    Route::get('/openapi.json', [AdminAIController::class, 'openApiSpec'])->name('openapi');
+    Route::get('/tools', [AdminAIController::class, 'tools'])->name('tools');
+
+    // Data & aksi terproteksi (Session atau X-API-Key / Bearer)
+    Route::middleware(AllowSessionOrApiKey::class)->group(function () {
+        Route::get('/context', [AdminAIController::class, 'context'])->name('context');
+        Route::post('/ask', [AdminAIController::class, 'ask'])->name('ask');
     });
 });

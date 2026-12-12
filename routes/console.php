@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -19,3 +19,28 @@ Schedule::command('erp:sync 2026-12')
     ->everyFifteenMinutes()
     ->withoutOverlapping()
     ->runInBackground();
+
+// Generate jadwal uji QA harian (SST + Thiciency) setiap pagi pukul 06:00 WIB.
+Schedule::command('qa:generate-schedule')
+    ->dailyAt('06:00')
+    ->withoutOverlapping()
+    ->runInBackground();
+
+// Generate jadwal CASS bulanan setiap tanggal 25 pukul 07:00 WIB.
+Schedule::command('qa:generate-schedule --cass')
+    ->monthlyOn(25, '07:00')
+    ->withoutOverlapping()
+    ->runInBackground();
+
+// Notifikasi H-1 / overdue tindak lanjut laporan harian produksi setiap pagi 07:00 WIB.
+Schedule::command('produksi:check-due')
+    ->dailyAt('07:00')
+    ->withoutOverlapping()
+    ->runInBackground();
+
+// Sinkron supervisor line dari loading_shifts setiap hari jam 06:30 (sebelum notifikasi).
+Schedule::command('produksi:sync-supervisors')
+    ->dailyAt('06:30')
+    ->withoutOverlapping()
+    ->runInBackground();
+// GENERATE PRODUCTION PLANNING: DISABLED TEMPORARY

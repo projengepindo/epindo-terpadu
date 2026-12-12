@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\ActualController;
+use App\Http\Controllers\Api\KPITerpadu\AdminAIController;
 use App\Http\Controllers\Api\ApiController;
 use App\Http\Controllers\Api\EpiChatController;
 use App\Http\Controllers\Api\EpindoTableApiController;
@@ -31,6 +32,7 @@ use App\Http\Controllers\PeriodController;
 use App\Http\Controllers\PreventiveMaintenanceController;
 use App\Http\Controllers\ProcurementController;
 use App\Http\Controllers\ProgressController;
+use App\Http\Controllers\QaScheduleController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RescheduleController;
 use App\Http\Controllers\SalesTargetController;
@@ -66,6 +68,7 @@ Route::prefix('api/v1/epindo')
         Route::get('/oee-analytics', [EpindoTableApiController::class, 'oeeAnalytics'])->name('oee-analytics');
         Route::post('/epi-chat', [EpiChatController::class, 'ask'])->name('epi-chat.ask');
         Route::post('/epi-chat/tts', [EpiChatController::class, 'tts'])->name('epi-chat.tts');
+        Route::post('/epi-chat/feedback', [EpiChatController::class, 'feedback'])->name('epi-chat.feedback');
 
     });
 
@@ -310,20 +313,20 @@ Route::middleware('auth')->group(function () {
     Route::prefix('surat-perintaan-perbaikan')->name('surat-perintaan-perbaikan.')->group(function () {
         Route::get('/baru', [SuratPermintaanPerbaikanController::class, 'create'])->name('create');
         Route::post('/', [SuratPermintaanPerbaikanController::class, 'store'])->name('store');
-        Route::get('/{suratPermintaanPerbaikan}/detail', [SuratPermintaanPerbaikanController::class, 'edit'])->name('edit');
-        Route::put('/{suratPermintaanPerbaikan}', [SuratPermintaanPerbaikanController::class, 'update'])->name('update');
-        Route::delete('/{suratPermintaanPerbaikan}', [SuratPermintaanPerbaikanController::class, 'destroy'])->name('destroy');
+        Route::get('/{repairOrder}/detail', [SuratPermintaanPerbaikanController::class, 'edit'])->name('edit');
+        Route::put('/{repairOrder}', [SuratPermintaanPerbaikanController::class, 'update'])->name('update');
+        Route::delete('/{repairOrder}', [SuratPermintaanPerbaikanController::class, 'destroy'])->name('destroy');
 
-        Route::post('/{suratPermintaanPerbaikan}/sign', [SuratPermintaanPerbaikanController::class, 'sign'])->name('sign');
-        Route::post('/{suratPermintaanPerbaikan}/revision', [SuratPermintaanPerbaikanController::class, 'returnRevision'])->name('revision');
-        Route::patch('/{suratPermintaanPerbaikan}/commitment', [SuratPermintaanPerbaikanController::class, 'updateCommitment'])->name('commitment');
-        Route::delete('/{suratPermintaanPerbaikan}/photos/{photo}', [SuratPermintaanPerbaikanController::class, 'deletePhoto'])->name('photos.destroy');
+        Route::post('/{repairOrder}/sign', [SuratPermintaanPerbaikanController::class, 'sign'])->name('sign');
+        Route::post('/{repairOrder}/revision', [SuratPermintaanPerbaikanController::class, 'returnRevision'])->name('revision');
+        Route::patch('/{repairOrder}/commitment', [SuratPermintaanPerbaikanController::class, 'updateCommitment'])->name('commitment');
+        Route::delete('/{repairOrder}/photos/{photo}', [SuratPermintaanPerbaikanController::class, 'deletePhoto'])->name('photos.destroy');
 
-        Route::post('/{suratPermintaanPerbaikan}/reschedule', [RescheduleController::class, 'store'])->name('reschedule.store');
-        Route::post('/{suratPermintaanPerbaikan}/reschedule/decide', [RescheduleController::class, 'decide'])->name('reschedule.decide');
+        Route::post('/{repairOrder}/reschedule', [RescheduleController::class, 'store'])->name('reschedule.store');
+        Route::post('/{repairOrder}/reschedule/decide', [RescheduleController::class, 'decide'])->name('reschedule.decide');
 
-        Route::get('/{suratPermintaanPerbaikan}/cetak', [SuratPermintaanPerbaikanController::class, 'printPreview'])->name('print');
-        Route::get('/{suratPermintaanPerbaikan}/pdf', [SuratPermintaanPerbaikanController::class, 'downloadPdf'])->name('pdf');
+        Route::get('/{repairOrder}/cetak', [SuratPermintaanPerbaikanController::class, 'printPreview'])->name('print');
+        Route::get('/{repairOrder}/pdf', [SuratPermintaanPerbaikanController::class, 'downloadPdf'])->name('pdf');
 
     });
 
@@ -397,13 +400,19 @@ Route::middleware('auth')->group(function () {
     Route::post('/actuals/submit', [ActualController::class, 'submitAll'])->name('actuals.submit');
     Route::get('/actuals/template', [ActualController::class, 'template'])->name('actuals.template');
     Route::post('/actuals/import', [ActualController::class, 'import'])->name('actuals.import');
+    Route::get('/actuals/{actual}/evidence', [ActualController::class, 'evidence'])->name('actuals.evidence');
 
     Route::prefix('kpi-target')->name('kpi-target.')->group(function () {
         Route::get('/', [KpiTargetController::class, 'index'])->name('index');
         Route::post('/', [KpiTargetController::class, 'store'])->name('store');
         Route::get('/print-opac', [KpiTargetController::class, 'printOpac'])->name('print-opac');
+        Route::get('/export-opac-excel', [KpiTargetController::class, 'exportOpacExcel'])->name('export-opac-excel');
         Route::get('/export/{year}', [KpiTargetController::class, 'exportExcel'])->name('export');
 
+        Route::get('/{kpi}/activities', [KpiTargetController::class, 'activitiesIndex'])->name('activities.index');
+        Route::post('/{kpi}/activities', [KpiTargetController::class, 'activitiesStore'])->name('activities.store');
+        Route::put('/activities/{activity}', [KpiTargetController::class, 'activitiesUpdate'])->name('activities.update');
+        Route::delete('/activities/{activity}', [KpiTargetController::class, 'activitiesDestroy'])->name('activities.destroy');
     });
 
     // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
@@ -523,6 +532,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/create', [MeetingAuditController::class, 'create'])->name('create');
         Route::post('/', [MeetingAuditController::class, 'store'])->name('store');
         Route::get('/{meetingAudit}', [MeetingAuditController::class, 'show'])->name('show');
+        Route::get('/{meetingAudit}/print', [MeetingAuditController::class, 'print'])->name('print');
         Route::post('/{meetingAudit}/action-items', [MeetingAuditController::class, 'storeActionItem'])->name('action-items.store');
         Route::patch('/action-items/{actionItem}', [MeetingAuditController::class, 'updateActionItem'])->name('action-items.update');
         Route::post('/notifications/{notification}/read', [MeetingAuditController::class, 'markNotificationRead'])->name('notifications.read');
@@ -535,7 +545,46 @@ Route::middleware('auth')->group(function () {
         Route::post('/sign', [DigitalSignatureController::class, 'sign'])->name('sign');
         Route::delete('/{signature}', [DigitalSignatureController::class, 'revoke'])->name('revoke');
     });
+
+    /*
+    |----------------------------------------------------------------------
+    | MODUL QA SCHEDULE (SST, CASS, Thickness, Kalibrasi)
+    |----------------------------------------------------------------------
+    | Penjadwalan dan eksekusi uji kualitas pelapisan.
+    */
+    Route::prefix('qa-schedule')->name('qa-schedule.')->group(function () {
+        Route::get('/', [QaScheduleController::class, 'index'])->name('index');
+        Route::get('/{schedule}', [QaScheduleController::class, 'show'])->name('show');
+        Route::post('/generate', [QaScheduleController::class, 'generate'])->name('generate');
+        Route::post('/{schedule}/execute', [QaScheduleController::class, 'execute'])->name('execute');
+        Route::post('/{schedule}/result', [QaScheduleController::class, 'storeResult'])->name('result.store');
+        Route::post('/{schedule}/skip', [QaScheduleController::class, 'skip'])->name('skip');
+        Route::get('/{schedule}/print-sst', [QaScheduleController::class, 'printSst'])->name('print-sst');
+    });
 });
 
 // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
 Route::get('/verify-signature/{hash?}', [DigitalSignatureController::class, 'verify'])->name('signatures.verify');
+
+/*
+|--------------------------------------------------------------------------
+| ADMIN AI AGENT CHAT INTERFACE
+|--------------------------------------------------------------------------
+*/
+Route::middleware('auth')->group(function () {
+    Route::get('/admin-ai', fn () => view('admin-ai.chat'))->name('admin-ai.chat');
+    Route::get('/admin-ai/chat', fn () => view('admin-ai.chat'))->name('admin-ai.chat.alias');
+
+    // Pakai session web + CSRF, bukan group "api" (yang tidak punya session).
+    Route::post('/admin-ai/ask', [AdminAIController::class, 'askWeb'])->name('admin-ai.ask');
+    Route::get('/admin-ai/surat/{file}', [AdminAIController::class, 'downloadSurat'])
+        ->where('file', '.+')
+        ->name('admin-ai.surat.download');
+
+    Route::get('/admin-ai/presentasi/{file}', [AdminAIController::class, 'downloadPresentasi'])
+        ->where('file', '.+')
+        ->name('admin-ai.presentasi.download');
+
+    Route::get('/admin-ai/laporan-produksi/{report}', [AdminAIController::class, 'downloadLaporanProduksi'])
+        ->name('produksi.harian.pdf');
+});
