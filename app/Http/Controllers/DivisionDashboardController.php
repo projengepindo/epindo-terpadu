@@ -8,6 +8,8 @@ use App\Models\Kpi;
 use App\Models\KpiActual;
 use App\Models\KpiPeriod;
 use App\Models\User;
+use App\Services\GaDashboardService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -55,6 +57,10 @@ class DivisionDashboardController extends Controller
             ];
         });
 
+        $hrdCharts = strtoupper($division->code) === 'HRGA'
+            ? $this->buildHrdCharts($selectedPeriod)
+            : null;
+
         return view('divisions.dashboard', [
             'division' => $division,
             'deptCards' => $deptCards,
@@ -64,6 +70,7 @@ class DivisionDashboardController extends Controller
             'totalKpis' => $kpis->count(),
             'employees' => $employees,
             'localUsers' => $localUsers,
+            'hrdCharts' => $hrdCharts,
         ]);
     }
 
@@ -98,6 +105,10 @@ class DivisionDashboardController extends Controller
         $filledCount = $kpis->filter(fn ($k) => $actualsByKpi->has($k->id))->count();
         $totalScore = round((float) $kpis->sum(fn ($k) => (float) ($actualsByKpi->get($k->id)?->score ?? 0)), 2);
 
+        $gaDashboard = strtoupper($department->code) === 'SHE'
+            ? app(GaDashboardService::class)->build()
+            : null;
+
         return view('departments.dashboard', [
             'department' => $department,
             'kpis' => $kpis,
@@ -110,17 +121,211 @@ class DivisionDashboardController extends Controller
             'totalWeight' => $totalWeight,
             'filledCount' => $filledCount,
             'totalScore' => $totalScore,
+            'gaDashboard' => $gaDashboard,
         ]);
+    }
+
+    /**
+     * Hitung 3 grafik SDM (Jumlah Karyawan Aktif per Bulan, Demografi Umur, Demografi Masa Kerja)
+     * untuk ditampilkan di Dashboard Divisi HRD & GA.
+     */
+    private function buildHrdCharts(?KpiPeriod $selectedPeriod): array
+    {
+        $now = now('Asia/Jakarta');
+        $year = $selectedPeriod && $selectedPeriod->year <= (int) $now->year
+            ? (int) $selectedPeriod->year
+            : (int) $now->year;
+        $month = $selectedPeriod && $selectedPeriod->year <= (int) $now->year
+            ? (int) $selectedPeriod->month
+            : (int) $now->month;
+
+        $monthlyHeadcount = [];
+        $ageDemographics = [];
+        $tenureDemographics = [];
+
+        try {
+            if (! $this->erpReachable()) {
+                return [
+                    'year' => $year,
+                    'month' => $month,
+                    'monthlyHeadcount' => [],
+                    'ageDemographics' => [],
+                    'tenureDemographics' => [],
+                ];
+            }
+
+            $allEmp = DB::connection('epindo_master')
+                ->table('karyawan_all')
+                ->get(['tgl_lahir', 'keterangan', 'waktu_bergabung', 'tgl_berakhir_kontrak', 'updated_at']);
+
+            $selectedEnd = Carbon::create($year, $month, 1)->endOfMonth();
+
+            $resolveDates = function ($e) {
+                $joinDate = null;
+                if (! empty($e->waktu_bergabung)) {
+                    try {
+                        $joinDate = Carbon::parse((string) $e->waktu_bergabung)->startOfDay();
+                    } catch (\Throwable) {
+                    }
+                }
+                $isCurrActive = strtoupper(trim((string) ($e->keterangan ?? ''))) === 'AKTIF';
+                $endDate = null;
+                if (! $isCurrActive) {
+                    $rawEnd = $e->tgl_berakhir_kontrak ?: ($e->updated_at ?: null);
+                    if ($rawEnd) {
+                        try {
+                            $endDate = Carbon::parse((string) $rawEnd)->startOfDay();
+                        } catch (\Throwable) {
+                        }
+                    }
+                }
+
+                return [$joinDate, $isCurrActive, $endDate];
+            };
+
+            $isActiveAt = function ($e, Carbon $asOf) use ($resolveDates): bool {
+                [$joinDate, $isCurrActive, $endDate] = $resolveDates($e);
+                if ($joinDate && $joinDate->gt($asOf)) {
+                    return false;
+                }
+                if ($isCurrActive) {
+                    return true;
+                }
+
+                return $endDate ? $endDate->gt($asOf) : false;
+            };
+
+            $monthNames = [1 => 'Jan', 2 => 'Feb', 3 => 'Mar', 4 => 'Apr', 5 => 'Mei', 6 => 'Jun', 7 => 'Jul', 8 => 'Ags', 9 => 'Sep', 10 => 'Okt', 11 => 'Nov', 12 => 'Des'];
+            for ($mo = 1; $mo <= 12; $mo++) {
+                $mStart = Carbon::create($year, $mo, 1)->startOfMonth();
+                $mEnd = Carbon::create($year, $mo, 1)->endOfMonth();
+                $activeCnt = $allEmp->filter(fn ($e) => $isActiveAt($e, $mEnd))->count();
+                $joinedCnt = $allEmp->filter(function ($e) use ($resolveDates, $mStart, $mEnd) {
+                    [$joinDate] = $resolveDates($e);
+
+                    return $joinDate && $joinDate->between($mStart, $mEnd);
+                })->count();
+                $leftCnt = $allEmp->filter(function ($e) use ($resolveDates, $mStart, $mEnd) {
+                    [, $isCurrActive, $endDate] = $resolveDates($e);
+
+                    return ! $isCurrActive && $endDate && $endDate->between($mStart, $mEnd);
+                })->count();
+
+                $monthlyHeadcount[] = [
+                    'month' => $mo,
+                    'label' => $monthNames[$mo],
+                    'active' => $activeCnt,
+                    'joined' => $joinedCnt,
+                    'left' => $leftCnt,
+                ];
+            }
+
+            $activeList = $allEmp->filter(fn ($e) => $isActiveAt($e, $selectedEnd))->values();
+
+            $ageBuckets = [
+                '< 20 th' => 0, '20–24 th' => 0, '25–29 th' => 0, '30–34 th' => 0,
+                '35–39 th' => 0, '40–44 th' => 0, '45–49 th' => 0, '50–54 th' => 0,
+                '55–59 th' => 0, '>= 60 th' => 0,
+            ];
+            $tenureBuckets = ['< 1 th' => 0, '1–3 th' => 0, '3–5 th' => 0, '5–10 th' => 0, '> 10 th' => 0];
+
+            foreach ($activeList as $ae) {
+                if (! empty($ae->tgl_lahir)) {
+                    try {
+                        $age = Carbon::parse((string) $ae->tgl_lahir)->diffInYears($selectedEnd);
+                        if ($age < 20) {
+                            $ageBuckets['< 20 th']++;
+                        } elseif ($age <= 24) {
+                            $ageBuckets['20–24 th']++;
+                        } elseif ($age <= 29) {
+                            $ageBuckets['25–29 th']++;
+                        } elseif ($age <= 34) {
+                            $ageBuckets['30–34 th']++;
+                        } elseif ($age <= 39) {
+                            $ageBuckets['35–39 th']++;
+                        } elseif ($age <= 44) {
+                            $ageBuckets['40–44 th']++;
+                        } elseif ($age <= 49) {
+                            $ageBuckets['45–49 th']++;
+                        } elseif ($age <= 54) {
+                            $ageBuckets['50–54 th']++;
+                        } elseif ($age <= 59) {
+                            $ageBuckets['55–59 th']++;
+                        } else {
+                            $ageBuckets['>= 60 th']++;
+                        }
+                    } catch (\Throwable) {
+                    }
+                }
+                if (! empty($ae->waktu_bergabung)) {
+                    try {
+                        $yrs = Carbon::parse((string) $ae->waktu_bergabung)->floatDiffInYears($selectedEnd);
+                        if ($yrs < 1) {
+                            $tenureBuckets['< 1 th']++;
+                        } elseif ($yrs < 3) {
+                            $tenureBuckets['1–3 th']++;
+                        } elseif ($yrs < 5) {
+                            $tenureBuckets['3–5 th']++;
+                        } elseif ($yrs <= 10) {
+                            $tenureBuckets['5–10 th']++;
+                        } else {
+                            $tenureBuckets['> 10 th']++;
+                        }
+                    } catch (\Throwable) {
+                    }
+                }
+            }
+
+            foreach ($ageBuckets as $lbl => $cnt) {
+                $ageDemographics[] = ['label' => $lbl, 'count' => $cnt];
+            }
+            foreach ($tenureBuckets as $lbl => $cnt) {
+                $tenureDemographics[] = ['label' => $lbl, 'count' => $cnt];
+            }
+        } catch (\Throwable) {
+        }
+
+        return [
+            'year' => $year,
+            'month' => $month,
+            'monthlyHeadcount' => $monthlyHeadcount,
+            'ageDemographics' => $ageDemographics,
+            'tenureDemographics' => $tenureDemographics,
+        ];
+    }
+
+    /**
+     * Pre-flight: cek ketersediaan MySQL ERP dengan socket 1.5 detik.
+     * Hasil di-cache 60 detik agar satu halaman tidak membuka koneksi
+     * berulang ke ERP yang offline (fatal max_execution_time).
+     */
+    private function erpReachable(): bool
+    {
+        $host = (string) config('database.connections.epindo_master.host', '192.168.1.121');
+        $port = (int) config('database.connections.epindo_master.port', 3306);
+
+        return cache()->remember("erp_reachable_{$host}_{$port}", 60, function () use ($host, $port) {
+            $fp = @fsockopen($host, $port, $errno, $errstr, 1.5);
+            if (is_resource($fp)) {
+                fclose($fp);
+
+                return true;
+            }
+
+            return false;
+        });
     }
 
     private function fetchKaryawanForDivision(string $divCode): Collection
     {
         try {
+            if (! $this->erpReachable()) {
+                return collect();
+            }
+
             $q = DB::connection('epindo_master')
                 ->table('karyawan_all')
-                ->where(function ($sub) {
-                    $sub->whereNull('status')->orWhereNotIn('status', ['RESIGN', 'KELUAR', 'NONAKTIF']);
-                })
+                ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
                 ->orderBy('lane')
                 ->orderBy('jabatan')
                 ->orderBy('nama');
@@ -144,11 +349,13 @@ class DivisionDashboardController extends Controller
     private function fetchKaryawanForDepartment(string $deptCode): Collection
     {
         try {
+            if (! $this->erpReachable()) {
+                return collect();
+            }
+
             $q = DB::connection('epindo_master')
                 ->table('karyawan_all')
-                ->where(function ($sub) {
-                    $sub->whereNull('status')->orWhereNotIn('status', ['RESIGN', 'KELUAR', 'NONAKTIF']);
-                })
+                ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
                 ->orderBy('jabatan')
                 ->orderBy('nama');
 
