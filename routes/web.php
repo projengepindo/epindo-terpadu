@@ -564,9 +564,9 @@ Route::middleware('auth')->group(function () {
 });
 
 // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
-// Tetap publik (scan QR / audit tanpa login)
+// Wajib login (gerbang global). Hapus komentar ->withoutMiddleware('auth') bila butuh scan QR publik lagi.
 Route::get('/verify-signature/{hash?}', [DigitalSignatureController::class, 'verify'])
-    ->withoutMiddleware('auth')
+    // ->withoutMiddleware('auth')
     ->name('signatures.verify');
 
 /*
