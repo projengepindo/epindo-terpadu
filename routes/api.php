@@ -10,7 +10,9 @@ use Illuminate\Support\Facades\Route;
 Route::post('/ingest/{source}', [IngestController::class, 'store'])->name('api.ingest');
 
 Route::prefix('v1/erp')->name('erp.')->group(function () {
-    Route::post('/sync-now', [ApiController::class, 'erpSyncNow'])->name('sync-now');
+    Route::post('/sync-now', [ApiController::class, 'erpSyncNow'])
+        ->middleware(AllowSessionOrApiKey::class)
+        ->name('sync-now');
 });
 
 /*

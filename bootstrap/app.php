@@ -34,6 +34,10 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->redirectGuestsTo('/login');
         $middleware->redirectUsersTo('/dashboard');
+
+        // GERBANG MASUK: seluruh halaman web wajib login.
+        // Pengecualian ditandai dengan ->withoutMiddleware('auth') di file routes.
+        $middleware->appendToGroup('web', 'auth');
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

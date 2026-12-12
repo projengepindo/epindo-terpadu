@@ -140,7 +140,7 @@ Route::prefix('api/v1/report')->name('api.report.')->group(function () {
 | Autentikasi tunggal (KPI + ERP)
 |--------------------------------------------------------------------------
 */
-Route::middleware('guest')->group(function () {
+Route::middleware('guest')->withoutMiddleware('auth')->group(function () {
     Route::get('/login', [AuthController::class, 'create'])->name('login');
     Route::post('/login', [AuthController::class, 'store'])->middleware('throttle:10,1')->name('login.store');
     // Alias kompatibilitas untuk form login gaya ERP lama.
@@ -564,7 +564,10 @@ Route::middleware('auth')->group(function () {
 });
 
 // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
-Route::get('/verify-signature/{hash?}', [DigitalSignatureController::class, 'verify'])->name('signatures.verify');
+// Tetap publik (scan QR / audit tanpa login)
+Route::get('/verify-signature/{hash?}', [DigitalSignatureController::class, 'verify'])
+    ->withoutMiddleware('auth')
+    ->name('signatures.verify');
 
 /*
 |--------------------------------------------------------------------------
