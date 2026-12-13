@@ -1,11 +1,11 @@
 <?php
 
 use App\Http\Controllers\ActualController;
-use App\Http\Controllers\Api\KPITerpadu\AdminAIController;
 use App\Http\Controllers\Api\ApiController;
-use App\Http\Controllers\Api\EpiChatController;
 use App\Http\Controllers\Api\EngAiController;
+use App\Http\Controllers\Api\EpiChatController;
 use App\Http\Controllers\Api\EpindoTableApiController;
+use App\Http\Controllers\Api\KPITerpadu\AdminAIController;
 use App\Http\Controllers\ApprovalController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
@@ -362,6 +362,7 @@ Route::middleware('auth')->group(function () {
     // Engineering AI Agent (EAA) — dipakai tab UI di OPAC & Line Workspace.
     Route::prefix('eng-ai')->name('eng-ai.')->group(function () {
         Route::post('/ask', [EngAiController::class, 'ask'])->name('ask');
+        Route::post('/ask-agent', [EngAiController::class, 'askAgent'])->name('ask.agent');
         Route::get('/history', [EngAiController::class, 'history'])->name('history');
         Route::post('/feedback', [EngAiController::class, 'feedback'])->name('feedback');
         Route::get('/health', [EngAiController::class, 'health'])->name('health');

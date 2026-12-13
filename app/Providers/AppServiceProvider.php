@@ -8,6 +8,17 @@ use App\Models\User;
 use App\Observers\RealtimeObserver;
 use App\Policies\RepairOrderPolicy;
 use App\Policies\UserPolicy;
+use App\Services\EngAi\Agent\AnswerValidator;
+use App\Services\EngAi\Agent\ChemistryTool;
+use App\Services\EngAi\Agent\CitationFormatter;
+use App\Services\EngAi\Agent\DefectTool;
+use App\Services\EngAi\Agent\MaintenanceTool;
+use App\Services\EngAi\Agent\Orchestrator;
+use App\Services\EngAi\Agent\Planner;
+use App\Services\EngAi\Agent\RootCauseTool;
+use App\Services\EngAi\DeepSeekClient;
+use App\Services\EngAi\EngAiService;
+use App\Services\EngAi\Graph\OntologyQueryService;
 use App\Services\SlaCalculatorService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
@@ -20,7 +31,60 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        // Engineering AI Agent — orkestrasi, planner, tools, dan validator.
+        $this->app->singleton(ChemistryTool::class, function ($app) {
+            return new ChemistryTool($app->make(OntologyQueryService::class));
+        });
+
+        $this->app->singleton(DefectTool::class, function ($app) {
+            return new DefectTool($app->make(OntologyQueryService::class));
+        });
+
+        $this->app->singleton(RootCauseTool::class, function ($app) {
+            return new RootCauseTool($app->make(OntologyQueryService::class));
+        });
+
+        $this->app->singleton(MaintenanceTool::class, function ($app) {
+            return new MaintenanceTool;
+        });
+
+        $this->app->singleton(CitationFormatter::class, function () {
+            return new CitationFormatter;
+        });
+
+        $this->app->singleton(AnswerValidator::class, function ($app) {
+            return new AnswerValidator(
+                (float) config('eng_ai.guardrails.min_confidence', 0.60),
+                (bool) config('eng_ai.guardrails.require_citation', true),
+            );
+        });
+
+        $this->app->singleton(Planner::class, function () {
+            return new Planner;
+        });
+
+        $this->app->singleton(Orchestrator::class, function ($app) {
+            return new Orchestrator(
+                $app->make(Planner::class),
+                [
+                    ChemistryTool::class => $app->make(ChemistryTool::class),
+                    DefectTool::class => $app->make(DefectTool::class),
+                    RootCauseTool::class => $app->make(RootCauseTool::class),
+                    MaintenanceTool::class => $app->make(MaintenanceTool::class),
+                ],
+                $app->make(CitationFormatter::class),
+                $app->make(AnswerValidator::class),
+                $app->make(EngAiService::class),
+            );
+        });
+
+        // Pasang Orchestrator ke EngAiService untuk dukungan askAgent().
+        $this->app->singleton(EngAiService::class, function ($app) {
+            return new EngAiService(
+                $app->make(DeepSeekClient::class),
+                $app->make(OntologyQueryService::class),
+            );
+        });
     }
 
     public function boot(): void

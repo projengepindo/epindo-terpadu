@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\EngAi\Agent\Orchestrator;
 use App\Services\EngAi\EngAiService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,7 +13,10 @@ use Throwable;
 
 class EngAiController extends Controller
 {
-    public function __construct(protected EngAiService $service) {}
+    public function __construct(
+        protected EngAiService $service,
+        protected Orchestrator $orchestrator,
+    ) {}
 
     public function health(): JsonResponse
     {
@@ -61,6 +65,47 @@ class EngAiController extends Controller
         }
 
         return response()->json($result);
+    }
+
+    public function askAgent(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'question' => ['required', 'string', 'min:8', 'max:4000'],
+            'session_id' => ['nullable', 'integer'],
+            'context' => ['nullable', 'array'],
+            'context.line' => ['nullable', 'string', 'max:20'],
+            'context.process' => ['nullable', 'string', 'max:50'],
+            'context.parameter' => ['nullable', 'string', 'max:80'],
+            'context.period' => ['nullable', 'string', 'max:20'],
+            'context.deep_reasoning' => ['nullable', 'boolean'],
+        ]);
+
+        try {
+            $result = $this->orchestrator->run(
+                $this->currentUser($request),
+                $validated['question'],
+                $validated['context'] ?? [],
+                isset($validated['session_id']) ? (int) $validated['session_id'] : null,
+            );
+
+            if (! $result['ok']) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => 'ENG_AI_AGENT_ERROR',
+                    'message' => $result['error'] ?? 'Orkestrasi agen gagal.',
+                ], 502);
+            }
+
+            return response()->json($result);
+        } catch (Throwable $e) {
+            report($e);
+
+            return response()->json([
+                'ok' => false,
+                'error' => 'ENG_AI_AGENT_ERROR',
+                'message' => $e->getMessage(),
+            ], 502);
+        }
     }
 
     public function context(Request $request): JsonResponse

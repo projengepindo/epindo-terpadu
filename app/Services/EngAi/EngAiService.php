@@ -7,6 +7,7 @@ use App\Models\EngAiFeedback;
 use App\Models\EngAiQuery;
 use App\Models\EngAiSession;
 use App\Models\User;
+use App\Services\EngAi\Agent\Orchestrator;
 use App\Services\EngAi\Graph\OntologyQueryService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -14,7 +15,11 @@ use Throwable;
 
 class EngAiService
 {
-    public function __construct(protected DeepSeekClient $client, protected OntologyQueryService $ontology) {}
+    public function __construct(
+        protected DeepSeekClient $client,
+        protected OntologyQueryService $ontology,
+        protected ?Orchestrator $orchestrator = null,
+    ) {}
 
     public function health(): array
     {
@@ -90,6 +95,56 @@ class EngAiService
                 'model' => $result['model'],
             ],
         ];
+    }
+
+    /**
+     * Tanya Engineering AI dengan orkestrasi agen lengkap:
+     * planner → retrieval → tool execution (Neo4j ontology) → citation →
+     * DeepSeek → validator/citation.
+     *
+     * @param  array{intent?: string, line?: string, process?: string,
+     *   parameter?: string, period?: string, deep_reasoning?: bool}  $context
+     * @return array{
+     *   ok: bool,
+     *   query_id: int|null,
+     *   session_id: int|null,
+     *   intent: string,
+     *   plan: array,
+     *   answer: string,
+     *   confidence: float,
+     *   evidence: array,
+     *   citations: array,
+     *   tool_results: array,
+     *   validation: array,
+     *   usage: array,
+     *   error: string|null
+     * }
+     */
+    public function askAgent(
+        User $user,
+        string $question,
+        array $context = [],
+        ?int $sessionId = null
+    ): array {
+        if ($this->orchestrator === null) {
+            return [
+                'ok' => false,
+                'query_id' => null,
+                'session_id' => null,
+                'intent' => 'general',
+                'plan' => [],
+                'answer' => 'Orkestrasi agen belum dikonfigurasi. Pasang Orchestrator di kontainer layanan.',
+                'confidence' => 0.0,
+                'evidence' => [],
+                'citations' => [],
+                'tool_results' => [],
+                'validation' => ['valid' => false, 'score' => 0.0, 'issues' => ['orchestrator_not_configured']],
+                'usage' => [],
+                'error' => 'orchestrator_not_configured',
+            ];
+        }
+
+        return $this->orchestrator->run($user, $question, $context, $sessionId);
     }
 
     public function retrieve(string $question, array $context = []): array

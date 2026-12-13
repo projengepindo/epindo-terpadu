@@ -1,10 +1,12 @@
 <?php
 
-use App\Http\Controllers\Api\KPITerpadu\AdminAIController;
 use App\Http\Controllers\Api\AiIntegrationController;
 use App\Http\Controllers\Api\ApiController;
+use App\Http\Controllers\Api\EngAiController;
 use App\Http\Controllers\Api\IngestController;
+use App\Http\Controllers\Api\KPITerpadu\AdminAIController;
 use App\Http\Middleware\AllowSessionOrApiKey;
+use App\Http\Middleware\EngAiAuthenticate;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/ingest/{source}', [IngestController::class, 'store'])->name('api.ingest');
@@ -65,21 +67,22 @@ Route::prefix('v1/admin-ai')->name('api.v1.admin-ai.')->group(function () {
         Route::post('/ask', [AdminAIController::class, 'ask'])->name('ask');
     });
 });
- 
-/* 
-|--------------------------------------------------------------------------  
-| EPINDO ENGINEERING AI AGENT API v1 (EAA) 
-|--------------------------------------------------------------------------  
-| Konsultasi engineering berbasis QCPC/process/SOP + jurnal open-access. 
-*/ 
-Route::prefix('v1/eng-ai')->name('api.v1.eng-ai.')->group(function () { 
-    Route::get('/health', [\App\Http\Controllers\Api\EngAiController::class, 'health'])->name('health'); 
-    Route::get('/openapi.json', [\App\Http\Controllers\Api\EngAiController::class, 'openApiSpec'])->name('openapi'); 
-    Route::get('/context', [\App\Http\Controllers\Api\EngAiController::class, 'context'])->name('context'); 
- 
-    Route::middleware(\App\Http\Middleware\EngAiAuthenticate::class)->group(function () {
-        Route::post('/ask', [\App\Http\Controllers\Api\EngAiController::class, 'ask'])->name('ask');
-        Route::get('/history', [\App\Http\Controllers\Api\EngAiController::class, 'history'])->name('history');
-        Route::post('/feedback', [\App\Http\Controllers\Api\EngAiController::class, 'feedback'])->name('feedback');
+
+/*
+|--------------------------------------------------------------------------
+| EPINDO ENGINEERING AI AGENT API v1 (EAA)
+|--------------------------------------------------------------------------
+| Konsultasi engineering berbasis QCPC/process/SOP + jurnal open-access.
+*/
+Route::prefix('v1/eng-ai')->name('api.v1.eng-ai.')->group(function () {
+    Route::get('/health', [EngAiController::class, 'health'])->name('health');
+    Route::get('/openapi.json', [EngAiController::class, 'openApiSpec'])->name('openapi');
+    Route::get('/context', [EngAiController::class, 'context'])->name('context');
+
+    Route::middleware(EngAiAuthenticate::class)->group(function () {
+        Route::post('/ask', [EngAiController::class, 'ask'])->name('ask');
+        Route::post('/ask-agent', [EngAiController::class, 'askAgent'])->name('ask.agent');
+        Route::get('/history', [EngAiController::class, 'history'])->name('history');
+        Route::post('/feedback', [EngAiController::class, 'feedback'])->name('feedback');
     });
-}); 
+});
