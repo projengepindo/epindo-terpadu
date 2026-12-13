@@ -19,6 +19,10 @@ class DatabaseSeeder extends Seeder
             DemoDataSeeder::class,
             // Form operator Incoming s.d. Invoice (data dummy).
             OperatorEntrySeeder::class,
+            // Master data penjadwalan uji QA (SST, CASS, Thickness, Kalibrasi).
+            QaMasterSeeder::class,
+            // Golden set untuk evaluasi retrieval Engineering AI Agent.
+            EngAiGoldenSetSeeder::class,
         ]);
     }
 }

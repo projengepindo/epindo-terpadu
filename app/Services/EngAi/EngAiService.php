@@ -282,10 +282,13 @@ class EngAiService
                 continue;
             }
 
+            $metadata = (array) $row['document']->metadata;
+
             $selected[] = [
                 'id' => $row['document']->id,
                 'source' => 'internal',
                 'source_type' => $row['document']->source_type,
+                'metadata' => $metadata,
                 'title' => $row['document']->title,
                 'snippet' => Str::limit((string) $row['document']->content, 600),
                 'credibility' => (float) $row['document']->credibility,
