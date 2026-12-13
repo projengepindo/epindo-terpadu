@@ -26,6 +26,7 @@ return [
             'url' => env('ENG_AI_NEO4J_URL', 'bolt://127.0.0.1:7687'),
             'username' => env('ENG_AI_NEO4J_USERNAME', 'neo4j'),
             'password' => env('ENG_AI_NEO4J_PASSWORD', 'password'),
+            'database' => env('ENG_AI_NEO4J_DATABASE', 'neo4j'),
         ],
     ],
 

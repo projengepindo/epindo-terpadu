@@ -7,13 +7,14 @@ use App\Models\EngAiFeedback;
 use App\Models\EngAiQuery;
 use App\Models\EngAiSession;
 use App\Models\User;
+use App\Services\EngAi\Graph\OntologyQueryService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
 class EngAiService
 {
-    public function __construct(protected DeepSeekClient $client) {}
+    public function __construct(protected DeepSeekClient $client, protected OntologyQueryService $ontology) {}
 
     public function health(): array
     {
@@ -36,14 +37,19 @@ class EngAiService
     {
         $session = $this->resolveSession($user, $context, $sessionId);
         $evidence = $this->retrieve($question, $context);
-        $messages = $this->buildMessages($question, $context, $evidence);
+        $graphContext = $this->ontology->contextText($question, $context['line'] ?? null);
+        $messages = $this->buildMessages($question, $context, $evidence, $graphContext);
 
         $query = EngAiQuery::create([
             'session_id' => $session->id,
             'user_id' => $user->id,
             'question' => $question,
             'retrieved_context' => $evidence,
-            'metadata' => ['context' => $context, 'evidence_count' => count($evidence)],
+            'metadata' => [
+                'context' => $context,
+                'evidence_count' => count($evidence),
+                'graph_context' => $graphContext !== '',
+            ],
             'intent' => $this->detectIntent($question),
         ]);
 
@@ -294,7 +300,7 @@ class EngAiService
         return $selected;
     }
 
-    protected function buildMessages(string $question, array $context, array $evidence): array
+    protected function buildMessages(string $question, array $context, array $evidence, string $graphContext = ''): array
     {
         $rules = [
             'Anda adalah Engineering AI Agent (EAA) EPINDO, ahli metal finishing (elektroplating nikel, krom, seng, tembaga, emas) dan problem solving manufaktur.',
@@ -321,6 +327,9 @@ class EngAiService
             '',
             'BUKTI INTERNAL TERINDEKS:',
             $evidenceText !== '' ? $evidenceText : '- (belum ada dokumen terindeks; tandai jawaban sebagai hipotesis)',
+            '',
+            'ONTOLOGI PROSES (GRAF NEO4J):',
+            $graphContext !== '' ? $graphContext : '- (Neo4j belum tersedia atau tidak ada defek yang cocok)',
             '',
             'PERTANYAAN ENGINEERING:',
             $question,

@@ -70,3 +70,10 @@ Schedule::command('eng-ai:external')
     ->dailyAt('03:30')
     ->withoutOverlapping()
     ->runInBackground();
+
+// Bangun ulang ontologi proses metal finishing di Neo4j setiap hari 04:00 WIB.
+// Hanya aktif bila Neo4j berjalan (docker compose ... up -d neo4j).
+Schedule::command('eng-ai:graph')
+    ->dailyAt('04:00')
+    ->withoutOverlapping()
+    ->runInBackground();
