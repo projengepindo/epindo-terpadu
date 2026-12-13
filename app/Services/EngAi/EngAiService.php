@@ -1,0 +1,267 @@
+<?php
+
+namespace App\Services\EngAi;
+
+use App\Models\EngAiDocument;
+use App\Models\EngAiFeedback;
+use App\Models\EngAiQuery;
+use App\Models\EngAiSession;
+use App\Models\User;
+use Illuminate\Support\Str;
+use Throwable;
+
+class EngAiService
+{
+    public function __construct(protected DeepSeekClient $client) {}
+
+    public function health(): array
+    {
+        return [
+            'configured' => $this->client->isConfigured(),
+            'chat_model' => config('eng_ai.deepseek.chat_model'),
+            'reasoner_model' => config('eng_ai.deepseek.reasoner_model'),
+            'vector_store' => config('eng_ai.retrieval.chroma.url'),
+            'graph_store' => config('eng_ai.retrieval.neo4j.url'),
+            'embedding' => config('eng_ai.embedding.model'),
+        ];
+    }
+
+    public function ask(User $user, string $question, array $context = [], ?int $sessionId = null): array
+    {
+        $session = $this->resolveSession($user, $context, $sessionId);
+        $evidence = $this->retrieve($question, $context);
+        $messages = $this->buildMessages($question, $context, $evidence);
+
+        $query = EngAiQuery::create([
+            'session_id' => $session->id,
+            'user_id' => $user->id,
+            'question' => $question,
+            'retrieved_context' => $evidence,
+            'metadata' => ['context' => $context, 'evidence_count' => count($evidence)],
+            'intent' => $this->detectIntent($question),
+        ]);
+
+        try {
+            $result = $this->client->chat($messages, [
+                'model' => ! empty($context['deep_reasoning'])
+                    ? config('eng_ai.deepseek.reasoner_model')
+                    : config('eng_ai.deepseek.chat_model'),
+            ]);
+        } catch (Throwable $e) {
+            $query->delete();
+
+            throw $e;
+        }
+
+        $query->update([
+            'answer' => $result['content'],
+            'tokens_prompt' => $result['prompt_tokens'],
+            'tokens_completion' => $result['completion_tokens'],
+            'latency_ms' => $result['latency_ms'],
+            'model_used' => Str::limit((string) $result['model'], 50, ''),
+            'answered_at' => now(),
+        ]);
+
+        $session->update(['last_activity_at' => now()]);
+
+        return [
+            'ok' => true,
+            'query_id' => $query->id,
+            'session_id' => $session->id,
+            'intent' => $query->intent,
+            'answer' => (string) ($result['content'] ?? ''),
+            'evidence' => $evidence,
+            'usage' => [
+                'prompt_tokens' => $result['prompt_tokens'],
+                'completion_tokens' => $result['completion_tokens'],
+                'latency_ms' => $result['latency_ms'],
+                'model' => $result['model'],
+            ],
+        ];
+    }
+
+    public function retrieve(string $question, array $context = []): array
+    {
+        $topK = max(1, (int) config('eng_ai.retrieval.top_k', 6));
+
+        $terms = collect(preg_split('/\s+/', Str::lower($question)))
+            ->map(fn ($term) => trim($term, '.,;:!?()[]{}'))
+            ->filter(fn ($term) => Str::length($term) >= 4)
+            ->unique()
+            ->take(8)
+            ->values();
+
+        if ($terms->isEmpty()) {
+            return [];
+        }
+
+        $documents = EngAiDocument::query()
+            ->orderByDesc('credibility')
+            ->limit(300)
+            ->get();
+
+        $line = Str::lower((string) ($context['line'] ?? ''));
+
+        return $documents
+            ->map(function (EngAiDocument $document) use ($terms, $line) {
+                $haystack = Str::lower((string) $document->title.' '.(string) $document->content);
+                $score = 0.0;
+
+                foreach ($terms as $term) {
+                    $score += substr_count($haystack, $term);
+                }
+
+                if ($line !== '' && Str::contains($haystack, $line)) {
+                    $score += 3.0;
+                }
+
+                $score += (float) $document->credibility;
+
+                return ['document' => $document, 'score' => $score];
+            })
+            ->filter(fn ($row) => $row['score'] > 0)
+            ->sortByDesc('score')
+            ->take($topK)
+            ->map(fn ($row) => [
+                'id' => $row['document']->id,
+                'source' => 'internal',
+                'source_type' => $row['document']->source_type,
+                'title' => $row['document']->title,
+                'snippet' => Str::limit((string) $row['document']->content, 600),
+                'credibility' => (float) $row['document']->credibility,
+                'score' => round($row['score'], 3),
+            ])
+            ->values()
+            ->all();
+    }
+
+    protected function buildMessages(string $question, array $context, array $evidence): array
+    {
+        $rules = [
+            'Anda adalah Engineering AI Agent (EAA) EPINDO, ahli metal finishing (elektroplating nikel, krom, seng, tembaga, emas) dan problem solving manufaktur.',
+            'Jawab dalam Bahasa Indonesia yang jelas, ringkas, dan teknis.',
+            'Gunakan hanya bukti internal dan pengetahuan eksternal yang diberikan. Bila bukti kurang, nyatakan keterbatasannya dan sebutkan data yang perlu diambil.',
+            'Bedakan secara eksplisit temuan internal (QCPC, parameter proses, SOP) dari referensi eksternal (jurnal, forum, TDS).',
+            'Struktur jawaban: Ringkasan, Analisis Akar Masalah, Rencana Tindakan (prioritas, PIC, cara verifikasi), Pencegahan, Referensi.',
+            'Jangan mengarang angka, standar, atau sitasi. Sitasi hanya dari bukti yang diberikan.',
+            'Tolak dengan sopan pertanyaan di luar domain engineering dan operasional EPINDO.',
+        ];
+
+        $contextLines = collect($context)
+            ->filter(fn ($value) => ! is_null($value) && $value !== '')
+            ->map(fn ($value, $key) => '- '.$key.': '.(is_scalar($value) ? $value : json_encode($value)))
+            ->implode(PHP_EOL);
+
+        $evidenceText = collect($evidence)
+            ->map(fn ($item, $index) => '['.($index + 1).'] ('.$item['source_type'].') '.$item['title'].' - '.$item['snippet'])
+            ->implode(PHP_EOL);
+
+        $parts = [
+            'KONTEKS OPERASIONAL:',
+            $contextLines !== '' ? $contextLines : '- (tidak ada konteks tambahan)',
+            '',
+            'BUKTI INTERNAL TERINDEKS:',
+            $evidenceText !== '' ? $evidenceText : '- (belum ada dokumen terindeks; tandai jawaban sebagai hipotesis)',
+            '',
+            'PERTANYAAN ENGINEERING:',
+            $question,
+        ];
+
+        return [
+            ['role' => 'system', 'content' => implode(PHP_EOL, $rules)],
+            ['role' => 'user', 'content' => implode(PHP_EOL, $parts)],
+        ];
+    }
+
+    protected function detectIntent(string $question): string
+    {
+        $text = Str::lower($question);
+
+        $map = [
+            'defect_analysis' => ['cacat', 'defect', 'pitting', 'roughness', 'kasar', 'gagal', 'reject', 'ng', 'korosi', 'karat'],
+            'parameter_opt' => ['parameter', 'ph', 'suhu', 'temperatur', 'arus', 'current', 'konsentrasi', 'dosis', 'ampere'],
+            'root_cause' => ['kenapa', 'mengapa', 'penyebab', 'akar', 'root cause', 'sebab'],
+            'maintenance' => ['maintenance', 'perawatan', 'rusak', 'breakdown', 'downtime'],
+        ];
+
+        foreach ($map as $intent => $needles) {
+            foreach ($needles as $needle) {
+                if (Str::contains($text, $needle)) {
+                    return $intent;
+                }
+            }
+        }
+
+        return 'general';
+    }
+
+    protected function resolveSession(User $user, array $context, ?int $sessionId): EngAiSession
+    {
+        if ($sessionId) {
+            $existing = EngAiSession::query()
+                ->where('user_id', $user->id)
+                ->find($sessionId);
+
+            if ($existing) {
+                return $existing;
+            }
+        }
+
+        return EngAiSession::create([
+            'user_id' => $user->id,
+            'title' => Str::limit((string) ($context['title'] ?? config('eng_ai.session.default_title')), 120, ''),
+            'context' => $context,
+            'status' => 'active',
+            'last_activity_at' => now(),
+        ]);
+    }
+
+    public function history(User $user, ?int $sessionId = null, int $limit = 30): array
+    {
+        return EngAiQuery::query()
+            ->where('user_id', $user->id)
+            ->when($sessionId, fn ($query) => $query->where('session_id', $sessionId))
+            ->latest()
+            ->limit($limit)
+            ->get()
+            ->reverse()
+            ->values()
+            ->map(fn (EngAiQuery $item) => [
+                'id' => $item->id,
+                'session_id' => $item->session_id,
+                'question' => $item->question,
+                'answer' => $item->answer,
+                'intent' => $item->intent,
+                'created_at' => $item->created_at ? $item->created_at->toIso8601String() : null,
+                'usage' => [
+                    'prompt_tokens' => $item->tokens_prompt,
+                    'completion_tokens' => $item->tokens_completion,
+                    'latency_ms' => $item->latency_ms,
+                    'model' => $item->model_used,
+                ],
+            ])
+            ->all();
+    }
+
+    public function feedback(User $user, int $queryId, string $rating, ?string $comment = null): array
+    {
+        $allowed = ['helpful', 'partially', 'not_helpful'];
+
+        if (! in_array($rating, $allowed, true)) {
+            throw new \InvalidArgumentException('Rating harus salah satu dari: '.implode(', ', $allowed));
+        }
+
+        $query = EngAiQuery::query()
+            ->where('user_id', $user->id)
+            ->findOrFail($queryId);
+
+        $feedback = EngAiFeedback::create([
+            'query_id' => $query->id,
+            'user_id' => $user->id,
+            'rating' => $rating,
+            'comment' => $comment,
+        ]);
+
+        return ['ok' => true, 'feedback_id' => $feedback->id];
+    }
+}
