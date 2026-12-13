@@ -87,6 +87,7 @@ class EngAiService
         $terms = collect(preg_split('/\s+/', Str::lower($question)))
             ->map(fn ($term) => trim($term, '.,;:!?()[]{}'))
             ->filter(fn ($term) => Str::length($term) >= 4)
+            ->reject(fn ($term) => in_array($term, ['yang', 'dengan', 'pada', 'untuk', 'dari', 'atau', 'juga', 'adalah', 'sering', 'bulan', 'tahun', 'data', 'hasil', 'masalah', 'penyebabnya', 'penyebab', 'tinggi', 'rendah'], true))
             ->unique()
             ->take(8)
             ->values();
@@ -97,32 +98,63 @@ class EngAiService
 
         $documents = EngAiDocument::query()
             ->orderByDesc('credibility')
-            ->limit(300)
+            ->limit(400)
             ->get();
 
-        $line = Str::lower((string) ($context['line'] ?? ''));
+        $detectedLine = Str::upper((string) ($context['line'] ?? ''));
 
-        return $documents
-            ->map(function (EngAiDocument $document) use ($terms, $line) {
-                $haystack = Str::lower((string) $document->title.' '.(string) $document->content);
-                $score = 0.0;
-
-                foreach ($terms as $term) {
-                    $score += substr_count($haystack, $term);
+        if ($detectedLine === '') {
+            foreach (['PZ6', 'PN1', 'PBR', 'PHC', 'PEN', 'PZIR'] as $code) {
+                if (preg_match('/\b'.$code.'\b/i', $question) === 1) {
+                    $detectedLine = $code;
+                    break;
                 }
+            }
+        }
 
-                if ($line !== '' && Str::contains($haystack, $line)) {
-                    $score += 3.0;
-                }
+        $scored = $documents->map(function (EngAiDocument $document) use ($terms, $detectedLine) {
+            $metadata = (array) $document->metadata;
+            $docLine = Str::upper((string) ($metadata['line'] ?? ''));
+            $haystack = Str::lower((string) $document->title.' '.(string) $document->content);
+            $score = 0.0;
 
-                $score += (float) $document->credibility;
+            foreach ($terms as $term) {
+                $score += substr_count($haystack, $term);
+            }
 
-                return ['document' => $document, 'score' => $score];
-            })
+            if ($detectedLine !== '' && $docLine === $detectedLine) {
+                $score += 8.0;
+            }
+
+            $period = (string) ($metadata['period'] ?? '');
+
+            if (preg_match('/(\d{4})-(\d{2})$/', $period, $match) === 1) {
+                $monthsAgo = (now()->year - (int) $match[1]) * 12 + (now()->month - (int) $match[2]);
+                $score += max(0, 6 - max(0, $monthsAgo)) * 0.5;
+            }
+
+            $score += (float) $document->credibility;
+
+            return ['document' => $document, 'score' => $score];
+        })
             ->filter(fn ($row) => $row['score'] > 0)
             ->sortByDesc('score')
-            ->take($topK)
-            ->map(fn ($row) => [
+            ->values();
+
+        $selected = [];
+        $perLine = [];
+
+        foreach ($scored as $row) {
+            $metadata = (array) $row['document']->metadata;
+            $key = $row['document']->source_type.'|'.($metadata['line'] ?? '-');
+
+            $perLine[$key] = ($perLine[$key] ?? 0) + 1;
+
+            if ($perLine[$key] > 2) {
+                continue;
+            }
+
+            $selected[] = [
                 'id' => $row['document']->id,
                 'source' => 'internal',
                 'source_type' => $row['document']->source_type,
@@ -130,9 +162,14 @@ class EngAiService
                 'snippet' => Str::limit((string) $row['document']->content, 600),
                 'credibility' => (float) $row['document']->credibility,
                 'score' => round($row['score'], 3),
-            ])
-            ->values()
-            ->all();
+            ];
+
+            if (count($selected) >= $topK) {
+                break;
+            }
+        }
+
+        return $selected;
     }
 
     protected function buildMessages(string $question, array $context, array $evidence): array

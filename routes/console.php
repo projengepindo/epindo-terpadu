@@ -44,3 +44,9 @@ Schedule::command('produksi:sync-supervisors')
     ->withoutOverlapping()
     ->runInBackground();
 // GENERATE PRODUCTION PLANNING: DISABLED TEMPORARY
+ 
+// Indeks knowledge base Engineering AI Agent (QCPC, loading, laporan harian) setiap hari 02:30 WIB. 
+Schedule::command('eng-ai:index --months=12 --prune') 
+    ->dailyAt('02:30') 
+    ->withoutOverlapping() 
+    ->runInBackground(); 
