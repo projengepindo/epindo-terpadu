@@ -3,6 +3,37 @@
 @section('title', "Laporan OPAC {$selectedYear} — {$scopeLabel} — EPINDO")
 
 @section('content')
+@php
+    $opacTab = request('tab') === 'ai' ? 'ai' : 'kpi';
+    $opacTabQuery = request()->except('tab');
+@endphp
+
+<div class="mb-3 flex items-center gap-1 border-b border-[#e3e6f0] no-print">
+    <a href="{{ route('opac.index', array_merge($opacTabQuery, ['tab' => 'kpi'])) }}"
+        class="px-3.5 py-2 rounded-t-lg text-xs font-extrabold border-b-2 flex items-center gap-1.5 transition {{ $opacTab === 'kpi' ? 'border-[#4e73df] text-[#4e73df] bg-white' : 'border-transparent text-slate-500 hover:text-[#4e73df]' }}">
+        <i data-lucide="table-2" class="w-3.5 h-3.5"></i> KPI OPAC
+    </a>
+    <a href="{{ route('opac.index', array_merge($opacTabQuery, ['tab' => 'ai'])) }}"
+        class="px-3.5 py-2 rounded-t-lg text-xs font-extrabold border-b-2 flex items-center gap-1.5 transition {{ $opacTab === 'ai' ? 'border-[#4e73df] text-[#4e73df] bg-white' : 'border-transparent text-slate-500 hover:text-[#4e73df]' }}">
+        <i data-lucide="bot" class="w-3.5 h-3.5"></i> Engineering AI
+    </a>
+</div>
+
+@if($opacTab === 'ai')
+    @include('partials.eng-ai-panel', [
+        'eaKey' => 'opac',
+        'eaTitle' => 'Engineering AI — OPAC '.$selectedYear,
+        'eaLine' => null,
+        'eaPeriod' => now()->format('Y-m'),
+        'eaScope' => 'OPAC '.$selectedYear.' · '.$scopeLabel,
+        'eaQuick' => [
+            'KPI OPAC mana yang paling berisiko tidak tercapai tahun ini?',
+            'Kenapa QCPC line tertentu turun dan apa akar penyebabnya?',
+            'Parameter proses apa yang paling sering out of spec bulan ini?',
+            'Rekomendasi perbaikan untuk NG loading dan defect berulang',
+        ],
+    ])
+@else
 <section class="space-y-4">
     {{-- Action Toolbar & Filter Bagian --}}
     <div class="epindo-card p-4 space-y-3 no-print">
@@ -295,6 +326,7 @@
             </form>
         </div>
     </div>
+@endif
 @endif
 @endsection
 

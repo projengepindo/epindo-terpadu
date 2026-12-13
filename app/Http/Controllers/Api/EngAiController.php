@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\EngAi\EngAiService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Throwable;
 
 class EngAiController extends Controller
@@ -20,7 +21,7 @@ class EngAiController extends Controller
 
     protected function currentUser(Request $request): User
     {
-        $user = $request->user();
+        $user = $request->user() ?? Auth::user();
 
         if (! $user) {
             abort(401, 'Autentikasi diperlukan.');

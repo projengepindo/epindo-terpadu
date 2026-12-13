@@ -4,6 +4,7 @@ use App\Http\Controllers\ActualController;
 use App\Http\Controllers\Api\KPITerpadu\AdminAIController;
 use App\Http\Controllers\Api\ApiController;
 use App\Http\Controllers\Api\EpiChatController;
+use App\Http\Controllers\Api\EngAiController;
 use App\Http\Controllers\Api\EpindoTableApiController;
 use App\Http\Controllers\ApprovalController;
 use App\Http\Controllers\AuthController;
@@ -357,6 +358,14 @@ Route::middleware('auth')->group(function () {
 
     // Panduan & SOP.
     Route::get('/panduan', [GuideController::class, 'index'])->name('guide.index');
+
+    // Engineering AI Agent (EAA) — dipakai tab UI di OPAC & Line Workspace.
+    Route::prefix('eng-ai')->name('eng-ai.')->group(function () {
+        Route::post('/ask', [EngAiController::class, 'ask'])->name('ask');
+        Route::get('/history', [EngAiController::class, 'history'])->name('history');
+        Route::post('/feedback', [EngAiController::class, 'feedback'])->name('feedback');
+        Route::get('/health', [EngAiController::class, 'health'])->name('health');
+    });
 
     // OPAC (Form 5.6-1D) & Sistem KPI OPAC.
     Route::prefix('opac')->name('opac.')->group(function () {

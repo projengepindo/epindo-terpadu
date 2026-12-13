@@ -2612,7 +2612,13 @@
                                         <td class="py-2 px-3 font-mono font-bold text-[#4e73df]">{{ $ord->nomor }}</td>
                                         <td class="py-2 px-3 font-mono">{{ $ord->tanggal_request?->format('d-m-Y') }}</td>
                                         <td class="py-2 px-3 font-semibold">{{ $ord->nama_alat ?: '-' }}</td>
-                                        <td class="py-2 px-3 font-mono">{{ $ord->downtime_hours }} Jam</td>
+                                        <td class="py-2 px-3 font-mono">
+                                            @if($ord->isStopDowntime())
+                                                <span class="text-rose-700 font-bold">{{ $ord->effectiveOeeDowntimeHours() }} Jam</span>
+                                            @else
+                                                <span class="text-slate-500">0 Jam <span class="text-[10px]">(Repair {{ $ord->effectiveRepairHours() }}j)</span></span>
+                                            @endif
+                                        </td>
                                         <td class="py-2 px-3"><span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[10px]">{{ $ord->status->value }}</span></td>
                                         <td class="py-2 px-3 text-right"><a href="{{ route('surat-perintaan-perbaikan.edit', $ord) }}" class="text-[#4e73df] font-bold hover:underline">Detail →</a></td>
                                     </tr>
@@ -3486,6 +3492,21 @@
                         </div>
                     </div>
                 </div>
+
+            @elseif($mod === 'eng-ai')
+                @include('partials.eng-ai-panel', [
+                    'eaKey' => 'line-'.$prof['code'],
+                    'eaTitle' => 'Engineering AI — Line '.$prof['display'],
+                    'eaLine' => $prof['code'],
+                    'eaPeriod' => sprintf('%04d-%02d', $ws['year'], $ws['month']),
+                    'eaScope' => $prof['display'].' · '.($monthsList[$ws['month']] ?? $ws['month']).' '.$ws['year'],
+                    'eaQuick' => [
+                        'Ringkas masalah QCPC terbesar di line '.$prof['display'].' bulan ini',
+                        'Parameter proses apa yang paling sering out of spec di '.$prof['display'].'?',
+                        'Kenapa NG loading line '.$prof['display'].' meningkat?',
+                        'Rekomendasi perbaikan defect white rust untuk '.$prof['display'],
+                    ],
+                ])
 
             @else
                 {{-- laporan, forecast-planning, history-forecast --}}

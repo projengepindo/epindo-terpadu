@@ -77,9 +77,9 @@ Route::prefix('v1/eng-ai')->name('api.v1.eng-ai.')->group(function () {
     Route::get('/openapi.json', [\App\Http\Controllers\Api\EngAiController::class, 'openApiSpec'])->name('openapi'); 
     Route::get('/context', [\App\Http\Controllers\Api\EngAiController::class, 'context'])->name('context'); 
  
-    Route::middleware(AllowSessionOrApiKey::class)->group(function () { 
-        Route::post('/ask', [\App\Http\Controllers\Api\EngAiController::class, 'ask'])->name('ask'); 
-        Route::get('/history', [\App\Http\Controllers\Api\EngAiController::class, 'history'])->name('history'); 
-        Route::post('/feedback', [\App\Http\Controllers\Api\EngAiController::class, 'feedback'])->name('feedback'); 
-    }); 
+    Route::middleware(\App\Http\Middleware\EngAiAuthenticate::class)->group(function () {
+        Route::post('/ask', [\App\Http\Controllers\Api\EngAiController::class, 'ask'])->name('ask');
+        Route::get('/history', [\App\Http\Controllers\Api\EngAiController::class, 'history'])->name('history');
+        Route::post('/feedback', [\App\Http\Controllers\Api\EngAiController::class, 'feedback'])->name('feedback');
+    });
 }); 

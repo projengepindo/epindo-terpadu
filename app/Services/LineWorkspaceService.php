@@ -99,6 +99,7 @@ class LineWorkspaceService
      */
     public const SIDEBAR_MODULES = [
         ['key' => 'overview', 'label' => 'Ringkasan Line', 'icon' => 'layout-dashboard', 'group' => 'Utama'],
+        ['key' => 'eng-ai', 'label' => 'Engineering AI', 'icon' => 'bot', 'group' => 'Engineering'],
         ['key' => 'chemical', 'label' => 'Chemical', 'icon' => 'flask-conical', 'group' => 'Proses & Lab'],
         ['key' => 'lab', 'label' => 'Lab', 'icon' => 'microscope', 'group' => 'Proses & Lab'],
         ['key' => 'loading', 'label' => 'Loading', 'icon' => 'package-plus', 'group' => 'Produksi'],
@@ -361,41 +362,8 @@ class LineWorkspaceService
             }
         }
 
-        // Jika tidak ada data real, generate dummy data agar tampilan muncul
         if (empty($realItems)) {
-            $dummyShifts = ['Shift 1', 'Shift 2', 'Shift 3'];
-            $dummyParts = [
-                ['nama_part' => 'KRK-2045', 'warna' => 'Merah', 'id_hanger' => 'HGR-001', 'no_lot' => 'LOT-20261101-A', 'qty_pcs' => 120, 'luas_dm' => 45.5, 'ok_pcs' => 115, 'ng_pcs' => 5, 'ok_dm' => 43.5, 'ng_dm' => 2.0],
-                ['nama_part' => 'KRK-2045', 'warna' => 'Merah', 'id_hanger' => 'HGR-002', 'no_lot' => 'LOT-20261101-B', 'qty_pcs' => 95, 'luas_dm' => 38.2, 'ok_pcs' => 90, 'ng_pcs' => 5, 'ok_dm' => 36.0, 'ng_dm' => 2.2],
-                ['nama_part' => 'KRK-2045', 'warna' => 'Biru', 'id_hanger' => 'HGR-003', 'no_lot' => 'LOT-20261101-C', 'qty_pcs' => 150, 'luas_dm' => 52.0, 'ok_pcs' => 145, 'ng_pcs' => 5, 'ok_dm' => 50.0, 'ng_dm' => 2.0],
-                ['nama_part' => 'PLT-1080', 'warna' => 'Hitam', 'id_hanger' => 'HGR-004', 'no_lot' => 'LOT-20261101-D', 'qty_pcs' => 80, 'luas_dm' => 30.0, 'ok_pcs' => 75, 'ng_pcs' => 5, 'ok_dm' => 28.0, 'ng_dm' => 2.0],
-                ['nama_part' => 'PLT-1080', 'warna' => 'Hitam', 'id_hanger' => 'HGR-005', 'no_lot' => 'LOT-20261101-E', 'qty_pcs' => 110, 'luas_dm' => 41.0, 'ok_pcs' => 108, 'ng_pcs' => 2, 'ok_dm' => 40.0, 'ng_dm' => 1.0],
-                ['nama_part' => 'ZINC-500', 'warna' => 'Kuning', 'id_hanger' => 'HGR-006', 'no_lot' => 'LOT-20261101-F', 'qty_pcs' => 200, 'luas_dm' => 68.0, 'ok_pcs' => 195, 'ng_pcs' => 5, 'ok_dm' => 66.0, 'ng_dm' => 2.0],
-            ];
-            $shiftIdx = 0;
-            foreach ($dummyParts as $dp) {
-                $shiftCode = $dummyShifts[$shiftIdx % count($dummyShifts)];
-                $shiftIdx++;
-                $realItems[] = [
-                    'shift_code' => $shiftCode,
-                    'shift_date' => date('d-m-Y'),
-                    'shift_time' => $shiftCode === 'Shift 1' ? '06:00 - 14:00' : ($shiftCode === 'Shift 2' ? '14:00 - 22:00' : '22:00 - 06:00'),
-                    'id_hanger' => $dp['id_hanger'],
-                    'no_lot' => $dp['no_lot'],
-                    'nama_part' => $dp['nama_part'],
-                    'warna' => $dp['warna'],
-                    'cus_code' => 'EPINDO-001',
-                    'waktu_input_loading' => date('Y-m-d H:i:s'),
-                    'jam_inspeksi' => $shiftCode === 'Shift 1' ? '13:30' : ($shiftCode === 'Shift 2' ? '21:30' : '05:30'),
-                    'qty_pcs' => $dp['qty_pcs'],
-                    'luas_dm' => $dp['luas_dm'],
-                    'ok_pcs' => $dp['ok_pcs'],
-                    'ng_pcs' => $dp['ng_pcs'],
-                    'ok_dm' => $dp['ok_dm'],
-                    'ng_dm' => $dp['ng_dm'],
-                    'status' => 'Selesai Diinspeksi',
-                ];
-            }
+            return [];
         }
 
         // Kelompokkan 1: berdasarkan Shift + Tanggal
@@ -543,7 +511,7 @@ class LineWorkspaceService
                     ];
                 })
                 ->all();
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return [];
         }
     }
@@ -677,7 +645,7 @@ class LineWorkspaceService
                             $std[$d] = round($std[$d] + $v, 2);
                         }
                     }
-                } catch (\Throwable) {
+                } catch (Throwable) {
                 }
 
                 $rutin = $sumByDay('usage_chemical');
@@ -694,7 +662,7 @@ class LineWorkspaceService
                     $extra[$d] = $anaExtra[$d];
                 }
             }
-        } catch (\Throwable) {
+        } catch (Throwable) {
             // keep empty arrays
         }
 
@@ -868,7 +836,7 @@ class LineWorkspaceService
                     'suggestions' => $suggestions,
                 ],
             ];
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return ['sessions' => [], 'detail' => null, 'summary' => [], 'analysis' => ['suggestions' => []]];
         }
     }
@@ -909,7 +877,7 @@ class LineWorkspaceService
 
                         return $r;
                     });
-            } catch (\Throwable) {
+            } catch (Throwable) {
                 $stdRows = collect();
             }
 
@@ -1084,7 +1052,7 @@ class LineWorkspaceService
                     'suggestions' => $suggestions,
                 ],
             ];
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return ['days' => Carbon::create($year, $month, 1)->daysInMonth, 'standar' => [], 'aktual' => [], 'ekstra' => [], 'mtc' => [], 'mtc_detail' => [], 'summary' => [], 'kuras_schedule' => [], 'analysis' => ['suggestions' => []]];
         }
     }
@@ -1115,7 +1083,7 @@ class LineWorkspaceService
                     'catatan' => $r->catatan,
                 ])
                 ->all();
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return [];
         }
     }
@@ -1288,7 +1256,7 @@ class LineWorkspaceService
                     'overtime_vs_sched' => $overtimeVsSched,
                 ],
             ];
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return null;
         }
     }
@@ -1329,7 +1297,7 @@ class LineWorkspaceService
                     'jenis' => (string) ($r->jenis_part ?: '-'),
                     'pic' => (string) ($r->pic ?: '-'),
                 ])->all();
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return [];
         }
     }
@@ -1401,7 +1369,7 @@ class LineWorkspaceService
                 ])->all();
 
             return ['ada' => $ada, 'belum' => $belum];
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return ['ada' => [], 'belum' => []];
         }
     }
@@ -1435,7 +1403,7 @@ class LineWorkspaceService
                     'penyebab' => $r->penyebab ?: '-',
                     'keterangan' => $r->keterangan ?: '-',
                 ])->all();
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return [];
         }
     }
@@ -1489,7 +1457,7 @@ class LineWorkspaceService
                     'pic' => (string) ($r->pic ?: '-'),
                 ])
                 ->all();
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return [];
         }
     }
@@ -1546,7 +1514,7 @@ class LineWorkspaceService
                         'line_code' => $lineCode,
                     ];
                 }
-            } catch (\Throwable) {
+            } catch (Throwable) {
                 $rows = [];
             }
         } else {
@@ -1793,7 +1761,7 @@ class LineWorkspaceService
                     'standar' => (string) ($r->standar ?: '-'),
                 ])
                 ->all();
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return [];
         }
     }

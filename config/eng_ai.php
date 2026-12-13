@@ -36,6 +36,9 @@ return [
         'url' => env('ENG_AI_OLLAMA_URL', 'http://127.0.0.1:11434'),
     ],
 
+    // User sistem untuk klien API (X-API-Key) agar query dan feedback tercatat.
+    'system_user_id' => (int) env('ENG_AI_SYSTEM_USER_ID', 0),
+
     'session' => [
         'max_history' => (int) env('ENG_AI_MAX_HISTORY', 12),
         'ttl_minutes' => (int) env('ENG_AI_SESSION_TTL', 240),
