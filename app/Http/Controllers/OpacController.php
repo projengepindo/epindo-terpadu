@@ -149,6 +149,10 @@ class OpacController extends Controller
 
         $validated = $request->validate([
             'year' => ['required', 'integer', 'min:2024', 'max:2035'],
+            'data_source' => ['nullable', 'in:erp,manual'],
+            'division_id' => ['nullable', 'integer', 'exists:divisions,id'],
+            'department_id' => ['nullable', 'integer', 'exists:departments,id'],
+            'production_line_id' => ['nullable', 'integer', 'exists:production_lines,id'],
             'weights' => ['sometimes', 'array'],
             'weights.*' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'actuals' => ['required', 'array'],
@@ -158,10 +162,12 @@ class OpacController extends Controller
 
         $year = (int) $validated['year'];
         $userId = $request->user()?->id;
+        // Prioritas ERP: sumber default 'erp' kecuali user memilih manual.
+        $source = ($validated['data_source'] ?? 'erp') === 'manual' ? 'manual' : 'erp';
         $saved = 0;
         $weightsUpdated = 0;
 
-        DB::transaction(function () use ($validated, $year, $userId, &$saved, &$weightsUpdated) {
+        DB::transaction(function () use ($validated, $year, $userId, $source, &$saved, &$weightsUpdated) {
             foreach (($validated['weights'] ?? []) as $kpiId => $wVal) {
                 if ($wVal === null || $wVal === '') {
                     continue;
@@ -182,37 +188,96 @@ class OpacController extends Controller
                 $periods[$m] = KpiPeriod::forDate($year, $m);
             }
 
-            foreach ($validated['actuals'] as $kpiId => $monthsData) {
-                $kpi = Kpi::find($kpiId);
-                if (! $kpi) {
-                    continue;
+            if ($source === 'erp') {
+                // Tarik nilai ERP untuk seluruh KPI dalam scope terpilih;
+                // sel tanpa data ERP diisi dari angka manual yang diketik.
+                $report = $this->reportService->build(
+                    $year,
+                    $validated['division_id'] ?? null,
+                    $validated['department_id'] ?? null,
+                    $validated['production_line_id'] ?? null,
+                );
+
+                foreach ($report['rows'] as $row) {
+                    $kpi = $row['kpi'];
+                    $posted = $validated['actuals'][$kpi->id] ?? [];
+
+                    foreach ($row['months'] as $m => $cell) {
+                        $erpVal = $cell['erp_actual'] ?? null;
+
+                        if ($erpVal !== null) {
+                            KpiActual::updateOrCreate(
+                                ['kpi_id' => $kpi->id, 'kpi_period_id' => $periods[$m]->id],
+                                [
+                                    'actual_value' => (float) $erpVal,
+                                    'source' => 'erp',
+                                    'status' => 'approved',
+                                    'submitted_by' => $userId,
+                                    'submitted_at' => now(),
+                                    'reviewed_by' => $userId,
+                                    'reviewed_at' => now(),
+                                    'note' => 'Sinkron ERP OPAC',
+                                ]
+                            );
+                            $saved++;
+
+                            continue;
+                        }
+
+                        $raw = $posted[(string) $m] ?? null;
+                        if ($raw === null || $raw === '') {
+                            continue;
+                        }
+                        KpiActual::updateOrCreate(
+                            ['kpi_id' => $kpi->id, 'kpi_period_id' => $periods[$m]->id],
+                            [
+                                'actual_value' => (float) str_replace(',', '.', (string) $raw),
+                                'source' => 'manual',
+                                'status' => 'approved',
+                                'submitted_by' => $userId,
+                                'submitted_at' => now(),
+                                'reviewed_by' => $userId,
+                                'reviewed_at' => now(),
+                                'note' => 'Input kontrol OPAC',
+                            ]
+                        );
+                        $saved++;
+                    }
                 }
-                foreach ($monthsData as $month => $val) {
-                    $m = (int) $month;
-                    if ($m < 1 || $m > 12 || $val === null || $val === '') {
+            } else {
+                foreach ($validated['actuals'] as $kpiId => $monthsData) {
+                    $kpi = Kpi::find($kpiId);
+                    if (! $kpi) {
                         continue;
                     }
-                    KpiActual::updateOrCreate(
-                        ['kpi_id' => $kpi->id, 'kpi_period_id' => $periods[$m]->id],
-                        [
-                            'actual_value' => (float) $val,
-                            'source' => 'manual',
-                            'status' => 'approved',
-                            'submitted_by' => $userId,
-                            'submitted_at' => now(),
-                            'reviewed_by' => $userId,
-                            'reviewed_at' => now(),
-                            'note' => 'Input kontrol OPAC',
-                        ]
-                    );
-                    $saved++;
+                    foreach ($monthsData as $month => $val) {
+                        $m = (int) $month;
+                        if ($m < 1 || $m > 12 || $val === null || $val === '') {
+                            continue;
+                        }
+                        KpiActual::updateOrCreate(
+                            ['kpi_id' => $kpi->id, 'kpi_period_id' => $periods[$m]->id],
+                            [
+                                'actual_value' => (float) $val,
+                                'source' => 'manual',
+                                'status' => 'approved',
+                                'submitted_by' => $userId,
+                                'submitted_at' => now(),
+                                'reviewed_by' => $userId,
+                                'reviewed_at' => now(),
+                                'note' => 'Input kontrol OPAC',
+                            ]
+                        );
+                        $saved++;
+                    }
                 }
             }
         });
 
-        $this->audit->record("Simpan kontrol OPAC {$year} ({$saved} sel aktual, {$weightsUpdated} bobot)");
+        $labelSource = $source === 'erp' ? 'ERP (prioritas)' : 'Manual';
+        $this->audit->record("Simpan kontrol OPAC {$year} sumber {$labelSource} ({$saved} sel aktual, {$weightsUpdated} bobot)");
 
-        return back()->with('success', "Data OPAC tahun {$year} berhasil disimpan ({$weightsUpdated} bobot, {$saved} sel pencapaian diperbarui).");
+        return back()->with('success', "Data OPAC tahun {$year} tersimpan via {$labelSource} ({$weightsUpdated} bobot, {$saved} sel diperbarui).");
     }
 
     public function downloadTemplate(Request $request): StreamedResponse

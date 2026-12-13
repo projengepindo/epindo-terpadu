@@ -80,12 +80,12 @@ class OpacReportService
                 $tVal = $p ? $tByP->get($p->id)?->target_value : null;
                 $targetNum = $tVal !== null ? (float) $tVal : ($kpi->default_target !== null ? (float) $kpi->default_target : null);
 
-                // Prioritas: data ERP otomatis untuk KPI ERP (atau KpiActual jika sudah diisi/diupload manual)
+                // Prioritas: data ERP dulu, baru manual sebagai fallback
                 $erpVal = $this->resolveErpMonthValue($kpi, $m, $erpIndex);
                 $manualVal = $p ? $aByP->get($p->id)?->actual_value : null;
 
-                $actualNum = $manualVal !== null ? (float) $manualVal : $erpVal;
-                $fromErp = $manualVal === null && $erpVal !== null;
+                $actualNum = $erpVal !== null ? (float) $erpVal : ($manualVal !== null ? (float) $manualVal : null);
+                $fromErp = $erpVal !== null;
                 if ($fromErp) {
                     $hasErpHit = true;
                 }
@@ -123,7 +123,13 @@ class OpacReportService
                 : (count($prevVals) ? round(array_sum($prevVals) / count($prevVals), 2) : null);
             $currAvg = count($actualVals) ? round(array_sum($actualVals) / count($actualVals), 2) : null;
 
-            $isErp = $kpi->data_source === 'erp' || $hasErpHit;
+            $uCode = strtoupper($kpi->code);
+            if (str_starts_with($uCode, 'PRD-') || str_starts_with($uCode, 'NG-')) {
+                $prevAvg = $prevAvg !== null ? round($prevAvg, 0) : null;
+                $currAvg = $currAvg !== null ? round($currAvg, 0) : null;
+            }
+
+            $isErp = strtolower((string) $kpi->data_source) === 'erp' || $hasErpHit;
 
             return [
                 'kpi' => $kpi,
@@ -212,16 +218,21 @@ class OpacReportService
             if (str_starts_with($code, 'PRD-')) {
                 $v = $lineMetric?->realisasi_dmh;
                 if ($v !== null && (float) $v > 0) {
-                    return round((float) $v, 2);
+                    return round((float) $v, 0);
                 }
                 $ov = $idx['prodByLineMonth'][$lineCode][(string) $month] ?? null;
 
-                return $ov !== null ? (float) $ov : null;
+                return $ov !== null ? round((float) $ov, 0) : null;
             }
             if (str_starts_with($code, 'NG-')) {
                 $ov = $idx['ngByLineMonth'][$lineCode][(string) $month] ?? null;
+                if ($ov === null) {
+                    return null;
+                }
 
-                return $ov !== null ? (float) $ov : null;
+                return strtolower((string) $kpi->unit) === 'ppm'
+                    ? round((float) $ov * 10000, 0)
+                    : (float) $ov;
             }
             if (str_starts_with($code, 'QCPC-')) {
                 return $lineMetric?->qcpc_overall_pct !== null ? round((float) $lineMetric->qcpc_overall_pct, 2) : null;

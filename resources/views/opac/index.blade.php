@@ -116,6 +116,21 @@
             <form method="POST" action="{{ route('opac.actuals.save') }}" class="space-y-3">
                 @csrf
                 <input type="hidden" name="year" value="{{ $selectedYear }}">
+                <input type="hidden" name="division_id" value="{{ $selectedDivisionId }}">
+                <input type="hidden" name="department_id" value="{{ $selectedDepartmentId }}">
+                <input type="hidden" name="production_line_id" value="{{ $selectedLineId }}">
+
+                <div class="flex flex-wrap items-center gap-4 bg-[#f8f9fc] border border-[#e3e6f0] rounded-lg px-3 py-2">
+                    <span class="text-xs font-bold text-slate-700">Sumber Data Pencapaian:</span>
+                    <label class="flex items-center gap-1.5 text-xs font-semibold text-blue-800 cursor-pointer">
+                        <input type="radio" name="data_source" value="erp" checked class="accent-[#4e73df]">
+                        ERP (prioritas — tarik otomatis dari server induk)
+                    </label>
+                    <label class="flex items-center gap-1.5 text-xs font-semibold text-amber-800 cursor-pointer">
+                        <input type="radio" name="data_source" value="manual" class="accent-amber-600">
+                        Manual (gunakan angka yang diketik)
+                    </label>
+                </div>
                 <div class="overflow-x-auto border border-[#e3e6f0] rounded-lg">
                     <table class="w-full border-collapse text-[11px]">
                         <thead>
