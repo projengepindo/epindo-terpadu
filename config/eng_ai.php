@@ -126,4 +126,11 @@ return [
             ],
         ],
     ],
+
+    'cache' => [
+        'enabled' => (bool) env('ENG_AI_CACHE_ENABLED', true),
+        'ttl' => (int) env('ENG_AI_CACHE_TTL', 3600),
+        'prefix' => env('ENG_AI_CACHE_PREFIX', 'eng_ai_'),
+    ],
+
 ];

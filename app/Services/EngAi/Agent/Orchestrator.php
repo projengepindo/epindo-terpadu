@@ -9,6 +9,7 @@ use App\Services\EngAi\DeepSeekClient;
 use App\Services\EngAi\EngAiService;
 use Generator;
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -80,6 +81,30 @@ class Orchestrator
 
             $result['intent'] = $plan->intent;
             $result['plan'] = $plan->toArray();
+
+            // Check cache first
+            $cacheEnabled = (bool) config('eng_ai.cache.enabled', true);
+            $cacheKey = null;
+            $cachedResult = null;
+
+            if ($cacheEnabled) {
+                $cacheKey = $this->buildCacheKey($question, $plan->context);
+                $cachedResult = Cache::get($cacheKey);
+                if ($cachedResult !== null) {
+                    $result = array_merge($result, $cachedResult);
+                    $result['ok'] = true;
+                    $result['cached'] = true;
+                    $result['cache_key'] = $cacheKey;
+
+                    // Restore config
+                    Config::set(
+                        'eng_ai.retrieval.driver',
+                        config('eng_ai.retrieval.driver', 'auto')
+                    );
+
+                    return $result;
+                }
+            }
 
             // 2. Retrieval via EngAiService (dengan driver dari plan)
             Config::set(
@@ -159,6 +184,28 @@ class Orchestrator
             $result['confidence'] = $validation['score'];
             $result['ok'] = true;
 
+            // Store in cache
+            if ($cacheEnabled && $cacheKey !== null) {
+                $cacheData = [
+                    'ok' => $result['ok'],
+                    'query_id' => $result['query_id'],
+                    'session_id' => $result['session_id'],
+                    'intent' => $result['intent'],
+                    'plan' => $result['plan'],
+                    'answer' => $result['answer'],
+                    'confidence' => $result['confidence'],
+                    'evidence' => $result['evidence'],
+                    'citations' => $result['citations'],
+                    'tool_results' => $result['tool_results'],
+                    'validation' => $result['validation'],
+                    'usage' => $result['usage'],
+                    'error' => null,
+                ];
+                Cache::put($cacheKey, $cacheData, (int) config('eng_ai.cache.ttl', 3600));
+                $result['cache_key'] = $cacheKey;
+                $result['cached'] = false;
+            }
+
             // Restore config
             Config::set(
                 'eng_ai.retrieval.driver',
@@ -202,6 +249,18 @@ class Orchestrator
         }
 
         return min(1.0, $score);
+    }
+
+    /**
+     * Build cache key from question and context.
+     */
+    protected function buildCacheKey(string $question, array $context): string
+    {
+        $prefix = (string) config('eng_ai.cache.prefix', 'eng_ai_');
+        $contextKey = md5(json_encode($context));
+        $questionKey = md5($question);
+
+        return $prefix.$questionKey.'_'.$contextKey;
     }
 
     /**
