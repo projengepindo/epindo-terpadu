@@ -7,6 +7,7 @@ use App\Models\EngAiFeedback;
 use App\Models\EngAiQuery;
 use App\Models\EngAiSession;
 use App\Models\User;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -21,6 +22,11 @@ class EngAiService
             'chat_model' => config('eng_ai.deepseek.chat_model'),
             'reasoner_model' => config('eng_ai.deepseek.reasoner_model'),
             'vector_store' => config('eng_ai.retrieval.chroma.url'),
+            'vector_driver' => config('eng_ai.retrieval.driver'),
+            'chroma_available' => app(ChromaClient::class)->isAvailable(),
+            'ollama_available' => app(OllamaEmbeddingClient::class)->isAvailable(),
+            'indexed_documents' => EngAiDocument::query()->count(),
+            'embedded_documents' => EngAiDocument::query()->whereNotNull('metadata->embedded_at')->count(),
             'graph_store' => config('eng_ai.retrieval.neo4j.url'),
             'embedding' => config('eng_ai.embedding.model'),
         ];
@@ -81,6 +87,108 @@ class EngAiService
     }
 
     public function retrieve(string $question, array $context = []): array
+    {
+        $topK = max(1, (int) config('eng_ai.retrieval.top_k', 6));
+        $driver = (string) config('eng_ai.retrieval.driver', 'auto');
+
+        if ($driver === 'keyword') {
+            return $this->keywordRetrieve($question, $context);
+        }
+
+        $vector = [];
+
+        try {
+            $vector = $this->vectorRetrieve($question, $context, $topK);
+        } catch (Throwable $e) {
+            Log::warning('EngAi vector retrieval gagal', ['error' => $e->getMessage()]);
+        }
+
+        if ($driver === 'vector') {
+            return $vector;
+        }
+
+        $keyword = $this->keywordRetrieve($question, $context);
+
+        return $this->fuse($vector, $keyword, $topK);
+    }
+
+    /**
+     * Gabungkan hasil vektor (Chroma) dan keyword dengan Reciprocal Rank Fusion.
+     *
+     * @param  array<int, array<string, mixed>>  $vector
+     * @param  array<int, array<string, mixed>>  $keyword
+     * @return array<int, array<string, mixed>>
+     */
+    protected function fuse(array $vector, array $keyword, int $topK): array
+    {
+        if ($vector === []) {
+            return array_slice($keyword, 0, $topK);
+        }
+
+        if ($keyword === []) {
+            return array_slice($vector, 0, $topK);
+        }
+
+        $merged = [];
+
+        foreach ([$vector, $keyword] as $channel => $rows) {
+            foreach ($rows as $rank => $row) {
+                $key = (string) ($row['id'] ?? $row['title'] ?? '');
+                $row['channels'] = array_values(array_unique(array_merge($merged[$key]['channels'] ?? [], [$channel === 0 ? 'vector' : 'keyword'])));
+                $row['fused'] = round(($merged[$key]['fused'] ?? 0) + 1 / (61 + $rank), 6);
+                $merged[$key] = $row;
+            }
+        }
+
+        return collect($merged)
+            ->sortByDesc('fused')
+            ->take($topK)
+            ->map(fn ($row) => array_merge($row, ['score' => round($row['fused'] * 61, 3)]))
+            ->values()
+            ->all();
+    }
+
+    protected function vectorRetrieve(string $question, array $context, int $topK): array
+    {
+        $embedder = app(OllamaEmbeddingClient::class);
+        $client = app(ChromaClient::class);
+
+        if (! $client->isAvailable() || ! $embedder->isAvailable()) {
+            return [];
+        }
+
+        $embedding = $embedder->embed($question);
+
+        $line = Str::upper((string) ($context['line'] ?? ''));
+
+        if ($line === '') {
+            foreach (['PZ6', 'PN1', 'PBR', 'PHC', 'PEN', 'PZIR'] as $code) {
+                if (preg_match('/\b'.$code.'\b/i', $question) === 1) {
+                    $line = $code;
+                    break;
+                }
+            }
+        }
+
+        $rows = $client->query($embedding, $topK, $line !== '' ? ['line' => $line] : null);
+
+        return collect($rows)->map(function ($row) {
+            $metadata = (array) ($row['metadata'] ?? []);
+
+            return [
+                'id' => $row['id'],
+                'source' => 'internal',
+                'source_type' => (string) ($metadata['source_type'] ?? 'internal'),
+                'title' => (string) ($metadata['title'] ?? ''),
+                'snippet' => Str::limit((string) ($row['document'] ?? ''), 600),
+                'credibility' => (float) ($metadata['credibility'] ?? 0.5),
+                'score' => isset($row['distance']) ? round(max(0, 1 - (float) $row['distance']), 3) : 0.0,
+                'vector' => true,
+            ];
+        })->values()->all();
+    }
+
+    protected function keywordRetrieve(string $question, array $context = []): array
     {
         $topK = max(1, (int) config('eng_ai.retrieval.top_k', 6));
 

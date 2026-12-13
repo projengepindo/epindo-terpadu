@@ -25,15 +25,24 @@ services:
       - neo4j_data:/data 
     restart: unless-stopped 
  
-  ollama: 
-    image: ollama/ollama:latest 
-    container_name: epindo-ollama 
-    ports: 
-      - target: 11434 
-        published: 11434 
-    volumes: 
-      - ollama_data:/root/.ollama 
-    restart: unless-stopped 
+  ollama:
+    image: ollama/ollama:latest
+    container_name: epindo-ollama
+    ports:
+      - target: 11434
+        published: 11434
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+
+  # Tarik model embedding sekali saat stack pertama kali dinyalakan.
+  ollama-init:
+    image: ollama/ollama:latest
+    container_name: epindo-ollama-init
+    depends_on:
+      - ollama
+    entrypoint: ["/bin/sh", "-c", "sleep 8; OLLAMA_HOST=http://ollama:11434 ollama pull bge-m3"]
+    restart: "no"
  
   langfuse-db: 
     image: postgres:16-alpine 

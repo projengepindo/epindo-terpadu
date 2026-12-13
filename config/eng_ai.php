@@ -14,6 +14,7 @@ return [
     ],
 
     'retrieval' => [
+        'driver' => env('ENG_AI_RETRIEVAL_DRIVER', 'auto'),
         'top_k' => (int) env('ENG_AI_TOP_K', 6),
         'min_credibility' => (float) env('ENG_AI_MIN_CREDIBILITY', 0.40),
         'chroma' => [
@@ -29,8 +30,9 @@ return [
     ],
 
     'embedding' => [
+        'timeout' => (int) env('ENG_AI_EMBEDDING_TIMEOUT', 120),
         'driver' => env('ENG_AI_EMBEDDING_DRIVER', 'ollama'),
-        'model' => env('ENG_AI_EMBEDDING_MODEL', 'bge-large-en-v1.5'),
+        'model' => env('ENG_AI_EMBEDDING_MODEL', 'bge-m3'),
         'url' => env('ENG_AI_OLLAMA_URL', 'http://127.0.0.1:11434'),
     ],
 

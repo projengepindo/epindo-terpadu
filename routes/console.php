@@ -45,8 +45,14 @@ Schedule::command('produksi:sync-supervisors')
     ->runInBackground();
 // GENERATE PRODUCTION PLANNING: DISABLED TEMPORARY
  
-// Indeks knowledge base Engineering AI Agent (QCPC, loading, laporan harian) setiap hari 02:30 WIB. 
-Schedule::command('eng-ai:index --months=12 --prune') 
-    ->dailyAt('02:30') 
-    ->withoutOverlapping() 
-    ->runInBackground(); 
+// Indeks knowledge base Engineering AI Agent (QCPC, loading, laporan harian) setiap hari 02:30 WIB.
+Schedule::command('eng-ai:index --months=12 --prune')
+    ->dailyAt('02:30')
+    ->withoutOverlapping()
+    ->runInBackground();
+
+// Sinkronkan dokumen baru ke Chroma (embedding Ollama) setiap hari 02:45 WIB.
+Schedule::command('eng-ai:index --months=12 --embed')
+    ->dailyAt('02:45')
+    ->withoutOverlapping()
+    ->runInBackground();
