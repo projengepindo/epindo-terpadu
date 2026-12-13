@@ -358,7 +358,7 @@ class EngAiService
         return $selected;
     }
 
-    protected function buildMessages(string $question, array $context, array $evidence, string $graphContext = ''): array
+    public function buildMessages(string $question, array $context, array $evidence, string $graphContext = ''): array
     {
         $rules = [
             'Anda adalah Engineering AI Agent (EAA) EPINDO, ahli metal finishing (elektroplating nikel, krom, seng, tembaga, emas) dan problem solving manufaktur.',
@@ -421,7 +421,7 @@ class EngAiService
         return 'general';
     }
 
-    protected function resolveSession(User $user, array $context, ?int $sessionId): EngAiSession
+    public function resolveSession(User $user, array $context, ?int $sessionId): EngAiSession
     {
         if ($sessionId) {
             $existing = EngAiSession::query()

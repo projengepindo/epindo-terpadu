@@ -363,6 +363,7 @@ Route::middleware('auth')->group(function () {
     Route::prefix('eng-ai')->name('eng-ai.')->group(function () {
         Route::post('/ask', [EngAiController::class, 'ask'])->name('ask');
         Route::post('/ask-agent', [EngAiController::class, 'askAgent'])->name('ask.agent');
+        Route::post('/ask-agent-stream', [EngAiController::class, 'askAgentStream'])->name('ask.agent.stream');
         Route::get('/history', [EngAiController::class, 'history'])->name('history');
         Route::post('/feedback', [EngAiController::class, 'feedback'])->name('feedback');
         Route::get('/health', [EngAiController::class, 'health'])->name('health');

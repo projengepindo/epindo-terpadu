@@ -82,6 +82,7 @@ Route::prefix('v1/eng-ai')->name('api.v1.eng-ai.')->group(function () {
     Route::middleware(EngAiAuthenticate::class)->group(function () {
         Route::post('/ask', [EngAiController::class, 'ask'])->name('ask');
         Route::post('/ask-agent', [EngAiController::class, 'askAgent'])->name('ask.agent');
+        Route::post('/ask-agent-stream', [EngAiController::class, 'askAgentStream'])->name('ask.agent.stream');
         Route::get('/history', [EngAiController::class, 'history'])->name('history');
         Route::post('/feedback', [EngAiController::class, 'feedback'])->name('feedback');
     });

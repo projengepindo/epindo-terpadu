@@ -108,6 +108,40 @@ class EngAiController extends Controller
         }
     }
 
+    public function askAgentStream(Request $request)
+    {
+        $validated = $request->validate([
+            'question' => ['required', 'string', 'min:8', 'max:4000'],
+            'session_id' => ['nullable', 'integer'],
+            'context' => ['nullable', 'array'],
+            'context.line' => ['nullable', 'string', 'max:20'],
+            'context.process' => ['nullable', 'string', 'max:50'],
+            'context.parameter' => ['nullable', 'string', 'max:80'],
+            'context.period' => ['nullable', 'string', 'max:20'],
+            'context.deep_reasoning' => ['nullable', 'boolean'],
+        ]);
+
+        $user = $this->currentUser($request);
+        $question = $validated['question'];
+        $context = $validated['context'] ?? [];
+        $sessionId = isset($validated['session_id']) ? (int) $validated['session_id'] : null;
+
+        return response()->stream(function () use ($user, $question, $context, $sessionId) {
+            $orchestrator = $this->orchestrator;
+
+            foreach ($orchestrator->runStream($user, $question, $context, $sessionId) as $chunk) {
+                echo 'data: '.json_encode($chunk, JSON_UNESCAPED_UNICODE)."\n\n";
+                @ob_flush();
+                @flush();
+            }
+        }, 200, [
+            'Content-Type' => 'text/event-stream',
+            'Cache-Control' => 'no-cache',
+            'X-Accel-Buffering' => 'no',
+            'Connection' => 'keep-alive',
+        ]);
+    }
+
     public function context(Request $request): JsonResponse
     {
         $validated = $request->validate([

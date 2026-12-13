@@ -2,9 +2,13 @@
 
 namespace App\Services\EngAi\Agent;
 
+use App\Models\EngAiQuery;
 use App\Models\EngAiSession;
 use App\Models\User;
+use App\Services\EngAi\DeepSeekClient;
 use App\Services\EngAi\EngAiService;
+use Generator;
+use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -198,6 +202,265 @@ class Orchestrator
         }
 
         return min(1.0, $score);
+    }
+
+    /**
+     * Streaming version of run() - yields chunks as they arrive from DeepSeek.
+     *
+     * @param  array{intent?: string, line?: string, process?: string,
+     *   parameter?: string, period?: string, deep_reasoning?: bool}  $context
+     * @return Generator<int, array{chunk: string, accumulated: string, done: bool, citations: array, tool_results: array, evidence: array, query_id: int|null, session_id: int|null, intent: string, plan: array, validation: array|null, usage: array|null, error: string|null}>
+     */
+    public function runStream(User $user, string $question, array $context = [], ?int $sessionId = null): Generator
+    {
+        $plan = null;
+        $evidence = [];
+        $toolResults = [];
+        $citations = [];
+        $citationText = '';
+        $queryId = null;
+        $sessionIdResult = null;
+        $intent = 'general';
+        $planArray = [];
+        $usage = null;
+        $error = null;
+
+        try {
+            // 1. Planning
+            $contextWithIntent = array_merge(['intent' => $this->detectIntent($question)], $context);
+            $plan = $this->planner->plan($question, $contextWithIntent);
+
+            $intent = $plan->intent;
+            $planArray = $plan->toArray();
+
+            yield [
+                'chunk' => '',
+                'accumulated' => '',
+                'done' => false,
+                'citations' => [],
+                'tool_results' => [],
+                'evidence' => [],
+                'query_id' => null,
+                'session_id' => null,
+                'intent' => $intent,
+                'plan' => $planArray,
+                'validation' => null,
+                'usage' => null,
+                'error' => null,
+                'stage' => 'planning_done',
+            ];
+
+            // 2. Retrieval
+            Config::set('eng_ai.retrieval.driver', $plan->retrievalDriver);
+            $evidence = $this->engAiService->retrieve($question, $plan->context);
+
+            yield [
+                'chunk' => '',
+                'accumulated' => '',
+                'done' => false,
+                'citations' => [],
+                'tool_results' => [],
+                'evidence' => $evidence,
+                'query_id' => null,
+                'session_id' => null,
+                'intent' => $intent,
+                'plan' => $planArray,
+                'validation' => null,
+                'usage' => null,
+                'error' => null,
+                'stage' => 'retrieval_done',
+            ];
+
+            // 3. Tool execution
+            $toolResults = [];
+            $steps = 0;
+
+            foreach ($plan->tools as $toolName) {
+                if ($steps >= $plan->maxToolSteps) {
+                    break;
+                }
+
+                $tool = $this->tools[$toolName] ?? null;
+
+                if ($tool === null || ! $tool->isApplicable($plan->context)) {
+                    continue;
+                }
+
+                $toolParams = $plan->toolParams[$toolName] ?? [];
+                $toolResult = $tool->execute($toolParams);
+                $toolResults[] = $toolResult;
+                $steps++;
+            }
+
+            // 4. Citation
+            $citations = $this->citationFormatter->format($evidence, $toolResults);
+            $citationText = $this->citationFormatter->formatText($citations);
+
+            yield [
+                'chunk' => '',
+                'accumulated' => '',
+                'done' => false,
+                'citations' => $citations,
+                'tool_results' => array_map(fn ($tr) => $tr->toArray(), $toolResults),
+                'evidence' => $evidence,
+                'query_id' => null,
+                'session_id' => null,
+                'intent' => $intent,
+                'plan' => $planArray,
+                'validation' => null,
+                'usage' => null,
+                'error' => null,
+                'stage' => 'tools_done',
+            ];
+
+            // 5. DeepSeek streaming
+            $augmentedContext = array_merge($plan->context, [
+                'citations' => $citations,
+                'citation_text' => $citationText,
+                'tool_results' => array_map(fn ($tr) => $tr->toArray(), $toolResults),
+                'deep_reasoning' => $plan->deepReasoning,
+            ]);
+
+            // Build messages for streaming
+            $messages = $this->engAiService->buildMessages($question, $plan->context, $evidence, $citationText);
+
+            // Get the orchestrator's EngAiService to access DeepSeekClient for streaming
+            // We need to call the stream method directly on DeepSeekClient
+            // But EngAiService doesn't expose it - we'll create a session first, then stream
+            $session = $this->engAiService->resolveSession($user, $plan->context, $sessionId);
+
+            // Create a placeholder query to get query_id
+            $query = EngAiQuery::create([
+                'session_id' => $session->id,
+                'user_id' => $user->id,
+                'question' => $question,
+                'retrieved_context' => $evidence,
+                'metadata' => [
+                    'context' => $plan->context,
+                    'evidence_count' => count($evidence),
+                    'graph_context' => $citationText !== '',
+                ],
+                'intent' => $intent,
+            ]);
+
+            $queryId = $query->id;
+            $sessionIdResult = $session->id;
+
+            // Stream from DeepSeek
+            $deepSeekClient = App::make(DeepSeekClient::class);
+            $accumulatedAnswer = '';
+            $finalUsage = null;
+            $finalModel = null;
+
+            foreach ($deepSeekClient->chatStream($messages, [
+                'model' => $plan->deepReasoning
+                    ? config('eng_ai.deepseek.reasoner_model')
+                    : config('eng_ai.deepseek.chat_model'),
+            ]) as $chunk) {
+                $accumulatedAnswer .= $chunk['content'];
+
+                yield [
+                    'chunk' => $chunk['content'],
+                    'accumulated' => $accumulatedAnswer,
+                    'done' => $chunk['done'],
+                    'citations' => $citations,
+                    'tool_results' => array_map(fn ($tr) => $tr->toArray(), $toolResults),
+                    'evidence' => $evidence,
+                    'query_id' => $queryId,
+                    'session_id' => $sessionIdResult,
+                    'intent' => $intent,
+                    'plan' => $planArray,
+                    'validation' => null,
+                    'usage' => $chunk['done'] ? [
+                        'prompt_tokens' => $chunk['prompt_tokens'],
+                        'completion_tokens' => $chunk['completion_tokens'],
+                        'model' => $chunk['model'],
+                    ] : null,
+                    'error' => null,
+                    'stage' => $chunk['done'] ? 'stream_done' : 'streaming',
+                ];
+
+                if ($chunk['done']) {
+                    $finalUsage = [
+                        'prompt_tokens' => $chunk['prompt_tokens'],
+                        'completion_tokens' => $chunk['completion_tokens'],
+                        'model' => $chunk['model'],
+                    ];
+                    $finalModel = $chunk['model'];
+                }
+            }
+
+            // 6. Validation on complete answer
+            $validation = $this->validator->validate([
+                'answer' => $accumulatedAnswer,
+                'citations' => $citations,
+                'confidence' => $this->estimateConfidence($evidence, $toolResults, ['usage' => $finalUsage]),
+                'evidence_count' => count($evidence),
+            ]);
+
+            // Update query with full answer
+            $query->update([
+                'answer' => $accumulatedAnswer,
+                'tokens_prompt' => $finalUsage['prompt_tokens'] ?? 0,
+                'tokens_completion' => $finalUsage['completion_tokens'] ?? 0,
+                'model_used' => $finalModel,
+                'answered_at' => now(),
+            ]);
+
+            $session->update(['last_activity_at' => now()]);
+
+            // Final yield with validation
+            yield [
+                'chunk' => '',
+                'accumulated' => $accumulatedAnswer,
+                'done' => true,
+                'citations' => $citations,
+                'tool_results' => array_map(fn ($tr) => $tr->toArray(), $toolResults),
+                'evidence' => $evidence,
+                'query_id' => $queryId,
+                'session_id' => $sessionIdResult,
+                'intent' => $intent,
+                'plan' => $planArray,
+                'validation' => $validation,
+                'usage' => $finalUsage,
+                'error' => null,
+                'stage' => 'complete',
+            ];
+
+            // Restore config
+            Config::set(
+                'eng_ai.retrieval.driver',
+                config('eng_ai.retrieval.driver', 'auto')
+            );
+
+        } catch (Throwable $e) {
+            Log::warning('EngAi Orchestrator stream gagal: '.$e->getMessage());
+
+            $error = $e->getMessage();
+
+            yield [
+                'chunk' => '',
+                'accumulated' => '',
+                'done' => true,
+                'citations' => $citations,
+                'tool_results' => array_map(fn ($tr) => $tr->toArray(), $toolResults),
+                'evidence' => $evidence,
+                'query_id' => $queryId,
+                'session_id' => $sessionIdResult,
+                'intent' => $intent,
+                'plan' => $planArray,
+                'validation' => null,
+                'usage' => null,
+                'error' => $error,
+                'stage' => 'error',
+            ];
+
+            // Restore config
+            Config::set(
+                'eng_ai.retrieval.driver',
+                config('eng_ai.retrieval.driver', 'auto')
+            );
+        }
     }
 
     protected function detectIntent(string $question): string
