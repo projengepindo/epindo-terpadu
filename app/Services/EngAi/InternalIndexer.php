@@ -45,6 +45,20 @@ class InternalIndexer
 
     protected function store(string $type, string $sourcePath, string $title, string $content, array $metadata, float $credibility): int
     {
+        $metadata['content_hash'] = md5($content);
+
+        $existing = EngAiDocument::query()->where('source_path', $sourcePath)->first();
+
+        if ($existing && (string) $existing->content === $content) {
+            $previous = (array) $existing->metadata;
+
+            foreach (['embedded_at', 'embedded_hash'] as $key) {
+                if (filled($previous[$key] ?? null)) {
+                    $metadata[$key] = $previous[$key];
+                }
+            }
+        }
+
         EngAiDocument::query()->updateOrCreate(
             ['source_path' => $sourcePath],
             [

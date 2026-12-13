@@ -170,7 +170,18 @@ class EngAiService
             }
         }
 
-        $rows = $client->query($embedding, $topK, $line !== '' ? ['line' => $line] : null);
+        $rows = $client->query($embedding, max($topK * 2, 12), null);
+
+        $rows = collect($rows)
+            ->reject(fn ($row) => ! empty(((array) ($row['metadata'] ?? []))['superseded']))
+            ->sortBy(function ($row) use ($line) {
+                $metadata = (array) ($row['metadata'] ?? []);
+                $sameLine = $line !== '' && Str::upper((string) ($metadata['line'] ?? '')) === $line;
+
+                return ($sameLine ? 0 : 1000) + (float) ($row['distance'] ?? 1.0);
+            })
+            ->take($topK)
+            ->values();
 
         return collect($rows)->map(function ($row) {
             $metadata = (array) ($row['metadata'] ?? []);
@@ -179,6 +190,9 @@ class EngAiService
                 'id' => $row['id'],
                 'source' => 'internal',
                 'source_type' => (string) ($metadata['source_type'] ?? 'internal'),
+                'kind' => $metadata['kind'] ?? null,
+                'document_no' => $metadata['document_no'] ?? null,
+                'page' => $metadata['page'] ?? null,
                 'title' => (string) ($metadata['title'] ?? ''),
                 'snippet' => Str::limit((string) ($row['document'] ?? ''), 600),
                 'credibility' => (float) ($metadata['credibility'] ?? 0.5),

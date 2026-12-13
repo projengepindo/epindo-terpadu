@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -44,7 +44,7 @@ Schedule::command('produksi:sync-supervisors')
     ->withoutOverlapping()
     ->runInBackground();
 // GENERATE PRODUCTION PLANNING: DISABLED TEMPORARY
- 
+
 // Indeks knowledge base Engineering AI Agent (QCPC, loading, laporan harian) setiap hari 02:30 WIB.
 Schedule::command('eng-ai:index --months=12 --prune')
     ->dailyAt('02:30')
@@ -54,5 +54,12 @@ Schedule::command('eng-ai:index --months=12 --prune')
 // Sinkronkan dokumen baru ke Chroma (embedding Ollama) setiap hari 02:45 WIB.
 Schedule::command('eng-ai:index --months=12 --embed')
     ->dailyAt('02:45')
+    ->withoutOverlapping()
+    ->runInBackground();
+
+// Indeks SOP / manual / datasheet dari storage/app/eng-docs setiap hari 03:00 WIB.
+// Opsi --prune membuang chunk yang file sumbernya sudah tidak ada.
+Schedule::command('eng-ai:docs --prune')
+    ->dailyAt('03:00')
     ->withoutOverlapping()
     ->runInBackground();

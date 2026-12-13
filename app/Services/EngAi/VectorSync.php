@@ -31,7 +31,11 @@ class VectorSync
                 $stats['documents']++;
                 $metadata = (array) $document->metadata;
 
-                if (! $force && filled($metadata['embedded_at'] ?? null)) {
+                $hash = $metadata['content_hash'] ?? null;
+                $embeddedHash = $metadata['embedded_hash'] ?? null;
+
+                if (! $force && filled($metadata['embedded_at'] ?? null)
+                    && ($hash === null || $embeddedHash === $hash)) {
                     $stats['skipped']++;
 
                     continue;
@@ -57,6 +61,7 @@ class VectorSync
             foreach ($pending as $document) {
                 $metadata = (array) $document->metadata;
                 $metadata['embedded_at'] = now()->toIso8601String();
+                $metadata['embedded_hash'] = $metadata['content_hash'] ?? md5((string) $document->content);
                 $document->update(['metadata' => $metadata]);
                 $stats['embedded']++;
             }
@@ -74,6 +79,11 @@ class VectorSync
             'title' => mb_substr((string) $document->title, 0, 200),
             'line' => isset($metadata['line']) ? (string) $metadata['line'] : null,
             'period' => isset($metadata['period']) ? (string) $metadata['period'] : null,
+            'kind' => isset($metadata['kind']) ? (string) $metadata['kind'] : null,
+            'document_no' => isset($metadata['document_no']) ? (string) $metadata['document_no'] : null,
+            'revision' => isset($metadata['revision']) ? (string) $metadata['revision'] : null,
+            'page' => isset($metadata['page']) ? (int) $metadata['page'] : null,
+            'superseded' => ! empty($metadata['superseded']) ? 1 : null,
             'credibility' => (float) $document->credibility,
         ], fn ($value) => $value !== null);
     }

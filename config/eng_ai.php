@@ -50,4 +50,34 @@ return [
         'require_citation' => (bool) env('ENG_AI_REQUIRE_CITATION', true),
     ],
 
+    /*
+    |----------------------------------------------------------------------
+    | Fase 2 — SOP / Manual / Datasheet (dokumen internal)
+    |----------------------------------------------------------------------
+    | File diletakkan di storage/app/eng-docs (atau ENG_AI_DOCS_PATH).
+    | Subfolder menentukan jenis dokumen: sop, manual, datasheet, tds.
+    | Metadata opsional lewat manifest.json di root folder.
+    */
+    'docs' => [
+        'path' => env('ENG_AI_DOCS_PATH') ?: storage_path('app/eng-docs'),
+        'manifest' => 'manifest.json',
+        'chunk_chars' => (int) env('ENG_AI_DOCS_CHUNK_CHARS', 1000),
+        'chunk_overlap' => (int) env('ENG_AI_DOCS_CHUNK_OVERLAP', 150),
+        'min_chunk_chars' => (int) env('ENG_AI_DOCS_MIN_CHUNK_CHARS', 80),
+        'extensions' => ['pdf', 'docx', 'xlsx', 'xls', 'txt', 'md', 'csv', 'png', 'jpg', 'jpeg', 'tif', 'tiff'],
+        'credibility' => [
+            'sop' => 0.95,
+            'manual' => 0.90,
+            'datasheet' => 0.88,
+            'tds' => 0.85,
+            'other' => 0.75,
+        ],
+        'ocr' => [
+            'enabled' => (bool) env('ENG_AI_OCR_ENABLED', false),
+            'command' => (string) env('ENG_AI_OCR_COMMAND', 'tesseract {input} stdout -l ind+eng'),
+            'pdf_to_image_command' => (string) env('ENG_AI_PDF_TO_IMAGE_COMMAND', 'pdftoppm -r 200 -png {input} {output}'),
+            'min_text_chars' => (int) env('ENG_AI_OCR_MIN_TEXT_CHARS', 120),
+        ],
+    ],
+
 ];
