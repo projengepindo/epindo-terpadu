@@ -63,3 +63,10 @@ Schedule::command('eng-ai:docs --prune')
     ->dailyAt('03:00')
     ->withoutOverlapping()
     ->runInBackground();
+
+// Ambil pengetahuan eksternal open-access (arXiv, Europe PMC, forum, TDS)
+// setiap hari 03:30 WIB. Hanya aktif bila ENG_AI_EXTERNAL_ENABLED=true.
+Schedule::command('eng-ai:external')
+    ->dailyAt('03:30')
+    ->withoutOverlapping()
+    ->runInBackground();

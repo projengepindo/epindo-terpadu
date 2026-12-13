@@ -80,4 +80,49 @@ return [
         ],
     ],
 
+    'external' => [
+        'enabled' => (bool) env('ENG_AI_EXTERNAL_ENABLED', false),
+        'rate_limit_delay_ms' => (int) env('ENG_AI_EXTERNAL_RATE_LIMIT_MS', 1000),
+        'sources' => [
+
+            'arxiv' => [
+                'enabled' => (bool) env('ENG_AI_EXTERNAL_ARXIV_ENABLED', true),
+                'max_results' => (int) env('ENG_AI_EXTERNAL_ARXIV_MAX_RESULTS', 10),
+                'credibility' => (float) env('ENG_AI_EXTERNAL_ARXIV_CREDIBILITY', 0.75),
+                'queries' => [
+                    'all:"electroplating nickel"',
+                    'all:"electroless nickel plating"',
+                    'all:"chromate conversion coating"',
+                    'all:"zinc plating"',
+                    'all:"metal finishing surface treatment"',
+                    'all:"copper electroplating"',
+                    'all:"gold plating"',
+                ],
+            ],
+
+            'europepmc' => [
+                'enabled' => (bool) env('ENG_AI_EXTERNAL_EUROPE_PMC_ENABLED', true),
+                'max_results' => (int) env('ENG_AI_EXTERNAL_EUROPE_PMC_MAX_RESULTS', 10),
+                'credibility' => (float) env('ENG_AI_EXTERNAL_EUROPE_PMC_CREDIBILITY', 0.75),
+                'queries' => [
+                    '"electroplating zinc"',
+                    '"chromate conversion"',
+                    '"nickel plating" corrosion',
+                    '"surface treatment" metal',
+                ],
+            ],
+
+            'forum' => [
+                'enabled' => (bool) env('ENG_AI_EXTERNAL_FORUM_ENABLED', false),
+                'credibility' => (float) env('ENG_AI_EXTERNAL_FORUM_CREDIBILITY', 0.55),
+                'urls' => [],
+            ],
+
+            'tds' => [
+                'enabled' => (bool) env('ENG_AI_EXTERNAL_TDS_ENABLED', false),
+                'credibility' => (float) env('ENG_AI_EXTERNAL_TDS_CREDIBILITY', 0.85),
+                'urls' => [],
+            ],
+        ],
+    ],
 ];
