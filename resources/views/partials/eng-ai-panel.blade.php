@@ -30,6 +30,7 @@
 <div id="{{ $eaId }}"
     class="bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden no-print"
     data-ask-url="{{ route('eng-ai.ask') }}"
+    data-ask-stream-url="{{ route('eng-ai.ask.agent.stream') }}"
     data-feedback-url="{{ route('eng-ai.feedback') }}"
     data-health-url="{{ route('eng-ai.health') }}"
     data-context='@json($eaContext)'>
@@ -136,6 +137,7 @@
     root.dataset.eaReady = '1';
 
     const askUrl = root.dataset.askUrl;
+    const askStreamUrl = root.dataset.askStreamUrl;
     const feedbackUrl = root.dataset.feedbackUrl;
     const baseContext = JSON.parse(root.dataset.context || '{}');
     const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
@@ -195,6 +197,8 @@
 
     let sessionId = null;
     let busy = false;
+    let currentBotBubble = null;
+    let streamingComplete = false;
 
     const esc = (s) => String(s == null ? '' : s);
 
@@ -224,6 +228,25 @@
         messages.scrollTop = messages.scrollHeight;
         if (window.lucide) window.lucide.createIcons();
         return box;
+    }
+
+    function updateBotBubble(text, replace = false) {
+        if (!currentBotBubble) {
+            currentBotBubble = bubble(text, false);
+        } else {
+            const box = currentBotBubble;
+            if (replace) {
+                box.textContent = text;
+            } else {
+                box.textContent += text;
+            }
+        }
+        messages.scrollTop = messages.scrollHeight;
+    }
+
+    function finalizeBotBubble() {
+        currentBotBubble = null;
+        streamingComplete = true;
     }
 
     function renderEvidence(items) {
@@ -272,7 +295,7 @@
     function setBusy(value) {
         busy = value;
         sendBtn.disabled = value;
-        statusBox.textContent = value ? 'Menganalisis… (10–40 detik)' : '';
+        statusBox.textContent = value ? 'Menganalisis…' : '';
     }
 
     async function ask(question) {
@@ -281,15 +304,18 @@
         bubble(question, true);
         input.value = '';
         setBusy(true);
+        streamingComplete = false;
+        currentBotBubble = null;
 
-        const thinking = bubble('Menganalisis data internal dan menyusun jawaban…', false);
+        // Show initial "thinking" bubble
+        updateBotBubble('Menganalisis data internal dan menyusun jawaban…');
 
         try {
-            const res = await fetch(askUrl, {
+            const res = await fetch(askStreamUrl, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Accept': 'application/json',
+                    'Accept': 'text/event-stream',
                     'X-CSRF-TOKEN': csrf,
                     'X-Requested-With': 'XMLHttpRequest',
                 },
@@ -300,92 +326,178 @@
                 }),
             });
 
-            const data = await res.json().catch(() => ({}));
-
-            if (!res.ok || !data.ok) {
-                thinking.textContent = data.message || ('Gagal menghubungi Engineering AI (HTTP ' + res.status + ').');
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                updateBotBubble(err.message || ('Gagal menghubungi Engineering AI (HTTP ' + res.status + ').'), true);
                 thinking.classList.add('text-rose-700');
                 return;
             }
 
-            sessionId = data.session_id || sessionId;
-            thinking.textContent = data.answer || '(jawaban kosong)';
-            thinking.classList.add('whitespace-pre-wrap');
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            let accumulatedAnswer = '';
+            let usage = null;
+            let validation = null;
+            let queryId = null;
+            let citations = [];
+            let toolResults = [];
+            let evidence = [];
 
-            renderEvidence(Array.isArray(data.evidence) ? data.evidence : []);
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
 
-            const u = data.usage || {};
-            usageBox.textContent = 'intent: ' + (data.intent || '-') +
-                ' | token: ' + (u.prompt_tokens ?? '-') + '/' + (u.completion_tokens ?? '-') +
-                ' | ' + (u.latency_ms ?? '-') + ' ms';
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split('\n');
+                buffer = lines.pop() || '';
 
-            if (data.query_id) {
-                const fb = document.createElement('div');
-                fb.className = 'mt-1.5 flex items-center gap-1.5';
-                fb.innerHTML = '<span class="text-[10px] text-slate-400 font-semibold">Jawaban ini:</span>';
-                [['helpful', 'Membantu', 'bg-emerald-50 border-emerald-200 text-emerald-700'],
-                 ['partially', 'Sebagian', 'bg-amber-50 border-amber-200 text-amber-700'],
-                 ['not_helpful', 'Kurang', 'bg-rose-50 border-rose-200 text-rose-700']]
-                    .forEach(([rating, label, classes]) => {
-                        const btn = document.createElement('button');
-                        btn.type = 'button';
-                        btn.className = 'px-1.5 py-0.5 rounded border text-[10px] font-bold ' + classes;
-                        btn.textContent = label;
-                        btn.onclick = async () => {
-                            btn.disabled = true;
-                            try {
-                                await fetch(feedbackUrl, {
-                                    method: 'POST',
-                                    headers: {
-                                        'Content-Type': 'application/json',
-                                        'Accept': 'application/json',
-                                        'X-CSRF-TOKEN': csrf,
-                                    },
-                                    body: JSON.stringify({ query_id: data.query_id, rating: rating }),
-                                });
-                                fb.innerHTML = '<span class="text-[10px] text-emerald-600 font-bold">Terima kasih, umpan balik tersimpan.</span>';
-                            } catch (e) {
-                                btn.disabled = false;
+                for (const line of lines) {
+                    const trimmed = line.trim();
+                    if (!trimmed || !trimmed.startsWith('data: ')) continue;
+
+                    try {
+                        const chunk = JSON.parse(trimmed.slice(6));
+
+                        // Handle different stages
+                        if (chunk.stage) {
+                            switch (chunk.stage) {
+                                case 'planning_done':
+                                    updateBotBubble('Merencanakan strategi analisis…');
+                                    break;
+                                case 'retrieval_done':
+                                    if (chunk.evidence?.length) {
+                                        evidence = chunk.evidence;
+                                        updateBotBubble('Mengambil bukti internal (' + chunk.evidence.length + ' dokumen)…');
+                                    }
+                                    break;
+                                case 'tools_done':
+                                    if (chunk.tool_results?.length) {
+                                        toolResults = chunk.tool_results;
+                                        updateBotBubble('Menjalankan analisis ontologi (' + chunk.tool_results.length + ' tool)…');
+                                    }
+                                    break;
+                                case 'streaming':
+                                    if (chunk.chunk) {
+                                        accumulatedAnswer += chunk.chunk;
+                                        updateBotBubble(accumulatedAnswer);
+                                    }
+                                    break;
+                                case 'stream_done':
+                                    accumulatedAnswer = chunk.accumulated || accumulatedAnswer;
+                                    updateBotBubble(accumulatedAnswer, true);
+                                    usage = chunk.usage;
+                                    break;
+                                case 'complete':
+                                    validation = chunk.validation;
+                                    citations = chunk.citations || citations;
+                                    toolResults = chunk.tool_results || toolResults;
+                                    evidence = chunk.evidence || evidence;
+                                    queryId = chunk.query_id;
+                                    break;
+                                case 'error':
+                                    updateBotBubble('Error: ' + (chunk.error || 'Unknown error'), true);
+                                    break;
                             }
-                        };
-                        fb.appendChild(btn);
-                    });
-                thinking.appendChild(fb);
+                        } catch (e) {
+                            // Ignore parse errors for malformed chunks
+                        }
+                    }
+                }
+
+                // Finalize
+                if (!streamingComplete) {
+                    finalizeBotBubble();
+                }
+
+                // Render evidence
+                renderEvidence(evidence);
+
+                // Update usage
+                if (usage) {
+                    usageBox.textContent = 'intent: ' + (intent || '-') +
+                        ' | token: ' + (usage.prompt_tokens ?? '-') + '/' + (usage.completion_tokens ?? '-') +
+                        ' | model: ' + (usage.model ?? '-');
+                }
+
+                // Validation
+                if (validation) {
+                    const statusText = validation.valid ? '✓ Valid' : '⚠ ' + validation.issues.join(', ');
+                    statusBox.textContent = statusText;
+                    statusBox.className = validation.valid ? 'text-[10.5px] text-emerald-600' : 'text-[10.5px] text-amber-600';
+                }
+
+                // Feedback buttons
+                if (queryId) {
+                    const fb = document.createElement('div');
+                    fb.className = 'mt-1.5 flex items-center gap-1.5';
+                    fb.innerHTML = '<span class="text-[10px] text-slate-400 font-semibold">Jawaban ini:</span>';
+                    [['helpful', 'Membantu', 'bg-emerald-50 border-emerald-200 text-emerald-700'],
+                     ['partially', 'Sebagian', 'bg-amber-50 border-amber-200 text-amber-700'],
+                     ['not_helpful', 'Kurang', 'bg-rose-50 border-rose-200 text-rose-700']]
+                        .forEach(([rating, label, classes]) => {
+                            const btn = document.createElement('button');
+                            btn.type = 'button';
+                            btn.className = 'px-1.5 py-0.5 rounded border text-[10px] font-bold ' + classes;
+                            btn.textContent = label;
+                            btn.onclick = async () => {
+                                btn.disabled = true;
+                                try {
+                                    await fetch(feedbackUrl, {
+                                        method: 'POST',
+                                        headers: {
+                                            'Content-Type': 'application/json',
+                                            'Accept': 'application/json',
+                                            'X-CSRF-TOKEN': csrf,
+                                        },
+                                        body: JSON.stringify({ query_id: queryId, rating: rating }),
+                                    });
+                                    fb.innerHTML = '<span class="text-[10px] text-emerald-600 font-bold">Terima kasih, umpan balik tersimpan.</span>';
+                                } catch (e) {
+                                    btn.disabled = false;
+                                }
+                            };
+                            fb.appendChild(btn);
+                        });
+                    currentBotBubble?.appendChild(fb);
+                }
+
+                messages.scrollTop = messages.scrollHeight;
+            } catch (e) {
+                if (currentBotBubble) {
+                    currentBotBubble.textContent = 'Koneksi ke server gagal: ' + (e.message || e);
+                    currentBotBubble.classList.add('text-rose-700');
+                }
+            } finally {
+                setBusy(false);
+                finalizeBotBubble();
             }
-
-            messages.scrollTop = messages.scrollHeight;
-        } catch (e) {
-            thinking.textContent = 'Koneksi ke server gagal: ' + (e.message || e);
-            thinking.classList.add('text-rose-700');
-        } finally {
-            setBusy(false);
         }
-    }
 
-    form.addEventListener('submit', (e) => {
-        e.preventDefault();
-        ask(input.value);
-    });
-
-    input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
+        form.addEventListener('submit', (e) => {
             e.preventDefault();
             ask(input.value);
-        }
-    });
+        });
 
-    root.querySelectorAll('[data-ea="quick-item"]').forEach((btn) => {
-        btn.addEventListener('click', () => ask(btn.dataset.question || ''));
-    });
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                ask(input.value);
+            }
+        });
 
-    root.querySelector('[data-ea="reset"]')?.addEventListener('click', () => {
-        sessionId = null;
-        messages.innerHTML = '';
-        renderEvidence([]);
-        usageBox.textContent = '';
-        bubble('Sesi baru dimulai. Silakan ajukan pertanyaan engineering.', false);
-    });
+        root.querySelectorAll('[data-ea="quick-item"]').forEach((btn) => {
+            btn.addEventListener('click', () => ask(btn.dataset.question || ''));
+        });
 
-    loadHealth();
-})();
+        root.querySelector('[data-ea="reset"]')?.addEventListener('click', () => {
+            sessionId = null;
+            messages.innerHTML = '';
+            renderEvidence([]);
+            usageBox.textContent = '';
+            bubble('Sesi baru dimulai. Silakan ajukan pertanyaan engineering.', false);
+        });
+
+        loadHealth();
+    })();
 </script>
