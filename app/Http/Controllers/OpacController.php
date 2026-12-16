@@ -101,7 +101,7 @@ class OpacController extends Controller
 
         $director = User::where('role', Role::Management)->first()?->name ?? $plan->diketahui_name;
         $mrUser = User::where('email', 'kadiv.msqa@kpi.test')->first();
-        $mrName = $mrUser?->name ?? 'Dian Kurniata';
+        $mrName = Division::where('code', 'MSQA')->value('head_name') ?: ($mrUser?->name ?? 'DIAN KURNIATA');
         $divHeadUser = $division
             ? User::where('role', Role::DivisionHead)->where('division_id', $division->id)->first()
             : null;
@@ -109,13 +109,22 @@ class OpacController extends Controller
             ? User::where('role', Role::DepartmentHead)->where('department_id', $department->id)->first()
             : null;
 
-        // Dibuat: Kadep (jika pilih dept/line) atau Kadiv (jika pilih divisi)
-        if ($deptHeadUser) {
-            $dibuat = ['name' => $deptHeadUser->name, 'title' => $deptHeadUser->job_title ?: 'Kepala Departemen'];
-            $diperiksa = ['name' => $divHeadUser?->name ?? $plan->diperiksa_name, 'title' => $divHeadUser?->job_title ?: 'Kepala Divisi'];
+        $divHeadName = filled($division?->head_name)
+            ? trim((string) $division->head_name)
+            : ($divHeadUser?->name ?? $plan->dibuat_name ?? 'Kepala Divisi');
+
+        // OPAC Departemen: Dibuat Kepala Departemen, Diperiksa Kepala Divisi, Disetujui MR, Diketahui Presiden Direktur
+        // OPAC Divisi: Dibuat Kepala Divisi, Diperiksa Plant Manager, Disetujui MR, Diketahui Presiden Direktur
+        if ($department) {
+            $deptHeadName = filled($department->head_name)
+                ? trim((string) $department->head_name)
+                : ($deptHeadUser?->name ?? 'Kepala Departemen');
+
+            $dibuat = ['name' => $deptHeadName, 'title' => 'Kepala Departemen'];
+            $diperiksa = ['name' => $divHeadName, 'title' => 'Kepala Divisi'];
         } else {
-            $dibuat = ['name' => $divHeadUser?->name ?? $plan->dibuat_name, 'title' => $divHeadUser?->job_title ?: 'Kepala Divisi'];
-            $diperiksa = ['name' => $plan->diperiksa_name ?: 'I Ketut Suastawa', 'title' => $plan->diperiksa_title ?: 'Plant Manager'];
+            $dibuat = ['name' => $divHeadName, 'title' => 'Kepala Divisi'];
+            $diperiksa = ['name' => $plan->diperiksa_name ?: 'I KETUT SUASTAWA', 'title' => 'Plant Manager'];
         }
 
         return view('opac.index', [

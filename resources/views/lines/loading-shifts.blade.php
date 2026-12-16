@@ -105,6 +105,140 @@
                 </div>
             </div>
 
+            @if($uninspected)
+                {{-- 2 Grafik Part Belum Diinspeksi (Target = 0): 12 Bulan Terakhir & Harian Bulan Berjalan --}}
+                @php
+                    $uninspected12Months = $uninspected12Months ?? [];
+                    $uninspectedDaily = $uninspectedDaily ?? [];
+                    $uninspectedDaysOverTarget = $uninspectedDaysOverTarget ?? 0;
+                    $isBarrelLine = strtoupper($profile['code'] ?? ($profile['display'] ?? '')) === 'PBR';
+                    $uninspUnit = $isBarrelLine ? 'Barel' : 'Item';
+                    $uninspCarrierLabel = $isBarrelLine ? 'ID Barel' : 'ID Hanger';
+                @endphp
+                <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                    {{-- Grafik 1: Part Belum Diinspeksi 12 Bulan Terakhir --}}
+                    <div class="bg-white rounded-xl border border-[#e3e6f0] p-4 shadow-2xs space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h3 class="text-xs font-extrabold text-[#4e73df]">1. Grafik Part Belum Diinspeksi 12 Bulan Terakhir ({{ $profile['display'] }})</h3>
+                                <p class="text-[11px] text-slate-500">Jumlah {{ strtolower($uninspUnit) }} part yang sudah di-loading namun belum diinspeksi vs Garis Target (<b>0</b>).</p>
+                            </div>
+                            <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                Target: 0 {{ $uninspUnit }}
+                            </span>
+                        </div>
+                        <div class="h-[220px] relative">
+                            <canvas id="uninspected-12m-chart"></canvas>
+                        </div>
+                        <div class="overflow-x-auto border border-[#e3e6f0] rounded-lg">
+                            <table class="w-full text-[10px] border-collapse">
+                                <thead>
+                                    <tr class="bg-[#f8f9fc] text-slate-600 font-bold border-b border-[#e3e6f0]">
+                                        <th class="py-1 px-1.5 text-left">12 Bln</th>
+                                        @foreach($uninspected12Months as $um)
+                                            <th class="py-1 px-1 text-right">{{ $um['label'] }}</th>
+                                        @endforeach
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr class="border-b border-[#e3e6f0]">
+                                        <td class="py-1 px-1.5 font-bold text-rose-600">Target</td>
+                                        @foreach($uninspected12Months as $um)
+                                            <td class="py-1 px-1 text-right font-mono text-rose-600">0</td>
+                                        @endforeach
+                                    </tr>
+                                    <tr class="border-b border-[#e3e6f0]">
+                                        <td class="py-1 px-1.5 font-bold text-slate-800">Belum Insp. ({{ $uninspUnit }})</td>
+                                        @foreach($uninspected12Months as $um)
+                                            <td class="py-1 px-1 text-right font-mono font-bold {{ $um['count'] > 0 ? 'text-amber-700' : 'text-emerald-700' }}">{{ number_format($um['count'], 0, ',', '.') }}</td>
+                                        @endforeach
+                                    </tr>
+                                    <tr class="bg-amber-50/50">
+                                        <td class="py-1 px-1.5 font-extrabold text-amber-900">Qty (Pcs)</td>
+                                        @foreach($uninspected12Months as $um)
+                                            <td class="py-1 px-1 text-right font-mono font-bold text-amber-900">{{ number_format($um['qty'], 0, ',', '.') }}</td>
+                                        @endforeach
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    {{-- Grafik 2: Part Belum Diinspeksi Harian Bulan Berjalan --}}
+                    <div class="bg-white rounded-xl border border-[#e3e6f0] p-4 shadow-2xs space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h3 class="text-xs font-extrabold text-[#4e73df]">2. Grafik Part Belum Diinspeksi Harian — {{ $monthsList[$month] }} {{ $year }}</h3>
+                                <p class="text-[11px] text-slate-500">Jumlah {{ strtolower($uninspUnit) }} part belum diinspeksi per tanggal loading vs Target (<b>0</b>).</p>
+                            </div>
+                            <span class="px-2 py-0.5 rounded text-[10px] font-bold {{ $uninspectedDaysOverTarget > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700' }}">
+                                {{ $uninspectedDaysOverTarget }} Hari &gt; Target (0)
+                            </span>
+                        </div>
+                        <div class="h-[220px] relative">
+                            <canvas id="uninspected-daily-chart"></canvas>
+                        </div>
+                        <div class="text-[11px] text-slate-500 flex items-center justify-between">
+                            <span>Batang oranye: Part Belum Diinspeksi ({{ $uninspUnit }}) • Garis merah putus-putus: Target (0)</span>
+                        </div>
+                    </div>
+                </div>
+
+                <script>
+                    document.addEventListener('DOMContentLoaded', () => {
+                        if (typeof Chart === 'undefined') return;
+                        const uninspUnit = @json($uninspUnit);
+
+                        const umRows = @json($uninspected12Months);
+                        const uc1 = document.getElementById('uninspected-12m-chart');
+                        if (uc1) {
+                            new Chart(uc1.getContext('2d'), {
+                                type: 'bar',
+                                data: {
+                                    labels: umRows.map(r => r.label),
+                                    datasets: [
+                                        { label: `Belum Diinspeksi (${uninspUnit})`, data: umRows.map(r => r.count), backgroundColor: 'rgba(246,194,62,0.75)', borderColor: '#f6c23e', borderWidth: 1.5, borderRadius: 4 },
+                                        { type: 'line', label: 'Target (0)', data: umRows.map(r => r.target), borderColor: '#e74a3b', borderDash: [6, 4], borderWidth: 2, pointRadius: 0, fill: false }
+                                    ]
+                                },
+                                options: {
+                                    responsive: true,
+                                    maintainAspectRatio: false,
+                                    interaction: { mode: 'index', intersect: false },
+                                    plugins: { legend: { position: 'bottom', labels: { boxWidth: 11, font: { size: 10.5 } } } },
+                                    scales: {
+                                        y: { beginAtZero: true, ticks: { precision: 0 }, title: { display: true, text: `Jumlah ${uninspUnit}`, font: { size: 10 } } }
+                                    }
+                                }
+                            });
+                        }
+
+                        const udRows = @json($uninspectedDaily);
+                        const uc2 = document.getElementById('uninspected-daily-chart');
+                        if (uc2) {
+                            new Chart(uc2.getContext('2d'), {
+                                type: 'bar',
+                                data: {
+                                    labels: udRows.map(r => r.day),
+                                    datasets: [
+                                        { label: `Belum Diinspeksi (${uninspUnit})`, data: udRows.map(r => r.count), backgroundColor: 'rgba(231,74,59,0.72)', borderColor: '#e74a3b', borderWidth: 1.5, borderRadius: 3 },
+                                        { type: 'line', label: 'Target (0)', data: udRows.map(r => r.target), borderColor: '#e74a3b', borderDash: [6, 4], borderWidth: 2, pointRadius: 0, fill: false }
+                                    ]
+                                },
+                                options: {
+                                    responsive: true,
+                                    maintainAspectRatio: false,
+                                    interaction: { mode: 'index', intersect: false },
+                                    plugins: { legend: { position: 'bottom', labels: { boxWidth: 11, font: { size: 10.5 } } } },
+                                    scales: {
+                                        y: { beginAtZero: true, ticks: { precision: 0 }, title: { display: true, text: `Jumlah ${uninspUnit}`, font: { size: 10 } } }
+                                    }
+                                }
+                            });
+                        }
+                    });
+                </script>
+            @else
             {{-- 2 Grafik Productivity: 12 Bulan Terakhir & Harian Bulan Berjalan + Nilai KPI --}}
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
                 {{-- Grafik 1: Productivity 12 Bulan Terakhir --}}
@@ -273,6 +407,114 @@
                     }
                 });
             </script>
+            @endif
+
+            {{-- Data Part Belum Diinspeksi (Tampil saat ?uninspected=1) --}}
+            @if($uninspected)
+                @php $uninspectedParts = $uninspectedParts ?? collect(); @endphp
+                <div class="bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden">
+                    <div class="px-5 py-3.5 bg-[#f8f9fc] border-b border-[#e3e6f0] flex flex-wrap items-center justify-between gap-2">
+                        <h2 class="text-sm font-bold text-[#4e73df]">
+                            Data Part yang Sudah di Loading dan Belum Diinspeksi Bulan {{ $monthsList[$month] }} ({{ $profile['display'] }})
+                            <span class="ml-2 px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-extrabold">{{ $uninspectedParts->count() }} Item</span>
+                        </h2>
+                        <div class="flex items-center gap-1.5 text-xs">
+                            <button type="button" onclick="exportUninspectedCsv()" class="px-2.5 py-1 rounded border border-[#d1d3e2] bg-white hover:bg-slate-50 font-bold text-slate-700">Excel / CSV</button>
+                            <button type="button" onclick="window.print()" class="px-2.5 py-1 rounded border border-[#d1d3e2] bg-white hover:bg-slate-50 font-bold text-slate-700">Print</button>
+                        </div>
+                    </div>
+
+                    <div class="p-4 space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+                            <div class="flex items-center gap-1.5 text-slate-600">
+                                <span>Show</span>
+                                <select id="uninspected-page-size" class="px-2 py-1 border border-[#d1d3e2] rounded bg-white">
+                                    <option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="9999">All</option>
+                                </select>
+                                <span>entries</span>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <label class="text-slate-600 font-semibold">Search:</label>
+                                <input type="text" id="uninspected-search" value="{{ $search }}" placeholder="Cari customer / partname..."
+                                    class="px-3 py-1.5 border border-[#d1d3e2] rounded-md text-xs focus:outline-none focus:border-[#4e73df]">
+                            </div>
+                        </div>
+
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse text-xs border border-[#e3e6f0]" id="uninspected-parts-table">
+                                <thead>
+                                    <tr class="bg-[#f8f9fc] text-slate-600 font-bold border-b border-[#e3e6f0]">
+                                        <th class="py-2.5 px-3 border-r border-[#e3e6f0]">No</th>
+                                        <th class="py-2.5 px-3 border-r border-[#e3e6f0]">Cus Code</th>
+                                        <th class="py-2.5 px-3 border-r border-[#e3e6f0]">Partname</th>
+                                        <th class="py-2.5 px-3 border-r border-[#e3e6f0]">{{ $uninspCarrierLabel }}</th>
+                                        <th class="py-2.5 px-3 border-r border-[#e3e6f0]">Tanggal Loading</th>
+                                        <th class="py-2.5 px-3 border-r border-[#e3e6f0] text-right">Qty</th>
+                                        <th class="py-2.5 px-3 text-right">Luas (dm²)</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-[#e3e6f0]">
+                                    @forelse($uninspectedParts as $idx => $pt)
+                                        @php
+                                            $tglFmt = $pt->tgl_input_loading ? \Carbon\Carbon::parse($pt->tgl_input_loading)->format('d-m-Y') : '';
+                                            $tglFull = trim($tglFmt.' '.($pt->jam_input_loading ?? ''));
+                                        @endphp
+                                        <tr class="uninspected-row hover:bg-amber-50/40" data-search="{{ strtolower(($pt->cus_code ?? '').' '.($pt->partname ?? '').' '.($pt->id_hanger ?? '').' '.$tglFull) }}">
+                                            <td class="py-2 px-3 border-r border-[#e3e6f0] font-mono text-slate-500">{{ $idx + 1 }}</td>
+                                            <td class="py-2 px-3 border-r border-[#e3e6f0] font-bold text-slate-800">{{ $pt->cus_code ?: '-' }}</td>
+                                            <td class="py-2 px-3 border-r border-[#e3e6f0] font-semibold text-slate-800">{{ $pt->partname ?: '-' }}</td>
+                                            <td class="py-2 px-3 border-r border-[#e3e6f0] font-mono">{{ $pt->id_hanger ?: '-' }}</td>
+                                            <td class="py-2 px-3 border-r border-[#e3e6f0] font-mono whitespace-nowrap">{{ $tglFull ?: '-' }}</td>
+                                            <td class="py-2 px-3 border-r border-[#e3e6f0] text-right font-mono font-bold">{{ number_format((float) ($pt->qty ?? 0), 0, ',', '.') }}</td>
+                                            <td class="py-2 px-3 text-right font-mono">{{ number_format((float) ($pt->total_luas_permukaan ?? 0), 2, ',', '.') }}</td>
+                                        </tr>
+                                    @empty
+                                        <tr>
+                                            <td colspan="7" class="py-6 text-center text-slate-400">Seluruh part yang di-loading pada bulan {{ $monthsList[$month] }} {{ $year }} sudah diinspeksi.</td>
+                                        </tr>
+                                    @endforelse
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <script>
+                    (function () {
+                        const searchEl = document.getElementById('uninspected-search');
+                        const sizeEl = document.getElementById('uninspected-page-size');
+                        const rows = Array.from(document.querySelectorAll('#uninspected-parts-table .uninspected-row'));
+                        function applyFilter() {
+                            const q = (searchEl?.value || '').toLowerCase().trim();
+                            const limit = parseInt(sizeEl?.value || '25', 10);
+                            let shown = 0;
+                            rows.forEach(tr => {
+                                const match = !q || (tr.dataset.search || '').includes(q);
+                                if (match && shown < limit) {
+                                    tr.style.display = '';
+                                    shown++;
+                                } else {
+                                    tr.style.display = 'none';
+                                }
+                            });
+                        }
+                        searchEl?.addEventListener('input', applyFilter);
+                        sizeEl?.addEventListener('change', applyFilter);
+                        applyFilter();
+                    })();
+
+                    function exportUninspectedCsv() {
+                        const rows = Array.from(document.querySelectorAll('#uninspected-parts-table tr'))
+                            .filter(tr => tr.style.display !== 'none')
+                            .map(tr => Array.from(tr.children).map(td => '"' + td.innerText.replace(/"/g, '""') + '"').join(','));
+                        const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+                        const a = document.createElement('a');
+                        a.href = URL.createObjectURL(blob);
+                        a.download = 'loading_belum_diinspeksi_{{ $profile['slug'] }}_{{ $year }}_{{ $month }}.csv';
+                        a.click();
+                    }
+                </script>
+            @endif
 
             {{-- Data Shift Card (Exact Columns from Screenshot 2) --}}
             <div class="bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden">

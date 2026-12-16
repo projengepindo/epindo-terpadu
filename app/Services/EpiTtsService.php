@@ -17,19 +17,21 @@ class EpiTtsService
 {
     private string $cacheDir;
 
-    // Gaya presenter berita perempuan: tempo sedikit lebih cepat, nada agak tinggi, jernih.
+    // Profil EPI: perempuan usia 25 tahun yang cerdas, ramah, dan supel.
+    // Rate & pitch 0% / 0Hz menjaga kualitas neural id-ID-GadisNeural tetap paling alami seperti manusia.
     private const VOICE = 'id-ID-GadisNeural';
     private const VOICE_EN = 'en-US-AriaNeural';
-    private const RATE = '+6%';
-    private const PITCH = '+3Hz';
+    private const RATE = '+0%';
+    private const PITCH = '+0Hz';
     private const VOLUME = '+0%';
-    private const STYLE_VERSION = 'presenter-v2';
+    private const STYLE_VERSION = 'natural-warm-v4';
 
     // Lokasi python.exe untuk Windows Store
     private const PYTHON_STORE_PATH = 'C:\Users\sudad\AppData\Local\Microsoft\WindowsApps\python.exe';
 
-    public function __construct()
-    {
+    public function __construct(
+        private readonly ?EpiLearningService $learning = null,
+    ) {
         $this->cacheDir = storage_path('app/epi_tts_cache');
         File::ensureDirectoryExists($this->cacheDir);
     }
@@ -65,7 +67,8 @@ class EpiTtsService
             $clean = trim(preg_replace('/[*_`#>|~]+/u', '', $clean));
         }
 
-        $hash = md5($clean.'|'.$voice.'|'.self::RATE.'|'.self::PITCH.'|'.self::STYLE_VERSION);
+        $learned = ($this->learning ?? app(EpiLearningService::class))->pronunciations();
+        $hash = md5($clean.'|'.$voice.'|'.self::RATE.'|'.self::PITCH.'|'.self::STYLE_VERSION.'|'.md5(json_encode($learned)));
         $outFile = $this->cacheDir.'/'.$hash.'.mp3';
 
         if (File::exists($outFile) && File::size($outFile) > 1000) {
@@ -120,13 +123,21 @@ class EpiTtsService
     /**
      * Ubah teks chat agar dibaca natural oleh penyiar Indonesia:
      * hapus markdown/emoji, baca singkatan dan simbol, serta terapkan aturan
-     * pelafalan bahasa Inggris untuk istilah yang sering dieja huruf-per-huruf.
+     * pelafalan bahasa Inggris (termasuk istilah plating & yang diajarkan user).
      */
-    private function normalizeForSpeech(string $text): string
+    public function normalizeForSpeech(string $text): string
     {
         $text = preg_replace('/[*_`#>|~]+/u', '', $text);
         $text = preg_replace('/[\x{1F000}-\x{1FFFF}\x{2600}-\x{27BF}\x{FE0F}]/u', '', $text);
         $text = preg_replace('~https?://\S+~i', 'tautan', $text);
+
+        // Terapkan pelafalan kustom yang diajarkan oleh user terlebih dahulu (kata terpanjang dulu)
+        $learned = ($this->learning ?? app(EpiLearningService::class))->pronunciations();
+        foreach ($learned as $eng => $phonetic) {
+            if ($eng !== '' && $phonetic !== '') {
+                $text = preg_replace('/\b'.preg_quote($eng, '/').'\b/iu', $phonetic, $text);
+            }
+        }
 
         $map = [
             '/(\d+(?:[.,]\d+)?)\s*%/u' => '$1 persen',
@@ -144,29 +155,93 @@ class EpiTtsService
             '/\bCBD\b/u' => 'si bi di',
             '/\bISO\b/u' => 'aiso',
             '/\bSOP\b/u' => 'es o pe',
+            '/\bPPM\b/u' => 'pi pi em',
+            '/\bMTBF\b/u' => 'em te be ef',
+            '/\bMTTR\b/u' => 'em te te er',
+            '/\bSLA\b/u' => 'es el a',
+            '/\bWWTP\b/u' => 'we we te pe',
+            '/\bAPD\b/u' => 'a pe de',
+            '/\bHIRADC\b/u' => 'hiradsi',
+            '/\bB3\b/u' => 'be tiga',
             '/\s*&\s*/u' => ' dan ',
             '~\s*/\s*~u' => ' per ',
             '/\s*[→➜]\s*/u' => ', ',
             '/\s+[-–—]\s+/u' => ', ',
-            // Aturan baca kata/istilah bahasa Inggris agar tidak dieja Indonesia oleh mesin TTS.
+            // Istilah plating, kimia, & warna (pelafalan Inggris alami di dalam kalimat Indonesia)
+            '/\bchromate\b/iu' => 'kromeit',
+            '/\bchromating\b/iu' => 'kromeiting',
+            '/\byellow\b/iu' => 'yelou',
+            '/\bblack\b/iu' => 'blek',
+            '/\bblue\b/iu' => 'blu',
+            '/\bclear\b/iu' => 'klir',
+            '/\bwhite\b/iu' => 'wait',
+            '/\bolive\b/iu' => 'olif',
+            '/\bsealing\b/iu' => 'siling',
+            '/\bsealer\b/iu' => 'siler',
+            '/\bpassivation\b/iu' => 'pasiveisyen',
+            '/\bpassivate\b/iu' => 'pasiveit',
+            '/\btrivalent\b/iu' => 'traivalent',
+            '/\bhexavalent\b/iu' => 'heksavalent',
+            '/\bbrightener\b/iu' => 'braitener',
+            '/\bcarrier\b/iu' => 'kerier',
+            '/\badditive\b/iu' => 'editif',
+            '/\bwetting\b/iu' => 'weting',
+            '/\bdegreasing\b/iu' => 'digrising',
+            '/\bdegreaser\b/iu' => 'digriser',
+            '/\bpickling\b/iu' => 'pikling',
+            '/\bactivation\b/iu' => 'aktiveisyen',
+            '/\belectroclean(?:ing)?\b/iu' => 'elektroklin',
+            '/\brinsing\b/iu' => 'rinsing',
+            '/\brinse\b/iu' => 'rins',
+            '/\bdrag\s*out\b/iu' => 'dreg aut',
+            '/\balkaline\b/iu' => 'alkalain',
+            '/\bacid\b/iu' => 'esid',
+            '/\bcyanide\b/iu' => 'sayanait',
+            '/\belectroless\b/iu' => 'elektroles',
+            '/\bthickness\b/iu' => 'tiknes',
+            '/\bcorrosion\b/iu' => 'korosyen',
+            '/\bsalt\s*spray\b/iu' => 'solt sprei',
+            '/\bpeeling\b/iu' => 'piling',
+            '/\broughness\b/iu' => 'rafnes',
+            '/\bpitting\b/iu' => 'piting',
             '/\bfinish\s+good\b/iu' => 'finis gud',
             '/\bcost\s+down\b/iu' => 'kos daun',
             '/\blead\s+time\b/iu' => 'lid taim',
+            '/\bcycle\s+time\b/iu' => 'saikel taim',
             '/\bcheck\s*sheet\b/iu' => 'cek sit',
             '/\btake\s*time\b/iu' => 'tek taim',
             '/\bhard\s*chrome\b/iu' => 'hard krom',
             '/\bstop\s*line\b/iu' => 'stop lain',
+            '/\bcarry[\s-]*over\b/iu' => 'keri over',
+            '/\bmaster\s+schedule\b/iu' => 'master skejul',
             '/\bschedule\b/iu' => 'skejul',
             '/\breschedule\b/iu' => 'riskejul',
             '/\bmachine\b/iu' => 'mesin',
+            '/\bchiller\b/iu' => 'ciler',
+            '/\brectifier\b/iu' => 'rektifaier',
+            '/\bblower\b/iu' => 'blouer',
+            '/\bpump\b/iu' => 'pam',
+            '/\bheater\b/iu' => 'hiter',
+            '/\bvalve\b/iu' => 'valf',
+            '/\bgauge\b/iu' => 'geij',
+            '/\boverhaul\b/iu' => 'overhol',
+            '/\bbreakdown\b/iu' => 'brekdaun',
+            '/\bspare\s*part\b/iu' => 'sperpart',
+            '/\bpreventive\b/iu' => 'priventif',
+            '/\bcorrective\b/iu' => 'korektif',
+            '/\bpredictive\b/iu' => 'prediktif',
             '/\bchrome\b/iu' => 'krom',
             '/\bzinc\b/iu' => 'zing',
             '/\bnickel\b/iu' => 'nikel',
+            '/\bcopper\b/iu' => 'kaper',
             '/\bguide\b/iu' => 'gaid',
             '/\bsurface\b/iu' => 'serfes',
             '/\bqueue\b/iu' => 'kyu',
             '/\bthroughput\b/iu' => 'truput',
             '/\bracking\b/iu' => 'reking',
+            '/\brack\b/iu' => 'rek',
+            '/\bbarrel\b/iu' => 'berel',
+            '/\bplating\b/iu' => 'pleting',
             '/\bcoating\b/iu' => 'koting',
             '/\belectroplating\b/iu' => 'elektropleting',
             '/\btroubleshooting\b/iu' => 'trabelsuting',
@@ -190,12 +265,57 @@ class EpiTtsService
             '/\bupdate\b/iu' => 'apdet',
             '/\bupload\b/iu' => 'aplod',
             '/\bdownload\b/iu' => 'daunlod',
+            '/\bexport\b/iu' => 'eksport',
             '/\bbypass\b/iu' => 'baipas',
             '/\bheadset\b/iu' => 'hedset',
             '/\bserver\b/iu' => 'serfer',
             '/\bbrowser\b/iu' => 'brauser',
             '/\bonline\b/iu' => 'onlain',
             '/\boffline\b/iu' => 'oflain',
+            '/\bnear\s+miss\b/iu' => 'nir mis',
+            '/\bsafety\b/iu' => 'seifti',
+            '/\bwastewater\b/iu' => 'weistwoter',
+            '/\bsludge\b/iu' => 'slaj',
+            '/\baudit\b/iu' => 'odit',
+            '/\bcompliance\b/iu' => 'komplaiens',
+            '/\bactual\b/iu' => 'ekcual',
+            '/\bachievement\b/iu' => 'ecivmen',
+            '/\bpolicy\b/iu' => 'polisi',
+            '/\bchallenge\b/iu' => 'celenj',
+            '/\breject\b/iu' => 'rijek',
+            '/\brework\b/iu' => 'riwerk',
+            '/\bclaim\b/iu' => 'kleim',
+            '/\boutflow\b/iu' => 'autflou',
+            '/\bcustomer\b/iu' => 'kastemer',
+            '/\bsupplier\b/iu' => 'suplaier',
+            '/\bpurchasing\b/iu' => 'purcesing',
+            '/\bfinance\b/iu' => 'fainens',
+            '/\bmargin\b/iu' => 'marjin',
+            '/\bcash\s+flow\b/iu' => 'kes flou',
+            '/\btraining\b/iu' => 'treining',
+            '/\bskill\s+matrix\b/iu' => 'skil matriks',
+            '/\bappraisal\b/iu' => 'epreisal',
+            '/\bsuggestion\b/iu' => 'sajesyen',
+            '/\bengagement\b/iu' => 'engeijmen',
+            '/\bturnover\b/iu' => 'ternover',
+            '/\babsenteeism\b/iu' => 'ebsentiisem',
+            '/\btrial\b/iu' => 'traial',
+            '/\bsample\b/iu' => 'sempel',
+            '/\bapproval\b/iu' => 'apruval',
+            '/\bwarning\b/iu' => 'worning',
+            '/\bbackup\b/iu' => 'bekap',
+            '/\bnetwork\b/iu' => 'netwerk',
+            '/\bdatabase\b/iu' => 'deitabeis',
+            '/\bhardware\b/iu' => 'hardwer',
+            '/\bsoftware\b/iu' => 'softwer',
+            '/\bbottleneck\b/iu' => 'botelnek',
+            '/\bshortage\b/iu' => 'syortej',
+            '/\bbacklog\b/iu' => 'beklog',
+            '/\binventory\b/iu' => 'inventori',
+            '/\breview\b/iu' => 'rivyu',
+            '/\bsummary\b/iu' => 'sameri',
+            '/\bdetail\b/iu' => 'diteil',
+            '/\bissue\b/iu' => 'isyu',
             '/\bFG\b/u' => 'finis gud',
         ];
         $text = preg_replace(array_keys($map), array_values($map), $text);

@@ -206,6 +206,17 @@
                         </a>
 
                         <div class="my-2 mx-4 border-t border-white/15"></div>
+                        <p class="px-4 pb-1 text-[10px] uppercase tracking-wider text-white/50 sidebar-label">Divisi Kualitas &amp; QA</p>
+
+                        <a href="{{ route('qa-schedule.index') }}" class="{{ $navLink(request()->routeIs('qa-schedule.*')) }}" title="Penjadwalan & Eksekusi Uji QA (SST, CASS, Thickness, Kalibrasi)">
+                            <span class="flex items-center gap-3 min-w-0">
+                                <i data-lucide="flask-conical" class="w-4 h-4 shrink-0 text-white/80"></i>
+                                <span class="sidebar-label truncate">Jadwal Uji QA</span>
+                            </span>
+                            <i data-lucide="chevron-right" class="sidebar-chevron w-3.5 h-3.5 text-white/60 shrink-0"></i>
+                        </a>
+
+                        <div class="my-2 mx-4 border-t border-white/15"></div>
                         <p class="px-4 pb-1 text-[10px] uppercase tracking-wider text-white/50 sidebar-label">Purchasing (Adm.)</p>
 
                         <a href="{{ route('progress.index') }}" class="{{ $navLink(request()->routeIs('progress.*')) }}" title="Progress, Sparepart & BAST">
@@ -315,7 +326,7 @@
                             <span class="text-xs font-bold text-[#4e73df] bg-blue-50 border border-blue-100 px-2.5 py-1 rounded-md truncate">
                                 PT. Elektroplating Superindo
                             </span>
-                            <span class="hidden md:inline text-[11px] text-slate-400 truncate">{{ $user->level->hint() }}</span>
+                            <span class="hidden md:inline text-[11px] text-slate-400 truncate">{{ $user->level?->hint() }}</span>
                         </div>
                     </div>
 
@@ -378,9 +389,9 @@
                                             <div class="text-[10px] font-extrabold uppercase text-amber-800 mb-2">Meeting, Audit &amp; Due Date ({{ $meetingNotifs->count() }})</div>
                                             <div class="space-y-2">
                                                 @foreach($meetingNotifs as $mn)
-                                                    <div class="p-2.5 bg-white rounded border {{ $mn->notif_type === 'overdue' ? 'border-rose-300' : 'border-amber-200' }} flex items-center justify-between gap-2">
+                                                    <div class="p-2.5 bg-white rounded border {{ str_contains($mn->notif_type, 'overdue') ? 'border-rose-300' : 'border-amber-200' }} flex items-center justify-between gap-2">
                                                         <div class="min-w-0">
-                                                            <div class="font-bold text-[11px] {{ $mn->notif_type === 'overdue' ? 'text-rose-700' : 'text-slate-800' }} truncate">{{ $mn->title }}</div>
+                                                            <div class="font-bold text-[11px] {{ str_contains($mn->notif_type, 'overdue') ? 'text-rose-700' : 'text-slate-800' }} truncate">{{ $mn->title }}</div>
                                                             <div class="text-[10px] text-slate-500 truncate">{{ $mn->message }}</div>
                                                         </div>
                                                         <form method="POST" action="{{ route('meetings.notifications.read', $mn) }}" data-no-dsig>
@@ -439,7 +450,7 @@
                         <div class="flex items-center gap-2.5">
                             <div class="text-right leading-tight">
                                 <div class="text-xs font-bold uppercase text-slate-600">{{ $user->name }}</div>
-                                <div class="text-[10px] text-[#4e73df] font-semibold">{{ $user->level->shortLabel() }}</div>
+                                <div class="text-[10px] text-[#4e73df] font-semibold">{{ $user->level?->shortLabel() }}</div>
                             </div>
                             <div class="w-8 h-8 rounded-full bg-[#4e73df] text-white font-bold text-xs flex items-center justify-center uppercase shrink-0">
                                 {{ mb_substr($user->name, 0, 2) }}

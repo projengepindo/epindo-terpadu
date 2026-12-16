@@ -9,6 +9,8 @@ use App\Models\OpacPlan;
 use App\Models\RepairOrder;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class OeeCalculatorService
 {
@@ -29,16 +31,19 @@ class OeeCalculatorService
         ?string $dateTo = null,
         ?Carbon $referenceDate = null
     ): array {
-        $plan = $year
-            ? OpacPlan::with('items')->where('year', $year)->first()
-            : OpacPlan::with('items')->orderByDesc('year')->first();
-
-        $selectedYear = $plan?->year ?? (int) now()->format('Y');
-        $defaultPlanned = max(1.0, (float) ($plan?->planned_hours_per_month ?? 176.0));
         $allOrders = $orders ?? RepairOrder::with(['jobs', 'reschedules'])->get();
 
         // Normalize date range for daily analytics & filter-aware OEE
         [$startDate, $endDate] = $this->resolveDateWindow($dateFrom, $dateTo, $allOrders, $referenceDate);
+
+        // Pilih OpacPlan sesuai tahun yang diminta atau tahun endDate (jangan loncat ke tahun rencana masa depan seperti 2027)
+        $targetYear = $year ?? (int) $endDate->year;
+        $plan = OpacPlan::with('items')->where('year', $targetYear)->first()
+            ?? OpacPlan::with('items')->where('year', '<=', $targetYear)->orderByDesc('year')->first()
+            ?? OpacPlan::with('items')->orderByDesc('year')->first();
+
+        $selectedYear = $plan?->year ?? $targetYear;
+        $defaultPlanned = max(1.0, (float) ($plan?->planned_hours_per_month ?? 176.0));
 
         // Align OPAC month to filtered endDate if user specified date filter without explicit oee_month
         $selectedMonth = $month;
@@ -85,11 +90,17 @@ class OeeCalculatorService
             $plannedHours = ($mm && $mm->jam_kerja_hours > 0) ? (float) $mm->jam_kerja_hours : $defaultPlanned;
 
             $sppDowntime = (float) $allOrders
-                ->filter(fn (RepairOrder $o) => strtoupper($o->dari_line) === $line
-                    && $o->tanggal_request->year === $selectedYear
-                    && $o->tanggal_request->month === $selectedMonth)
-                ->sum('downtime_hours');
+                ->filter(function (RepairOrder $o) use ($line, $selectedYear, $selectedMonth) {
+                    $orderLine = strtoupper(trim((string) $o->dari_line));
+                    if ($orderLine === 'PHC1') {
+                        $orderLine = 'PHC';
+                    }
 
+                    return $orderLine === $line
+                        && $o->tanggal_request?->year === $selectedYear
+                        && $o->tanggal_request?->month === $selectedMonth;
+                })
+                ->sum(fn (RepairOrder $o) => $o->effectiveOeeDowntimeHours());
             $masterDowntime = $mm ? (float) $mm->abnormality_hours : 0.0;
             $lineDowntime = round($masterDowntime + $sppDowntime, 2);
 
@@ -138,6 +149,82 @@ class OeeCalculatorService
             ];
         }
 
+        // Hitung kedatangan Raw Material Customer vs Kapasitas Produksi (dm²) untuk prioritas perbaikan
+        $plannedHoursByLine = [];
+        foreach ($lineMetrics as $lm) {
+            $plannedHoursByLine[$lm['line']] = (float) $lm['planned_hours'];
+        }
+        $incCapMap = $this->fetchIncomingRawVsCapacity($selectedYear, $selectedMonth, $plannedHoursByLine);
+
+        $repairPriority = [];
+        foreach ($lineMetrics as &$lm) {
+            $lCode = $lm['line'];
+            $ic = $incCapMap[$lCode] ?? [
+                'incoming_dm2' => 0.0,
+                'incoming_lots' => 0,
+                'capacity_dm2' => 0.0,
+                'load_pct' => 0.0,
+            ];
+            $loadPct = (float) $ic['load_pct'];
+            $oeeVal = (float) $lm['oee'];
+            $dtHrs = (float) $lm['downtime_hours'];
+
+            // Skor urgensi perbaikan = kombinasi beban incoming terhadap kapasitas + gap OEE + downtime
+            $urgencyScore = round(($loadPct * 0.65) + max(0.0, 100.0 - $oeeVal) * 0.55 + ($dtHrs * 2.5), 1);
+
+            if (($loadPct >= 90.0 && ($oeeVal < 85.0 || $dtHrs > 0)) || ($oeeVal < 65.0 && $loadPct >= 50.0)) {
+                $pCode = 'P1';
+                $pLabel = 'P1 · Kritis';
+                $pBadge = 'bg-rose-100 text-rose-800 border-rose-300';
+                $pReason = $loadPct >= 90.0
+                    ? "Incoming raw material {$loadPct}% kapasitas (Overload) dengan downtime {$dtHrs} jam — prioritaskan perbaikan & zero breakdown agar pengiriman tidak terhambat."
+                    : "OEE rendah ({$oeeVal}%) sementara beban incoming {$loadPct}% kapasitas (downtime {$dtHrs} jam) — segera tuntaskan perbaikan mesin utama.";
+            } elseif ($loadPct >= 90.0 || ($loadPct >= 50.0 && $oeeVal < 85.0)) {
+                $pCode = 'P2';
+                $pLabel = 'P2 · Tinggi';
+                $pBadge = 'bg-amber-100 text-amber-800 border-amber-300';
+                $pReason = $loadPct >= 90.0
+                    ? "Beban incoming {$loadPct}% kapasitas (penuh/overload) meski OEE baik ({$oeeVal}%) — siagakan respon cepat SPP & preventive check."
+                    : "Beban incoming {$loadPct}% kapasitas dengan OEE {$oeeVal}% (downtime {$dtHrs} jam) — jadwalkan perbaikan terarah & kurangi stop line.";
+            } else {
+                $pCode = 'P3';
+                $pLabel = 'P3 · Normal';
+                $pBadge = 'bg-emerald-100 text-emerald-800 border-emerald-300';
+                $pReason = $loadPct < 50.0
+                    ? "Beban incoming {$loadPct}% kapasitas (longgar) — jendela ideal untuk preventive maintenance / overhaul mesin tanpa mengganggu delivery."
+                    : "Beban incoming {$loadPct}% kapasitas & OEE {$oeeVal}% (terkendali) — pertahankan stabilitas proses & PM rutin.";
+            }
+
+            $ic['priority_code'] = $pCode;
+            $ic['priority_label'] = $pLabel;
+            $ic['priority_badge'] = $pBadge;
+            $ic['priority_reason'] = $pReason;
+            $ic['urgency_score'] = $urgencyScore;
+            $lm['incoming_vs_capacity'] = $ic;
+
+            $repairPriority[] = [
+                'line' => $lCode,
+                'oee' => $oeeVal,
+                'downtime_hours' => $dtHrs,
+                'incoming_dm2' => $ic['incoming_dm2'],
+                'incoming_lots' => $ic['incoming_lots'],
+                'capacity_dm2' => $ic['capacity_dm2'],
+                'load_pct' => $loadPct,
+                'priority_code' => $pCode,
+                'priority_label' => $pLabel,
+                'priority_badge' => $pBadge,
+                'priority_reason' => $pReason,
+                'urgency_score' => $urgencyScore,
+            ];
+        }
+        unset($lm);
+
+        usort($repairPriority, fn ($a, $b) => $b['urgency_score'] <=> $a['urgency_score']);
+        foreach ($repairPriority as $idx => &$rp) {
+            $rp['rank'] = $idx + 1;
+        }
+        unset($rp);
+
         $col = collect($lineMetrics);
         $scopedCol = $normalizedLine === 'ALL'
             ? $col
@@ -161,6 +248,7 @@ class OeeCalculatorService
             'year' => $selectedYear,
             'month' => $selectedMonth,
             'month_name' => $this->monthName($selectedMonth),
+            'repair_priority' => $repairPriority,
             'planned_hours' => round((float) $scopedCol->avg('planned_hours'), 1),
             'last_synced_at' => $plan?->last_synced_at,
             'line_filter' => $normalizedLine,
@@ -637,7 +725,7 @@ class OeeCalculatorService
                 && $o->effective_commitment_date
                 && $o->effective_commitment_date->lt($cursor));
 
-            $sppDowntimeDay = round((float) $dayCreated->sum('downtime_hours'), 2);
+            $sppDowntimeDay = round((float) $dayCreated->sum(fn (RepairOrder $o) => $o->effectiveOeeDowntimeHours()), 2);
             $openOverdueDrag = round($dayOverdue->count() * 0.25, 2);
 
             $lineDailyAvail = [];
@@ -652,7 +740,7 @@ class OeeCalculatorService
 
                 $lnSppDown = (float) $dayCreated
                     ->filter(fn (RepairOrder $o) => strtoupper($o->dari_line) === $ln)
-                    ->sum('downtime_hours');
+                    ->sum(fn (RepairOrder $o) => $o->effectiveOeeDowntimeHours());
                 $lnOverdueCount = $dayOverdue
                     ->filter(fn (RepairOrder $o) => strtoupper($o->dari_line) === $ln)
                     ->count();
@@ -714,7 +802,7 @@ class OeeCalculatorService
             $lnCompleted = $lnOrders->filter(fn (RepairOrder $o) => $o->status === RepairStatus::Completed);
             $lnOverdue = $lnOpen->filter(fn (RepairOrder $o) => $o->effective_commitment_date && $o->effective_commitment_date->lt($today));
             $lnRescheduled = $lnOrders->filter(fn (RepairOrder $o) => $o->reschedules->count() > 0);
-            $lnSppDownRange = round((float) $lnOrders->sum('downtime_hours'), 2);
+            $lnSppDownRange = round((float) $lnOrders->sum(fn (RepairOrder $o) => $o->effectiveOeeDowntimeHours()), 2);
 
             $daysInRange = max(1, $startDate->diffInDays($endDate) + 1);
             $periodPlannedHours = round(($m['planned_hours'] / 22.0) * $daysInRange, 1);
@@ -903,7 +991,7 @@ class OeeCalculatorService
                 'nomor' => $o->nomor,
                 'alat' => $o->nama_alat ?: ($o->jobs->first()?->jenis_pekerjaan ?? 'Perbaikan Umum'),
                 'penyebab' => $o->penyebab ?: 'Belum diisi',
-                'downtime' => (float) $o->downtime_hours,
+                'downtime' => $o->effectiveOeeDowntimeHours(),
                 'status' => $o->status->value,
             ])
             ->sortByDesc('downtime')
@@ -1237,6 +1325,111 @@ class OeeCalculatorService
         }
 
         return ['label' => 'Need Improvement', 'badge' => 'bg-rose-100 text-rose-800 border-rose-300', 'color' => '#e74a3b'];
+    }
+
+    /**
+     * Ambil data kedatangan Raw Material dari Customer (`project_epindo.incoming`)
+     * dibandingkan dengan Kapasitas Produksi (`kapasitas_dm_hanger` & `kapasitas_take_time_menit`)
+     * per line untuk penentuan prioritas perbaikan.
+     *
+     * @param  array<string, float>  $plannedHoursByLine
+     * @return array<string, array{incoming_dm2:float, incoming_lots:int, capacity_dm2:float, load_pct:float}>
+     */
+    private function fetchIncomingRawVsCapacity(int $year, int $month, array $plannedHoursByLine): array
+    {
+        $cacheKey = "oee_incoming_raw_cap:{$year}-{$month}:" . md5(json_encode($plannedHoursByLine));
+        if (Cache::has($cacheKey)) {
+            return Cache::get($cacheKey);
+        }
+
+        $start = Carbon::create($year, $month, 1)->format('Y-m-d');
+        $end = Carbon::create($year, $month, 1)->endOfMonth()->format('Y-m-d');
+
+        $defaultDmHanger = ['PZ6' => 150.0, 'PN1' => 150.0, 'PBR' => 300.0, 'PEN' => 133.0, 'PHC' => 30.0, 'PZIR' => 70.0];
+        $dmHangerMap = $defaultDmHanger;
+        $takeTimeMap = ['PZ6' => 3.33, 'PN1' => 3.33, 'PBR' => 3.33, 'PEN' => 3.33, 'PHC' => 3.33, 'PZIR' => 3.33];
+        $incomingMap = [];
+
+        $masterQueried = false;
+        $masterAllowed = (bool) env('EPINDO_MASTER_ENABLED', true)
+            && ! empty(config('database.connections.epindo_master.database'))
+            && Cache::get('epindo_master.available') !== false;
+
+        if ($masterAllowed) {
+            try {
+                $db = DB::connection('epindo_master');
+                $db->getPdo();
+                Cache::put('epindo_master.available', true, 60);
+                $masterQueried = true;
+
+                foreach ($db->table('kapasitas_dm_hanger')->get(['line', 'dm_hanger']) as $r) {
+                    $code = strtoupper(trim((string) $r->line));
+                    if ($code === 'PHC1') {
+                        $code = 'PHC';
+                    }
+                    if (in_array($code, self::STANDARD_LINES, true) && (float) $r->dm_hanger > 0) {
+                        $dmHangerMap[$code] = (float) $r->dm_hanger;
+                    }
+                }
+
+                foreach ($db->table('kapasitas_take_time_menit')->get(['line', 'take_time_menit']) as $r) {
+                    $code = strtoupper(trim((string) $r->line));
+                    if ($code === 'PHC1') {
+                        $code = 'PHC';
+                    }
+                    if (in_array($code, self::STANDARD_LINES, true) && (float) $r->take_time_menit > 0) {
+                        $takeTimeMap[$code] = (float) $r->take_time_menit;
+                    }
+                }
+
+                $incRows = $db->table('incoming as i')
+                    ->leftJoin('part_all as p', 'p.part_id', '=', 'i.part_id')
+                    ->whereNull('i.deleted_at')
+                    ->whereRaw("LOWER(COALESCE(i.jenis_part, '')) LIKE '%raw%'")
+                    ->whereBetween('i.tgl_input', [$start, $end])
+                    ->selectRaw('UPPER(COALESCE(p.processline1, "")) as line, COUNT(*) as lots, COALESCE(SUM(COALESCE(NULLIF(i.dm_aktual, 0), COALESCE(NULLIF(i.qty_aktual, 0), i.qty_sj, 0) * COALESCE(p.wide, 0))), 0) as dm2')
+                    ->groupBy('line')
+                    ->get();
+
+                foreach ($incRows as $ir) {
+                    $code = strtoupper(trim((string) $ir->line));
+                    if ($code === 'PHC1') {
+                        $code = 'PHC';
+                    }
+                    if (in_array($code, self::STANDARD_LINES, true)) {
+                        $incomingMap[$code] = [
+                            'dm2' => round((float) $ir->dm2, 1),
+                            'lots' => (int) $ir->lots,
+                        ];
+                    }
+                }
+            } catch (\Throwable) {
+                Cache::put('epindo_master.available', false, 60);
+            }
+        }
+
+        $result = [];
+        foreach (self::STANDARD_LINES as $line) {
+            $hrs = max(1.0, (float) ($plannedHoursByLine[$line] ?? 176.0));
+            $dmPerHour = (60.0 / max(0.5, $takeTimeMap[$line])) * $dmHangerMap[$line];
+            $capDm2 = round($dmPerHour * $hrs, 1);
+            $incDm2 = (float) ($incomingMap[$line]['dm2'] ?? 0.0);
+            $incLots = (int) ($incomingMap[$line]['lots'] ?? 0);
+            $loadPct = $capDm2 > 0 ? round(($incDm2 / $capDm2) * 100, 1) : 0.0;
+
+            $result[$line] = [
+                'incoming_dm2' => $incDm2,
+                'incoming_lots' => $incLots,
+                'capacity_dm2' => $capDm2,
+                'load_pct' => $loadPct,
+            ];
+        }
+
+        if ($masterQueried) {
+            Cache::put($cacheKey, $result, now()->addMinutes(5));
+        }
+
+        return $result;
     }
 
     private function monthName(int $month): string

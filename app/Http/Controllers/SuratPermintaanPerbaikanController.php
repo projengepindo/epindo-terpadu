@@ -383,6 +383,7 @@ class SuratPermintaanPerbaikanController extends Controller
                 'total_machines' => 0,
                 'total_failures' => 0,
                 'total_downtime_hours' => 0.0,
+                'total_repair_hours' => 0.0,
                 'avg_mtbf_hours' => 0.0,
                 'avg_mttr_hours' => 0.0,
                 'period_days' => 0,
@@ -458,13 +459,24 @@ class SuratPermintaanPerbaikanController extends Controller
                 }
 
                 $totalFailures = $rows->count();
-                $stopLineCount = $rows->where('tipe', 'Stop Line')->count();
-                $repairCount = $rows->where('tipe', 'Repair')->count();
+                $stopLineCount = 0;
+                $repairCount = 0;
 
-                $completedRepairs = 0;
-                $totalRepairSeconds = 0;
+                $completedDowntimeRepairs = 0;
+                $totalDowntimeSeconds = 0;
+                $completedRepairOnly = 0;
+                $totalRepairOnlySeconds = 0;
 
                 foreach ($rows as $row) {
+                    $tipeUpper = strtoupper(trim((string) ($row->tipe ?? '')));
+                    $isStop = in_array($tipeUpper, ['STOP', 'STOP LINE'], true);
+
+                    if ($isStop) {
+                        $stopLineCount++;
+                    } else {
+                        $repairCount++;
+                    }
+
                     if (! $row->tgl_mulai || ! $row->jam_mulai || ! $row->tgl_selesai || ! $row->jam_selesai) {
                         continue;
                     }
@@ -473,18 +485,27 @@ class SuratPermintaanPerbaikanController extends Controller
                         $endAt = Carbon::parse(substr((string) $row->tgl_selesai, 0, 10).' '.trim((string) $row->jam_selesai));
                         $diff = $startAt->diffInSeconds($endAt, false);
                         if ($diff >= 0) {
-                            $totalRepairSeconds += $diff;
-                            $completedRepairs++;
+                            if ($isStop) {
+                                $totalDowntimeSeconds += $diff;
+                                $completedDowntimeRepairs++;
+                            } else {
+                                $totalRepairOnlySeconds += $diff;
+                                $completedRepairOnly++;
+                            }
                         }
                     } catch (\Throwable) {
                         // Abaikan format tanggal/jam yang tidak valid
                     }
                 }
 
-                $totalRepairHours = round($totalRepairSeconds / 3600, 2);
-                $mttrHours = $completedRepairs > 0 ? round($totalRepairHours / $completedRepairs, 2) : 0.0;
-                $operatingHours = max(0.0, $periodHours - $totalRepairHours);
-                $mtbfHours = round($operatingHours / max(1, $totalFailures), 2);
+                // Aturan: hanya status STOP / STOP LINE yang dihitung Downtime; selain itu masuk ke Repair
+                $totalDowntimeHours = round($totalDowntimeSeconds / 3600, 2);
+                $totalRepairHours = round($totalRepairOnlySeconds / 3600, 2);
+                $completedRepairs = $completedDowntimeRepairs + $completedRepairOnly;
+
+                $mttrHours = $completedDowntimeRepairs > 0 ? round($totalDowntimeHours / $completedDowntimeRepairs, 2) : 0.0;
+                $operatingHours = max(0.0, $periodHours - $totalDowntimeHours);
+                $mtbfHours = $stopLineCount > 0 ? round($operatingHours / $stopLineCount, 2) : round($periodHours, 2);
                 $availabilityPct = ($mtbfHours + $mttrHours) > 0
                     ? round(($mtbfHours / ($mtbfHours + $mttrHours)) * 100, 1)
                     : 100.0;
@@ -503,6 +524,7 @@ class SuratPermintaanPerbaikanController extends Controller
                     'stop_line_count' => $stopLineCount,
                     'repair_count' => $repairCount,
                     'completed_repairs' => $completedRepairs,
+                    'total_downtime_hours' => $totalDowntimeHours,
                     'total_repair_hours' => $totalRepairHours,
                     'mttr_hours' => $mttrHours,
                     'mtbf_hours' => $mtbfHours,
@@ -528,13 +550,14 @@ class SuratPermintaanPerbaikanController extends Controller
                     return $b['total_failures'] <=> $a['total_failures'];
                 }
 
-                return $b['total_repair_hours'] <=> $a['total_repair_hours'];
+                return $b['total_downtime_hours'] <=> $a['total_downtime_hours'];
             })
             ->values();
 
         $totalMachines = $machines->count();
         $totalFailures = (int) $machines->sum('total_failures');
-        $totalDowntimeHours = round((float) $machines->sum('total_repair_hours'), 2);
+        $totalDowntimeHours = round((float) $machines->sum('total_downtime_hours'), 2);
+        $totalRepairOnlyHours = round((float) $machines->sum('total_repair_hours'), 2);
         $avgMtbf = $totalMachines > 0 ? round((float) $machines->avg('mtbf_hours'), 2) : 0.0;
         $avgMttr = $totalMachines > 0 ? round((float) $machines->avg('mttr_hours'), 2) : 0.0;
 
@@ -545,6 +568,7 @@ class SuratPermintaanPerbaikanController extends Controller
                 'total_machines' => $totalMachines,
                 'total_failures' => $totalFailures,
                 'total_downtime_hours' => $totalDowntimeHours,
+                'total_repair_hours' => $totalRepairOnlyHours,
                 'avg_mtbf_hours' => $avgMtbf,
                 'avg_mttr_hours' => $avgMttr,
                 'period_days' => $periodDays,

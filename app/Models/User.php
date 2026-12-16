@@ -89,9 +89,75 @@ class User extends Authenticatable
 
     /**
      * Daftar karyawan aktif untuk pilihan kepala unit (divisi/departemen).
+     * Mengambil langsung dari data karyawan aktif HRD (`project_epindo.karyawan_all`, read-only),
+     * dengan fallback ke tabel `users` lokal bila koneksi HRD tidak tersedia.
      */
     public static function employeeDirectory()
     {
+        if ((bool) config('epindo_master.enabled', false)) {
+            try {
+                $rows = \Illuminate\Support\Facades\DB::connection('epindo_master')
+                    ->table('karyawan_all')
+                    ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
+                    ->orderBy('nama')
+                    ->get(['nik', 'nama', 'divisi', 'jabatan', 'lane']);
+
+                if ($rows->isNotEmpty()) {
+                    $prodLines = ['PZ6', 'PZIR', 'PN1', 'PBR', 'PHC1', 'PHC', 'PEN'];
+                    $rank = static function (string $jabatan, string $divisi): int {
+                        $j = strtoupper(trim($jabatan));
+                        $d = strtoupper(trim($divisi));
+
+                        return match (true) {
+                            $d === 'PLANT MANAGER' => 1,
+                            $j === 'MANAGER' => 2,
+                            str_contains($j, 'SUPERVISOR') => 3,
+                            str_contains($j, 'SENIOR LEADER') => 4,
+                            str_contains($j, 'LEADER') => 5,
+                            $j === 'STAFF' => 6,
+                            str_contains($j, 'SENIOR OPERATOR') => 7,
+                            default => 8,
+                        };
+                    };
+
+                    return $rows
+                        ->sort(function ($a, $b) use ($rank) {
+                            $rc = $rank((string) ($a->jabatan ?? ''), (string) ($a->divisi ?? ''))
+                                <=> $rank((string) ($b->jabatan ?? ''), (string) ($b->divisi ?? ''));
+
+                            return $rc !== 0 ? $rc : strcasecmp((string) $a->nama, (string) $b->nama);
+                        })
+                        ->map(function ($e) use ($prodLines) {
+                            $name = trim((string) $e->nama);
+                            $nik = trim((string) ($e->nik ?? ''));
+                            $divisi = strtoupper(trim((string) ($e->divisi ?? '')));
+                            $jabatan = strtoupper(trim((string) ($e->jabatan ?? '')));
+                            $lane = strtoupper(trim((string) ($e->lane ?? '')));
+                            $laneClean = $lane === 'PHC1' ? 'PHC' : $lane;
+
+                            if ($divisi === 'PRODUKSI' && $jabatan === 'SUPERVISOR' && in_array($lane, $prodLines, true)) {
+                                $title = "Kepala Line Produksi {$laneClean}";
+                            } else {
+                                $title = trim($jabatan.($laneClean !== '' ? " / {$laneClean}" : ''));
+                            }
+                            if ($nik !== '') {
+                                $title = ($title !== '' ? "{$title} · " : '')."NIK {$nik}";
+                            }
+
+                            return (object) [
+                                'name' => $name,
+                                'job_title' => $title !== '' ? $title : 'Karyawan Aktif HRD',
+                                'role' => null,
+                                'division' => (object) ['name' => $divisi !== '' ? $divisi : 'Lainnya'],
+                            ];
+                        })
+                        ->values();
+                }
+            } catch (\Throwable) {
+                // Fallback ke tabel users lokal
+            }
+        }
+
         return static::query()
             ->where('is_active', true)
             ->with(['division:id,name', 'department:id,name'])

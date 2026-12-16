@@ -37,13 +37,15 @@ class Planner
 
         $deepReasoning = (bool) ($context['deep_reasoning'] ?? false);
 
+        $runtime = app(\App\Services\EngAi\EngAiSettingsService::class)->active();
+
         return new Plan(
             question: $question,
             intent: $intent,
             context: $context,
             deepReasoning: $deepReasoning,
-            topK: max(1, (int) config('eng_ai.retrieval.top_k', 6)),
-            retrievalDriver: (string) config('eng_ai.retrieval.driver', 'auto'),
+            topK: max(1, (int) $runtime['top_k']),
+            retrievalDriver: (string) $runtime['retrieval_driver'],
             confidenceThreshold: (float) config('eng_ai.guardrails.min_confidence', 0.60),
             tools: $tools,
             toolParams: $this->buildToolParams($intent, $context),

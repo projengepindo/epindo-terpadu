@@ -10,9 +10,13 @@ use App\Models\KpiPeriod;
 use App\Models\MaintenanceMachine;
 use App\Models\MaintenancePmExecution;
 use App\Models\MaintenancePmPlan;
+use App\Models\MaintenancePmSchedule;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 /**
  * Preventive Maintenance Service.
@@ -54,8 +58,10 @@ class PreventiveMaintenanceService
         $findingsCount = 0;
 
         $pmStart = $this->pmStartDate();
-        $notificationsEnabled = $today->gte($pmStart);
+        $pmEnd = $this->pmEndDate();
+        $notificationsEnabled = $today->gte($pmStart) && $today->lte($pmEnd);
         $scheduleMap = $this->buildBalancedMonthlySchedule($plans, $periodStart, $periodEnd);
+        $persistedSchedules = $this->persistedSchedulesMap($plans, $periodStart, $periodEnd);
 
         foreach ($plans as $plan) {
             $machine = $plan->machine;
@@ -64,6 +70,7 @@ class PreventiveMaintenanceService
             foreach ($dates as $date) {
                 $scheduledTotal++;
                 $exec = $executions->get($plan->id.'|'.$date);
+                $sched = $persistedSchedules->get($plan->id.'|'.$date);
 
                 $status = match (true) {
                     $exec !== null => $exec->status,
@@ -88,6 +95,9 @@ class PreventiveMaintenanceService
 
                 $rows[] = [
                     'plan_id' => $plan->id,
+                    'schedule_id' => $sched?->id,
+                    'schedule_source' => $sched?->source ?? 'auto',
+                    'requires_running' => $sched ? (bool) $sched->requires_running : $this->requiresRunningMeasurement($plan),
                     'machine_id' => $machine?->id,
                     'machine_code' => $machine?->code ?? '-',
                     'machine_name' => $machine?->name ?? '-',
@@ -96,14 +106,17 @@ class PreventiveMaintenanceService
                     'location' => $machine?->location ?? '-',
                     'plan_name' => $plan->name,
                     'frequency' => $plan->frequency,
-                    'pic_name' => $plan->pic_name ?? '-',
-                    'estimated_hours' => (float) $plan->estimated_hours,
+                    'pic_name' => $sched?->pic_name ?: ($plan->pic_name ?? '-'),
+                    'estimated_hours' => $sched ? (float) $sched->estimated_hours : (float) $plan->estimated_hours,
+                    'schedule_notes' => $sched?->notes,
                     'checklist' => is_array($plan->checklist) ? $plan->checklist : [],
                     'scheduled_date' => Carbon::parse($date)->format('d-m-Y'),
                     'scheduled_date_iso' => $date,
                     'execution_date' => $exec?->execution_date?->format('d-m-Y'),
                     'status' => $status,
                     'executor_name' => $exec?->executor_name,
+                    'verified_by' => $exec?->verified_by,
+                    'checklist_result' => is_array($exec?->checklist_result) ? $exec->checklist_result : [],
                     'findings' => $exec?->findings,
                     'action_taken' => $exec?->action_taken,
                     'actual_hours' => (float) ($exec?->actual_hours ?? 0),
@@ -136,6 +149,7 @@ class PreventiveMaintenanceService
             'rows' => $rows,
             'rows_by_machine' => $this->groupRowsByMachine($rows),
             'pm_start_date' => $pmStart->format('Y-m-d'),
+            'pm_end_date' => $pmEnd->format('Y-m-d'),
             'notifications_enabled' => $notificationsEnabled,
         ];
     }
@@ -148,8 +162,9 @@ class PreventiveMaintenanceService
     {
         $targetDate = Carbon::parse($targetDateIso)->startOfDay();
         $pmStart = $this->pmStartDate();
+        $pmEnd = $this->pmEndDate();
 
-        if ($targetDate->lt($pmStart)) {
+        if ($targetDate->lt($pmStart) || $targetDate->gt($pmEnd)) {
             return [
                 'date_iso' => $targetDate->format('Y-m-d'),
                 'date_label' => $targetDate->format('d-m-Y'),
@@ -157,6 +172,8 @@ class PreventiveMaintenanceService
                 'notifications_enabled' => false,
                 'pm_start_date' => $pmStart->format('Y-m-d'),
                 'pm_start_label' => $pmStart->format('d-m-Y'),
+                'pm_end_date' => $pmEnd->format('Y-m-d'),
+                'pm_end_label' => $pmEnd->format('d-m-Y'),
                 'total' => 0,
                 'today_count' => 0,
                 'overdue_count' => 0,
@@ -168,16 +185,16 @@ class PreventiveMaintenanceService
         }
 
         $plans = $this->plansQuery($lineCode)->with('machine')->get();
+        $persistedSchedules = $this->persistedSchedulesMap($plans, $pmStart, $targetDate);
+
         $allPics = $plans->pluck('pic_name')
+            ->merge($persistedSchedules->pluck('pic_name'))
             ->filter(fn ($p) => filled($p))
+            ->map(fn ($p) => trim((string) $p))
             ->unique()
             ->sort()
             ->values()
             ->all();
-
-        if ($picFilter !== null && $picFilter !== '') {
-            $plans = $plans->filter(fn (MaintenancePmPlan $p) => strcasecmp(trim((string) $p->pic_name), trim($picFilter)) === 0)->values();
-        }
 
         $executions = $this->executionsQuery($lineCode, $pmStart, $targetDate)
             ->get()
@@ -207,6 +224,12 @@ class PreventiveMaintenanceService
                         continue;
                     }
 
+                    $sched = $persistedSchedules->get($plan->id.'|'.$date);
+                    $effectivePic = trim((string) ($sched?->pic_name ?: ($plan->pic_name ?? 'Teknisi Maintenance')));
+                    if ($picFilter !== null && $picFilter !== '' && strcasecmp($effectivePic, trim($picFilter)) !== 0) {
+                        continue;
+                    }
+
                     $exec = $executions->get($plan->id.'|'.$date);
                     $isDone = $exec !== null && in_array($exec->status, ['selesai', 'tidak_dilakukan'], true);
                     $isToday = ($date === $targetDate->format('Y-m-d'));
@@ -216,6 +239,7 @@ class PreventiveMaintenanceService
                         continue;
                     }
 
+                    $effectiveHours = $sched ? (float) $sched->estimated_hours : (float) $plan->estimated_hours;
                     $isOverdue = ! $isToday;
                     if ($isToday) {
                         $todayCount++;
@@ -225,10 +249,11 @@ class PreventiveMaintenanceService
                     if ($isDone) {
                         $doneCount++;
                     }
-                    $totalHours += (float) $plan->estimated_hours;
+                    $totalHours += $effectiveHours;
 
                     $tasksByLine[$lc][] = [
                         'plan_id' => $plan->id,
+                        'schedule_id' => $sched?->id,
                         'machine_id' => $machine?->id,
                         'machine_code' => $machine?->code ?? '-',
                         'machine_name' => $machine?->name ?? '-',
@@ -236,8 +261,8 @@ class PreventiveMaintenanceService
                         'location' => $machine?->location ?? '',
                         'plan_name' => $plan->name,
                         'frequency' => $plan->frequency,
-                        'pic_name' => $plan->pic_name ?? 'Teknisi Maintenance',
-                        'estimated_hours' => (float) $plan->estimated_hours,
+                        'pic_name' => $effectivePic,
+                        'estimated_hours' => $effectiveHours,
                         'checklist' => is_array($plan->checklist) ? $plan->checklist : [],
                         'scheduled_date_iso' => $date,
                         'scheduled_date' => Carbon::parse($date)->format('d-m-Y'),
@@ -287,6 +312,8 @@ class PreventiveMaintenanceService
             'notifications_enabled' => true,
             'pm_start_date' => $pmStart->format('Y-m-d'),
             'pm_start_label' => $pmStart->format('d-m-Y'),
+            'pm_end_date' => $pmEnd->format('Y-m-d'),
+            'pm_end_label' => $pmEnd->format('d-m-Y'),
             'total' => $todayCount + $overdueCount,
             'today_count' => $todayCount,
             'overdue_count' => $overdueCount,
@@ -299,7 +326,498 @@ class PreventiveMaintenanceService
 
     public function pmStartDate(): Carbon
     {
-        return Carbon::parse((string) config('epindo.pm_start_date', '2026-12-15'))->startOfDay();
+        $configured = Carbon::parse((string) config('epindo.pm_start_date', '2027-01-01'))->startOfDay();
+        if (Schema::hasTable('maintenance_pm_schedules')) {
+            $minSched = MaintenancePmSchedule::query()->min('scheduled_date');
+            if ($minSched) {
+                $minCarbon = Carbon::parse($minSched)->startOfDay();
+                if ($minCarbon->lt($configured)) {
+                    return $minCarbon;
+                }
+            }
+        }
+
+        return $configured;
+    }
+
+    public function pmEndDate(): Carbon
+    {
+        $configured = Carbon::parse((string) config('epindo.pm_end_date', '2027-12-31'))->startOfDay();
+        if (Schema::hasTable('maintenance_pm_schedules')) {
+            $maxSched = MaintenancePmSchedule::query()->max('scheduled_date');
+            if ($maxSched) {
+                $maxCarbon = Carbon::parse($maxSched)->startOfDay();
+                if ($maxCarbon->gt($configured)) {
+                    return $maxCarbon;
+                }
+            }
+        }
+
+        return $configured;
+    }
+
+    /**
+     * Daftar hari libur nasional Indonesia + cuti bersama dari sistem HRD (project_epindo.kalender_kerja & cuti_bersama)
+     * + tanggal tambahan dari aturan user.
+     *
+     * @param  array<int, string>  $extraExcluded
+     * @return array<string, string> Map YYYY-MM-DD => keterangan
+     */
+    public function holidayDates(Carbon $start, Carbon $end, array $extraExcluded = []): array
+    {
+        $map = [];
+        foreach ((array) config('epindo.national_holidays', []) as $iso) {
+            if (is_string($iso) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $iso) === 1) {
+                $map[$iso] = 'Libur Nasional Indonesia';
+            }
+        }
+
+        // Ambil cuti bersama & hari libur resmi dari sistem HRD (project_epindo) secara read-only.
+        if ($this->canQueryMaster()) {
+            $cacheKey = 'pm.hrd_holidays.'.$start->format('Y').'_'.$end->format('Y');
+            $hrdHolidays = Cache::remember($cacheKey, 600, function () use ($start, $end): array {
+                $found = [];
+                try {
+                    $conn = DB::connection('epindo_master');
+                    $yStart = $start->copy()->startOfYear()->format('Y-m-d');
+                    $yEnd = $end->copy()->endOfYear()->format('Y-m-d');
+
+                    // 1. kalender_kerja: ambil baris libur dengan jenis_libur (cuti bersama, nasional, keagamaan, dll.)
+                    if ($conn->getSchemaBuilder()->hasTable('kalender_kerja')) {
+                        $rows = $conn->table('kalender_kerja')
+                            ->where('status', 'libur')
+                            ->whereNotNull('jenis_libur')
+                            ->where('jenis_libur', '!=', '')
+                            ->whereDate('tanggal', '>=', $yStart)
+                            ->whereDate('tanggal', '<=', $yEnd)
+                            ->get(['tanggal', 'jenis_libur', 'keterangan']);
+
+                        foreach ($rows as $row) {
+                            $iso = substr((string) $row->tanggal, 0, 10);
+                            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $iso) === 1) {
+                                $label = trim((string) ($row->keterangan ?: $row->jenis_libur ?: 'Libur HRD'));
+                                $found[$iso] = 'HRD: '.$label;
+                            }
+                        }
+                    }
+
+                    // 2. cuti_bersama: rentang tgl_mulai..tgl_selesai (maks 31 hari agar aman dari data test)
+                    if ($conn->getSchemaBuilder()->hasTable('cuti_bersama')) {
+                        $cbRows = $conn->table('cuti_bersama')
+                            ->whereNotNull('tgl_mulai')
+                            ->whereNotNull('tgl_selesai')
+                            ->get(['tgl_mulai', 'tgl_selesai', 'keterangan']);
+
+                        foreach ($cbRows as $cb) {
+                            $s = Carbon::parse(substr((string) $cb->tgl_mulai, 0, 10))->startOfDay();
+                            $e = Carbon::parse(substr((string) $cb->tgl_selesai, 0, 10))->startOfDay();
+                            if ($e->lt($s) || $s->diffInDays($e) > 31) {
+                                continue;
+                            }
+                            $label = trim((string) ($cb->keterangan ?: 'Cuti Bersama HRD'));
+                            for ($cur = $s->copy(); $cur->lte($e); $cur->addDay()) {
+                                $iso = $cur->format('Y-m-d');
+                                if ($iso >= $yStart && $iso <= $yEnd) {
+                                    $found[$iso] = 'HRD Cuti Bersama: '.$label;
+                                }
+                            }
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    \Log::warning('PM holidayDates HRD sync warning: '.$e->getMessage());
+                }
+
+                return $found;
+            });
+
+            foreach ($hrdHolidays as $iso => $lbl) {
+                $map[$iso] = $lbl;
+            }
+        }
+
+        foreach ($extraExcluded as $iso) {
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $iso) === 1) {
+                $map[$iso] = 'Aturan User (Libur Tambahan)';
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * Generate schedule Preventive Maintenance untuk rentang tanggal yang BELUM terlewati.
+     *
+     * Aturan dasar:
+     * 1. Hari kerja Senin s/d Sabtu (kecuali Minggu).
+     * 2. PM yang memerlukan pengukuran saat mesin hidup dijadwalkan Senin s/d Jumat.
+     * 3. Mengikuti kalender libur Indonesia + cuti bersama sistem HRD (+ tanggal libur tambahan dari aturan user).
+     * 4. Pekerjaan disusun merata setiap hari kerja (load balancing).
+     * 5. Waktu pelaksanaan maksimum 0.5 jam (30 menit) per mesin.
+     * 6. Data hasil realisasi (`maintenance_pm_executions`) TIDAK tersentuh / tetap aman.
+     *
+     * @return array<string, mixed>
+     */
+    public function generateSchedule(
+        string $startDateIso,
+        string $endDateIso,
+        ?string $lineCode,
+        ?string $customRules,
+        int $userId,
+        ?Carbon $referenceDate = null
+    ): array {
+        $today = ($referenceDate ?? Carbon::now())->startOfDay();
+        $start = Carbon::parse($startDateIso)->startOfDay();
+        $end = Carbon::parse($endDateIso)->startOfDay();
+
+        if ($start->lt($today)) {
+            throw new \InvalidArgumentException('Tanggal awal tidak boleh kurang dari hari ini ('.$today->format('d-m-Y').'). Generate hanya boleh untuk tanggal yang belum terlewati.');
+        }
+
+        if ($end->lt($start)) {
+            throw new \InvalidArgumentException('Tanggal akhir harus sama atau setelah tanggal awal.');
+        }
+
+        if ($start->diffInDays($end) > 732) {
+            throw new \InvalidArgumentException('Rentang generate maksimum 732 hari (2 tahun).');
+        }
+
+        // Parse tanggal libur tambahan (format YYYY-MM-DD) jika ditulis di kolom aturan user.
+        $extraExcluded = [];
+        if (filled($customRules)) {
+            preg_match_all('/\b(20\d{2}-\d{2}-\d{2})\b/', (string) $customRules, $dm);
+            $extraExcluded = array_values(array_unique($dm[1] ?? []));
+        }
+
+        $holidaysMap = $this->holidayDates($start, $end, $extraExcluded);
+        $plans = $this->plansQuery($lineCode)->with('machine')->get();
+
+        if ($plans->isEmpty()) {
+            throw new \InvalidArgumentException('Tidak ada rencana Preventive Maintenance aktif untuk line yang dipilih.');
+        }
+
+        $planIds = $plans->pluck('id')->all();
+
+        // Kumpulkan semua realisasi yang sudah ada dalam rentang tanggal agar TIDAK pernah terpengaruh.
+        $existingExecutions = MaintenancePmExecution::query()
+            ->whereIn('maintenance_pm_plan_id', $planIds)
+            ->whereBetween('scheduled_date', [$start->format('Y-m-d'), $end->format('Y-m-d')])
+            ->get(['maintenance_pm_plan_id', 'scheduled_date']);
+
+        $realizedKeys = [];
+        $realizedByDate = [];
+        foreach ($existingExecutions as $ex) {
+            $dIso = $ex->scheduled_date->format('Y-m-d');
+            $realizedKeys[$ex->maintenance_pm_plan_id.'|'.$dIso] = true;
+            $realizedByDate[$dIso] = ($realizedByDate[$dIso] ?? 0) + 1;
+        }
+
+        $batchId = (string) Str::uuid();
+        $now = now();
+        $recordsToInsert = [];
+        $totalWorkdays = 0;
+        $holidaysInRange = [];
+        $hrdCutiCount = 0;
+        $tasksPerDay = [];
+
+        $cursorMonth = $start->copy()->startOfMonth();
+        $endMonth = $end->copy()->startOfMonth();
+
+        while ($cursorMonth->lte($endMonth)) {
+            $mStart = $cursorMonth->copy()->startOfMonth();
+            $mEnd = $cursorMonth->copy()->endOfMonth();
+            $winStart = $mStart->lt($start) ? $start->copy() : $mStart;
+            $winEnd = $mEnd->gt($end) ? $end->copy() : $mEnd;
+
+            $workdays = [];
+            $weekdaysMonFri = [];
+            $weeks = [];
+
+            for ($d = $winStart->copy(); $d->lte($winEnd); $d->addDay()) {
+                $iso = $d->format('Y-m-d');
+                if ($d->isSunday()) {
+                    continue;
+                }
+                if (isset($holidaysMap[$iso])) {
+                    $holidaysInRange[$iso] = $holidaysMap[$iso];
+                    if (stripos($holidaysMap[$iso], 'HRD') !== false) {
+                        $hrdCutiCount++;
+                    }
+                    continue;
+                }
+
+                $workdays[] = $iso;
+                $weekKey = $d->isoWeekYear.'-'.str_pad((string) $d->isoWeek, 2, '0', STR_PAD_LEFT);
+                $weeks[$weekKey] ??= ['mon_fri' => [], 'sat' => [], 'all' => []];
+                if ($d->isSaturday()) {
+                    $weeks[$weekKey]['sat'][] = $iso;
+                } else {
+                    $weekdaysMonFri[] = $iso;
+                    $weeks[$weekKey]['mon_fri'][] = $iso;
+                }
+                $weeks[$weekKey]['all'][] = $iso;
+            }
+
+            if ($workdays === []) {
+                $cursorMonth->addMonth();
+                continue;
+            }
+
+            $totalWorkdays += count($workdays);
+            $dailyLoad = [];
+            foreach ($workdays as $wd) {
+                // Sertakan beban realisasi yang sudah ada di tanggal tersebut agar balancing tetap adil.
+                $dailyLoad[$wd] = ($realizedByDate[$wd] ?? 0) * 0.5;
+                $tasksPerDay[$wd] = $realizedByDate[$wd] ?? 0;
+            }
+
+            $weekList = array_values($weeks);
+            $weekCount = count($weekList);
+            $monthNum = (int) $cursorMonth->month;
+
+            $sortedPlans = $plans->sort(function (MaintenancePmPlan $a, MaintenancePmPlan $b) {
+                $runCmp = (int) $this->requiresRunningMeasurement($b) <=> (int) $this->requiresRunningMeasurement($a);
+                if ($runCmp !== 0) {
+                    return $runCmp;
+                }
+                $weightCmp = $this->planWorkload($b) <=> $this->planWorkload($a);
+
+                return $weightCmp !== 0 ? $weightCmp : ($a->id <=> $b->id);
+            });
+
+            foreach ($sortedPlans as $plan) {
+                $monFriOnly = $this->requiresRunningMeasurement($plan);
+                // Aturan #5: waktu pelaksanaan maksimum 0.5 jam per mesin.
+                $rawHours = (float) $plan->estimated_hours;
+                $cappedHours = $rawHours > 0 ? min(0.5, $rawHours) : 0.5;
+                // Bobot balancing menggabungkan jam kerja (maks 0.5j) + hitungan pekerjaan agar benar-benar merata.
+                $weight = $cappedHours + 0.5;
+
+                $dates = [];
+                switch ($plan->frequency) {
+                    case 'Harian':
+                        $dates = $monFriOnly ? $weekdaysMonFri : $workdays;
+                        foreach ($dates as $dt) {
+                            $dailyLoad[$dt] += $weight;
+                            $tasksPerDay[$dt]++;
+                        }
+                        break;
+
+                    case 'Mingguan':
+                        foreach ($weekList as $wk) {
+                            $candidates = $monFriOnly ? $wk['mon_fri'] : $wk['all'];
+                            $chosen = $this->pickLeastLoadedDay($candidates, $dailyLoad);
+                            if ($chosen !== null) {
+                                $dates[] = $chosen;
+                                $dailyLoad[$chosen] += $weight;
+                                $tasksPerDay[$chosen]++;
+                            }
+                        }
+                        break;
+
+                    case '2 Mingguan':
+                        $startOffset = $plan->id % 2;
+                        $targetWeekIndices = [];
+                        for ($wi = $startOffset; $wi < $weekCount; $wi += 2) {
+                            $targetWeekIndices[] = $wi;
+                        }
+                        if ($targetWeekIndices === [] && $weekCount > 0) {
+                            $targetWeekIndices = [0];
+                        }
+                        foreach ($targetWeekIndices as $wi) {
+                            $wk = $weekList[$wi];
+                            $candidates = $monFriOnly ? $wk['mon_fri'] : $wk['all'];
+                            $chosen = $this->pickLeastLoadedDay($candidates, $dailyLoad);
+                            if ($chosen !== null) {
+                                $dates[] = $chosen;
+                                $dailyLoad[$chosen] += $weight;
+                                $tasksPerDay[$chosen]++;
+                            }
+                        }
+                        break;
+
+                    case 'Triwulan':
+                        if ((($monthNum - 1) % 3) === ($plan->id % 3)) {
+                            $candidates = $monFriOnly ? $weekdaysMonFri : $workdays;
+                            $chosen = $this->pickLeastLoadedDay($candidates, $dailyLoad);
+                            if ($chosen !== null) {
+                                $dates[] = $chosen;
+                                $dailyLoad[$chosen] += $weight;
+                                $tasksPerDay[$chosen]++;
+                            }
+                        }
+                        break;
+
+                    case 'Tahunan':
+                        if (((($plan->id - 1) % 12) + 1) === $monthNum) {
+                            $candidates = $monFriOnly ? $weekdaysMonFri : $workdays;
+                            $chosen = $this->pickLeastLoadedDay($candidates, $dailyLoad);
+                            if ($chosen !== null) {
+                                $dates[] = $chosen;
+                                $dailyLoad[$chosen] += $weight;
+                                $tasksPerDay[$chosen]++;
+                            }
+                        }
+                        break;
+
+                    case 'Bulanan':
+                    default:
+                        $candidates = $monFriOnly ? $weekdaysMonFri : $workdays;
+                        $chosen = $this->pickLeastLoadedDay($candidates, $dailyLoad);
+                        if ($chosen !== null) {
+                            $dates[] = $chosen;
+                            $dailyLoad[$chosen] += $weight;
+                            $tasksPerDay[$chosen]++;
+                        }
+                        break;
+                }
+
+                foreach (array_unique($dates) as $dt) {
+                    // Jangan timpa tanggal yang sudah punya realisasi.
+                    if (isset($realizedKeys[$plan->id.'|'.$dt])) {
+                        continue;
+                    }
+                    $recordsToInsert[] = [
+                        'maintenance_pm_plan_id' => $plan->id,
+                        'maintenance_machine_id' => $plan->maintenance_machine_id,
+                        'line_code' => $plan->machine?->line_code ?? ($lineCode ?? 'GENERAL'),
+                        'scheduled_date' => $dt,
+                        'estimated_hours' => round($cappedHours, 2),
+                        'requires_running' => $monFriOnly,
+                        'pic_name' => $plan->pic_name ?: 'Operator & Leader Maintenance Mesin',
+                        'source' => 'generated',
+                        'generation_batch_id' => $batchId,
+                        'generation_rules' => filled($customRules) ? trim((string) $customRules) : null,
+                        'generated_by' => $userId,
+                        'updated_by' => $userId,
+                        'notes' => null,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+            }
+
+            $cursorMonth->addMonth();
+        }
+
+        if ($totalWorkdays === 0) {
+            throw new \InvalidArgumentException('Tidak ditemukan hari kerja aktif (Senin–Sabtu di luar libur nasional/cuti bersama HRD) pada rentang tanggal yang dipilih.');
+        }
+
+        $deletedPreviousCount = 0;
+
+        DB::transaction(function () use ($planIds, $recordsToInsert, &$deletedPreviousCount): void {
+            // Ambil seluruh realisasi PM yang sudah ada pada plan terkait agar TIDAK pernah terhapus.
+            $allRealizedKeys = MaintenancePmExecution::query()
+                ->whereIn('maintenance_pm_plan_id', $planIds)
+                ->get(['maintenance_pm_plan_id', 'scheduled_date'])
+                ->mapWithKeys(fn ($ex) => [$ex->maintenance_pm_plan_id.'|'.$ex->scheduled_date->format('Y-m-d') => true])
+                ->all();
+
+            // Hapus SELURUH schedule sebelumnya pada plan/line terpilih yang belum memiliki realisasi PM.
+            $previousSchedules = MaintenancePmSchedule::query()
+                ->whereIn('maintenance_pm_plan_id', $planIds)
+                ->get(['id', 'maintenance_pm_plan_id', 'scheduled_date']);
+
+            $idsToDelete = [];
+            foreach ($previousSchedules as $ps) {
+                $key = $ps->maintenance_pm_plan_id.'|'.$ps->scheduled_date->format('Y-m-d');
+                if (! isset($allRealizedKeys[$key])) {
+                    $idsToDelete[] = $ps->id;
+                }
+            }
+
+            if ($idsToDelete !== []) {
+                $deletedPreviousCount = count($idsToDelete);
+                foreach (array_chunk($idsToDelete, 500) as $chunk) {
+                    MaintenancePmSchedule::query()->whereIn('id', $chunk)->delete();
+                }
+            }
+
+            // Bersihkan juga schedule_overrides lama pada plan yang digenerate (tanpa menyentuh realisasi).
+            MaintenancePmPlan::query()
+                ->whereIn('id', $planIds)
+                ->whereNotNull('schedule_overrides')
+                ->update(['schedule_overrides' => null]);
+
+            foreach (array_chunk($recordsToInsert, 50) as $chunk) {
+                MaintenancePmSchedule::query()->insert($chunk);
+            }
+        });
+
+        $dayCounts = array_values($tasksPerDay);
+
+        return [
+            'batch_id' => $batchId,
+            'start_date' => $start->format('d-m-Y'),
+            'end_date' => $end->format('d-m-Y'),
+            'line_code' => $lineCode ?: 'Semua Line',
+            'workdays_count' => $totalWorkdays,
+            'holidays_excluded' => count($holidaysInRange),
+            'hrd_cuti_bersama_count' => $hrdCutiCount,
+            'deleted_previous_count' => $deletedPreviousCount,
+            'generated_count' => count($recordsToInsert),
+            'preserved_realizations' => count($realizedKeys),
+            'max_hours_per_machine' => 0.5,
+            'min_tasks_per_day' => $dayCounts !== [] ? min($dayCounts) : 0,
+            'max_tasks_per_day' => $dayCounts !== [] ? max($dayCounts) : 0,
+            'avg_tasks_per_day' => $dayCounts !== [] ? round(array_sum($dayCounts) / count($dayCounts), 1) : 0.0,
+        ];
+    }
+
+    /**
+     * Metadata batch generate terakhir untuk ditampilkan di dashboard PM.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function latestGenerationMeta(?string $lineCode = null): ?array
+    {
+        if (! Schema::hasTable('maintenance_pm_schedules')) {
+            return null;
+        }
+
+        $latest = MaintenancePmSchedule::query()
+            ->whereNotNull('generation_batch_id')
+            ->when($lineCode, fn ($q) => $q->where('line_code', $lineCode))
+            ->with('generator:id,name')
+            ->latest('id')
+            ->first();
+
+        if (! $latest) {
+            return null;
+        }
+
+        $stats = MaintenancePmSchedule::query()
+            ->where('generation_batch_id', $latest->generation_batch_id)
+            ->selectRaw('COUNT(*) as total, MIN(scheduled_date) as min_date, MAX(scheduled_date) as max_date')
+            ->first();
+
+        return [
+            'batch_id' => $latest->generation_batch_id,
+            'total' => (int) ($stats->total ?? 0),
+            'min_date' => $stats?->min_date ? Carbon::parse($stats->min_date)->format('d-m-Y') : '-',
+            'max_date' => $stats?->max_date ? Carbon::parse($stats->max_date)->format('d-m-Y') : '-',
+            'generated_by' => $latest->generator?->name ?? 'Kepala Divisi',
+            'generated_at' => $latest->created_at?->format('d-m-Y H:i'),
+            'rules' => $latest->generation_rules,
+        ];
+    }
+
+    /**
+     * Ambil map jadwal tersimpan di `maintenance_pm_schedules` untuk sekumpulan plan pada rentang tanggal.
+     *
+     * @return Collection<string, MaintenancePmSchedule>
+     */
+    private function persistedSchedulesMap(Collection $plans, Carbon $start, Carbon $end): Collection
+    {
+        if ($plans->isEmpty() || ! Schema::hasTable('maintenance_pm_schedules')) {
+            return collect();
+        }
+
+        return MaintenancePmSchedule::query()
+            ->whereIn('maintenance_pm_plan_id', $plans->pluck('id')->all())
+            ->whereBetween('scheduled_date', [$start->format('Y-m-d'), $end->format('Y-m-d')])
+            ->get()
+            ->keyBy(fn (MaintenancePmSchedule $s) => $s->maintenance_pm_plan_id.'|'.$s->scheduled_date->format('Y-m-d'));
     }
 
     /**
@@ -308,8 +826,18 @@ class PreventiveMaintenanceService
      *
      * @return array<string, mixed>
      */
-    public function printSheets(?string $lineCode, int $year, int $month, ?string $taskDate = null, ?int $workPeriod = null, ?string $department = null): array
-    {
+    public function printSheets(
+        ?string $lineCode,
+        int $year,
+        int $month,
+        ?string $taskDate = null,
+        ?int $workPeriod = null,
+        ?string $department = null,
+        string $statusFilter = 'pending',
+        ?int $machineId = null
+    ): array {
+        $statusFilter = in_array($statusFilter, ['pending', 'done', 'all'], true) ? $statusFilter : 'pending';
+        $machineId = ($machineId !== null && $machineId > 0) ? $machineId : null;
         $periodStart = Carbon::create($year, $month, 1)->startOfMonth();
         $periodEnd = $periodStart->copy()->endOfMonth();
         $daysInMonth = (int) $periodStart->daysInMonth;
@@ -355,15 +883,29 @@ class PreventiveMaintenanceService
                 continue;
             }
 
-            // Hilangkan jadwal yang sudah dilaksanakan/selesai dari tampilan print out.
-            if ($row['execution_id'] !== null && in_array($row['status'], ['selesai', 'tidak_dilakukan'], true)) {
+            if ($machineId !== null && (int) ($row['machine_id'] ?? 0) !== $machineId) {
                 continue;
             }
 
-            // Jika filter tanggal diisi, tampilkan semua jadwal yang belum dikerjakan hingga tanggal tersebut (carry-over).
+            $isCompletedRow = $row['execution_id'] !== null && in_array($row['status'], ['selesai', 'tidak_dilakukan'], true);
+
+            // Jika filter 'pending' (Belum Diisi), hilangkan jadwal yang sudah dilaksanakan/selesai.
+            if ($statusFilter === 'pending' && $isCompletedRow) {
+                continue;
+            }
+
+            // Jika filter tanggal diisi:
+            // - untuk 'pending': tampilkan jadwal belum dikerjakan hingga tanggal tersebut (carry-over)
+            // - untuk 'done' / 'all': tampilkan jadwal tepat pada tanggal tersebut
             if ($taskDate !== null && $taskDate !== '') {
-                if ($row['scheduled_date_iso'] > $taskDate || $row['scheduled_date_iso'] < $pmStartIso) {
-                    continue;
+                if ($statusFilter === 'pending') {
+                    if ($row['scheduled_date_iso'] > $taskDate || $row['scheduled_date_iso'] < $pmStartIso) {
+                        continue;
+                    }
+                } else {
+                    if ($row['scheduled_date_iso'] !== $taskDate) {
+                        continue;
+                    }
                 }
             }
 
@@ -388,6 +930,10 @@ class PreventiveMaintenanceService
                     'location' => $row['location'],
                     'plans' => [],
                     'fillable_tasks' => [],
+                    'has_executed' => false,
+                    'executed_count' => 0,
+                    'day_meta' => [],
+                    'notes' => [],
                 ];
             }
 
@@ -401,13 +947,57 @@ class PreventiveMaintenanceService
                     'checklist' => $checklist,
                     'scheduled_days' => [],
                     'executed_days' => [],
+                    'item_values' => [],
                 ];
             }
 
             $machinesMap[$mKey]['plans'][$planKey]['scheduled_days'][$dayNum] = true;
-            $isExecuted = $row['execution_id'] !== null && in_array($row['status'], ['selesai', 'sebagian'], true);
+            $isExecuted = $row['execution_id'] !== null && in_array($row['status'], ['selesai', 'sebagian', 'terlambat', 'tidak_dilakukan'], true);
             if ($isExecuted) {
-                $machinesMap[$mKey]['plans'][$planKey]['executed_days'][$dayNum] = true;
+                $machinesMap[$mKey]['has_executed'] = true;
+                $machinesMap[$mKey]['executed_count']++;
+                $machinesMap[$mKey]['plans'][$planKey]['executed_days'][$dayNum] = $row['status'];
+
+                $chkRes = is_array($row['checklist_result'] ?? null) ? $row['checklist_result'] : [];
+                $hasNg = false;
+                foreach ($checklist as $cIdx => $rawChk) {
+                    $val = null;
+                    if (isset($chkRes[$cIdx]) && is_array($chkRes[$cIdx])) {
+                        $val = trim((string) ($chkRes[$cIdx]['value'] ?? ''));
+                    } elseif (isset($chkRes[$cIdx]) && is_scalar($chkRes[$cIdx])) {
+                        $val = trim((string) $chkRes[$cIdx]);
+                    }
+                    if ($val === '' || $val === null) {
+                        $val = $row['status'] === 'tidak_dilakukan' ? '-' : 'OK';
+                    }
+                    if (strcasecmp($val, 'NG') === 0) {
+                        $hasNg = true;
+                    }
+                    $machinesMap[$mKey]['plans'][$planKey]['item_values'][$cIdx][$dayNum] = $val;
+                }
+
+                $noteParts = array_filter([
+                    filled($row['findings'] ?? null) ? trim((string) $row['findings']) : null,
+                    filled($row['action_taken'] ?? null) ? 'Tindakan: '.trim((string) $row['action_taken']) : null,
+                ]);
+                if ($noteParts !== []) {
+                    $noteStr = 'Tgl '.$dayNum.': '.implode(' | ', $noteParts);
+                    $machinesMap[$mKey]['notes'][$noteStr] = $noteStr;
+                }
+
+                $execName = trim((string) ($row['executor_name'] ?? ''));
+                $shortExec = $execName !== '' ? explode(' ', $execName)[0] : '✓';
+                $verifName = trim((string) ($row['verified_by'] ?? ''));
+                $shortVerif = $verifName !== '' ? explode(' ', $verifName)[0] : '';
+                $prevJudgment = $machinesMap[$mKey]['day_meta'][$dayNum]['judgment'] ?? 'OK';
+
+                $machinesMap[$mKey]['day_meta'][$dayNum] = [
+                    'judgment' => ($hasNg || $prevJudgment === 'NG') ? 'NG' : ($row['status'] === 'tidak_dilakukan' ? 'N/A' : 'OK'),
+                    'executor' => $shortExec,
+                    'executor_full' => $execName,
+                    'verified_by' => $shortVerif,
+                    'execution_date' => $row['execution_date'] ?? null,
+                ];
             } else {
                 $machinesMap[$mKey]['fillable_tasks'][] = [
                     'plan_id' => $row['plan_id'],
@@ -422,13 +1012,19 @@ class PreventiveMaintenanceService
 
         $sheets = [];
         foreach ($machinesMap as $machine) {
+            if ($statusFilter === 'done' && ! $machine['has_executed']) {
+                continue;
+            }
+
             $items = [];
             $no = 1;
             foreach ($machine['plans'] as $plan) {
-                foreach ($plan['checklist'] as $rawLine) {
+                foreach ($plan['checklist'] as $cIdx => $rawLine) {
                     $parsed = $this->parseChecklistLine((string) $rawLine);
                     $items[] = [
                         'no' => $no++,
+                        'plan_id' => $plan['plan_id'],
+                        'frequency' => $plan['frequency'],
                         'item' => $parsed['item'],
                         'metode' => $parsed['metode'],
                         'standar' => $parsed['standar'],
@@ -436,6 +1032,7 @@ class PreventiveMaintenanceService
                         'freq_short' => $plan['freq_short'],
                         'scheduled_days' => $plan['scheduled_days'],
                         'executed_days' => $plan['executed_days'],
+                        'day_values' => $plan['item_values'][$cIdx] ?? [],
                     ];
                 }
             }
@@ -445,6 +1042,7 @@ class PreventiveMaintenanceService
             }
 
             $sheets[] = [
+                'machine_id' => $machine['machine_id'],
                 'machine_code' => $machine['machine_code'],
                 'machine_name' => $machine['machine_name'],
                 'line_code' => $machine['line_code'],
@@ -452,6 +1050,9 @@ class PreventiveMaintenanceService
                 'location' => $machine['location'],
                 'items' => $items,
                 'fillable_tasks' => $machine['fillable_tasks'],
+                'executed_count' => $machine['executed_count'],
+                'day_meta' => $machine['day_meta'],
+                'notes' => array_values($machine['notes']),
             ];
         }
 
@@ -468,6 +1069,8 @@ class PreventiveMaintenanceService
             'year' => $year,
             'month' => $month,
             'task_date' => $taskDate,
+            'status_filter' => $statusFilter,
+            'machine_id' => $machineId,
             'work_period' => $workPeriod,
             'total_periods' => $totalPeriods,
             'display_days' => $displayDays,
@@ -521,9 +1124,9 @@ class PreventiveMaintenanceService
     /**
      * Rekap temuan (tidak normalitas) per mesin — untuk preventive action.
      */
-    public function findingsRecap(?string $lineCode, int $year, int $month): array
+    public function findingsRecap(?string $lineCode, int $year, int $month, ?array $summary = null): array
     {
-        $summary = $this->summary($lineCode, $year, $month);
+        $summary ??= $this->summary($lineCode, $year, $month);
 
         return collect($summary['rows'])
             ->filter(fn ($r) => filled($r['findings']))
@@ -708,8 +1311,62 @@ class PreventiveMaintenanceService
      */
     private function buildBalancedMonthlySchedule(Collection $plans, Carbon $periodStart, Carbon $periodEnd): array
     {
-        $holidays = array_flip((array) config('epindo.national_holidays', []));
+        // Untuk setiap plan yang sudah pernah di-generate (memiliki baris di `maintenance_pm_schedules`),
+        // gunakan HANYA jadwal tersimpan tersebut + realisasi eksekusi (jadwal sintetis lama tidak dimunculkan lagi).
+        $generatedPlanIds = [];
+        $persistedByPlan = [];
+        if ($plans->isNotEmpty() && Schema::hasTable('maintenance_pm_schedules')) {
+            $planIds = $plans->pluck('id')->all();
+            $generatedPlanIds = MaintenancePmSchedule::query()
+                ->whereIn('maintenance_pm_plan_id', $planIds)
+                ->distinct()
+                ->pluck('maintenance_pm_plan_id')
+                ->flip()
+                ->all();
+
+            if ($generatedPlanIds !== []) {
+                $persistedRows = MaintenancePmSchedule::query()
+                    ->whereIn('maintenance_pm_plan_id', array_keys($generatedPlanIds))
+                    ->whereBetween('scheduled_date', [$periodStart->format('Y-m-d'), $periodEnd->format('Y-m-d')])
+                    ->orderBy('scheduled_date')
+                    ->get(['maintenance_pm_plan_id', 'scheduled_date']);
+
+                foreach ($persistedRows as $pr) {
+                    $persistedByPlan[$pr->maintenance_pm_plan_id][] = $pr->scheduled_date->format('Y-m-d');
+                }
+
+                // Pastikan setiap realisasi eksekusi yang sudah ada di bulan ini juga selalu tampil.
+                $execRows = MaintenancePmExecution::query()
+                    ->whereIn('maintenance_pm_plan_id', array_keys($generatedPlanIds))
+                    ->whereBetween('scheduled_date', [$periodStart->format('Y-m-d'), $periodEnd->format('Y-m-d')])
+                    ->get(['maintenance_pm_plan_id', 'scheduled_date']);
+
+                foreach ($execRows as $er) {
+                    $persistedByPlan[$er->maintenance_pm_plan_id][] = $er->scheduled_date->format('Y-m-d');
+                }
+            }
+        }
+
+        $schedule = [];
+        $remainingPlans = collect();
+        foreach ($plans as $plan) {
+            if (isset($generatedPlanIds[$plan->id])) {
+                $dates = array_values(array_unique($persistedByPlan[$plan->id] ?? []));
+                sort($dates);
+                $schedule[$plan->id] = $dates;
+            } else {
+                $remainingPlans->push($plan);
+            }
+        }
+
+        if ($remainingPlans->isEmpty()) {
+            return $schedule;
+        }
+
+        $plans = $remainingPlans;
+        $holidays = $this->holidayDates($periodStart, $periodEnd);
         $pmStart = $this->pmStartDate();
+        $pmEnd = $this->pmEndDate();
         $workdays = [];
         $weekdaysMonFri = [];
         $saturdays = [];
@@ -717,11 +1374,12 @@ class PreventiveMaintenanceService
 
         for ($d = $periodStart->copy(); $d->lte($periodEnd); $d->addDay()) {
             $iso = $d->format('Y-m-d');
-            if ($d->lt($pmStart) || $d->isSunday() || isset($holidays[$iso])) {
+            if ($d->lt($pmStart) || $d->gt($pmEnd) || $d->isSunday() || isset($holidays[$iso])) {
                 continue;
             }
             $workdays[] = $iso;
             $weekKey = $d->isoWeekYear.'-'.str_pad((string) $d->isoWeek, 2, '0', STR_PAD_LEFT);
+            $weeks[$weekKey] ??= ['mon_fri' => [], 'sat' => [], 'all' => []];
             if ($d->isSaturday()) {
                 $saturdays[] = $iso;
                 $weeks[$weekKey]['sat'][] = $iso;
@@ -841,10 +1499,54 @@ class PreventiveMaintenanceService
                     break;
             }
 
-            $schedule[$plan->id] = $dates;
+            $schedule[$plan->id] = $this->applyScheduleOverrides($plan, $dates, $periodStart, $periodEnd, $pmStart, $pmEnd);
         }
 
         return $schedule;
+    }
+
+    /**
+     * Terapkan pemindahan tanggal manual (`schedule_overrides`: orig_date => new_date)
+     * termasuk pemindahan lintas bulan dalam periode berlaku PM.
+     *
+     * @param  array<int, string>  $dates
+     * @return array<int, string>
+     */
+    private function applyScheduleOverrides(
+        MaintenancePmPlan $plan,
+        array $dates,
+        Carbon $periodStart,
+        Carbon $periodEnd,
+        Carbon $pmStart,
+        Carbon $pmEnd
+    ): array {
+        $overrides = is_array($plan->schedule_overrides) ? $plan->schedule_overrides : [];
+        if ($overrides === []) {
+            return $dates;
+        }
+
+        $pStartIso = $periodStart->format('Y-m-d');
+        $pEndIso = $periodEnd->format('Y-m-d');
+        $pmStartIso = $pmStart->format('Y-m-d');
+        $pmEndIso = $pmEnd->format('Y-m-d');
+
+        $dateSet = array_flip($dates);
+
+        foreach ($overrides as $origDate => $newDate) {
+            if (! is_string($origDate) || ! is_string($newDate)) {
+                continue;
+            }
+            unset($dateSet[$origDate]);
+
+            if ($newDate >= $pStartIso && $newDate <= $pEndIso && $newDate >= $pmStartIso && $newDate <= $pmEndIso) {
+                $dateSet[$newDate] = true;
+            }
+        }
+
+        $result = array_keys($dateSet);
+        sort($result);
+
+        return $result;
     }
 
     /**
@@ -1035,47 +1737,83 @@ class PreventiveMaintenanceService
             'manager' => ['name' => 'KASMIN GURNING', 'nik' => '1587', 'title' => 'Manager MTC'],
         ];
 
-        try {
-            $employees = DB::connection('epindo_master')
-                ->table('karyawan_all')
-                ->where('divisi', 'MAINTENANCE')
-                ->where(function ($q) {
-                    $q->whereNull('status')
-                        ->orWhereNotIn('status', ['RESIGN', 'KELUAR', 'NONAKTIF']);
-                })
-                ->orderBy('id')
-                ->get(['nik', 'nama', 'jabatan', 'lane']);
-
-            if ($employees->isEmpty()) {
-                return $defaults;
-            }
-
-            $leader = $employees->first(fn ($e) => stripos((string) $e->jabatan, 'LEADER') !== false)
-                ?? $employees->first(fn ($e) => stripos((string) $e->jabatan, 'SENIOR OPERATOR') !== false && stripos((string) $e->lane, 'PREVENTIVE') !== false)
-                ?? $employees->first(fn ($e) => stripos((string) $e->jabatan, 'SENIOR OPERATOR') !== false);
-
-            $supervisor = $employees->first(fn ($e) => strtoupper((string) $e->jabatan) === 'SUPERVISOR' && stripos((string) $e->lane, 'PREVENTIVE') !== false)
-                ?? $employees->first(fn ($e) => strtoupper((string) $e->jabatan) === 'SUPERVISOR');
-
-            $manager = $employees->first(fn ($e) => strtoupper((string) $e->jabatan) === 'MANAGER');
-
-            if ($leader) {
-                $defaults['leader']['name'] = trim((string) $leader->nama);
-                $defaults['leader']['nik'] = (string) ($leader->nik ?? '-');
-            }
-            if ($supervisor) {
-                $defaults['supervisor']['name'] = trim((string) $supervisor->nama);
-                $defaults['supervisor']['nik'] = (string) ($supervisor->nik ?? '-');
-            }
-            if ($manager) {
-                $defaults['manager']['name'] = trim((string) $manager->nama);
-                $defaults['manager']['nik'] = (string) ($manager->nik ?? '-');
-            }
-        } catch (\Throwable) {
-            // Gunakan fallback default jika koneksi epindo_master tidak tersedia
+        if (! $this->canQueryMaster()) {
+            return $defaults;
         }
 
-        return $defaults;
+        $resolver = function () use ($defaults): array {
+            try {
+                $employees = DB::connection('epindo_master')
+                    ->table('karyawan_all')
+                    ->where('divisi', 'MAINTENANCE')
+                    ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
+                    ->orderBy('id')
+                    ->get(['nik', 'nama', 'jabatan', 'lane']);
+
+                if ($employees->isEmpty()) {
+                    return $defaults;
+                }
+
+                $leader = $employees->first(fn ($e) => stripos((string) $e->jabatan, 'LEADER') !== false)
+                    ?? $employees->first(fn ($e) => stripos((string) $e->jabatan, 'SENIOR OPERATOR') !== false && stripos((string) $e->lane, 'PREVENTIVE') !== false)
+                    ?? $employees->first(fn ($e) => stripos((string) $e->jabatan, 'SENIOR OPERATOR') !== false);
+
+                $supervisor = $employees->first(fn ($e) => strtoupper((string) $e->jabatan) === 'SUPERVISOR' && stripos((string) $e->lane, 'PREVENTIVE') !== false)
+                    ?? $employees->first(fn ($e) => strtoupper((string) $e->jabatan) === 'SUPERVISOR');
+
+                $manager = $employees->first(fn ($e) => strtoupper((string) $e->jabatan) === 'MANAGER');
+
+                if ($leader) {
+                    $defaults['leader']['name'] = trim((string) $leader->nama);
+                    $defaults['leader']['nik'] = (string) ($leader->nik ?? '-');
+                }
+                if ($supervisor) {
+                    $defaults['supervisor']['name'] = trim((string) $supervisor->nama);
+                    $defaults['supervisor']['nik'] = (string) ($supervisor->nik ?? '-');
+                }
+                if ($manager) {
+                    $defaults['manager']['name'] = trim((string) $manager->nama);
+                    $defaults['manager']['nik'] = (string) ($manager->nik ?? '-');
+                }
+            } catch (\Throwable) {
+                Cache::put('epindo_master.available', false, 60);
+            }
+
+            return $defaults;
+        };
+
+        return app()->runningUnitTests()
+            ? $resolver()
+            : Cache::remember('pm.mtc_signatories', 300, $resolver);
+    }
+
+    /**
+     * Cek ketersediaan koneksi epindo_master dengan circuit breaker lintas request.
+     */
+    private function canQueryMaster(): bool
+    {
+        if (! (bool) env('EPINDO_MASTER_ENABLED', true)
+            || empty(config('database.connections.epindo_master.host'))
+            || empty(config('database.connections.epindo_master.database'))
+            || empty(config('database.connections.epindo_master.username'))) {
+            return false;
+        }
+
+        $cached = Cache::get('epindo_master.available');
+        if ($cached !== null) {
+            return (bool) $cached;
+        }
+
+        try {
+            DB::connection('epindo_master')->getPdo();
+            Cache::put('epindo_master.available', true, 60);
+
+            return true;
+        } catch (\Throwable) {
+            Cache::put('epindo_master.available', false, 60);
+
+            return false;
+        }
     }
 
     /**
@@ -1086,6 +1824,14 @@ class PreventiveMaintenanceService
         $records = [];
         $machines = [];
         $error = null;
+
+        if (! $this->canQueryMaster()) {
+            return [
+                'records' => $records,
+                'machines' => $machines,
+                'error' => 'Koneksi database project_epindo tidak aktif atau tidak terjangkau.',
+            ];
+        }
 
         try {
             $m = DB::connection('epindo_master');

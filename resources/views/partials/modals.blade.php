@@ -17,7 +17,7 @@
 
         <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 mb-3 text-xs space-y-1">
             <div>Penandatangan: <b id="sig-signer-name" class="text-slate-900">{{ $activeUser->name }}</b></div>
-            <div>Jabatan / Level: <b class="text-blue-700">{{ $activeUser->level->label() }}</b></div>
+            <div>Jabatan / Level: <b class="text-blue-700">{{ $activeUser->level?->label() ?? '-' }}</b></div>
             <div>Waktu Sistem: <span class="font-mono text-slate-600">{{ now()->format('d-m-Y H:i') }} WIB</span></div>
         </div>
 

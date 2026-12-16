@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\ErpMetricMapping;
 use App\Models\KpiPeriod;
 use InvalidArgumentException;
+use Illuminate\Support\Facades\Cache;
 use RuntimeException;
 use Throwable;
 
@@ -92,7 +93,25 @@ class ErpApiService
         $month ??= (int) now()->month;
         $line = $line ?: 'ALL';
 
-        $payload = match ($endpoint) {
+        $ttl = app()->runningUnitTests() ? 0 : (int) config('erp.api_cache_ttl', 120);
+
+        $payload = $ttl > 0
+            ? Cache::remember('erp.api.'.$cacheKey.'.'.$year.'.'.$month.'.'.$line, $ttl, fn () => $this->fetch($endpoint, $year, $month, $line))
+            : $this->fetch($endpoint, $year, $month, $line);
+
+        if (($payload['ok'] ?? false) !== true) {
+            throw new RuntimeException("Sumber data ERP {$endpoint} mengembalikan status tidak OK.");
+        }
+
+        return $this->responses[$cacheKey] = $payload;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function fetch(string $endpoint, int $year, int $month, string $line): array
+    {
+        return match ($endpoint) {
             'catalog' => $this->tableApi->catalog(),
             'forecast-hours' => $this->tableApi->forecastAndHours($year, $month, $line),
             'customer-incoming' => $this->tableApi->customerIncoming($year, $month, $line),
@@ -106,12 +125,6 @@ class ErpApiService
             'oee-analytics' => $this->tableApi->oeeAnalytics($year, $month, $line),
             default => throw new InvalidArgumentException("Endpoint [{$endpoint}] belum diimplementasikan secara lokal."),
         };
-
-        if (($payload['ok'] ?? false) !== true) {
-            throw new RuntimeException("Sumber data ERP {$endpoint} mengembalikan status tidak OK.");
-        }
-
-        return $this->responses[$cacheKey] = $payload;
     }
 
     public function calculate(ErpMetricMapping $mapping, KpiPeriod $period, ?string $line = null): float

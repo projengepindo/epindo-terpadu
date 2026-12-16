@@ -6,12 +6,14 @@ use App\Enums\Role;
 use App\Models\Department;
 use App\Models\Division;
 use App\Models\Kpi;
+use App\Models\KpiActivity;
 use App\Models\KpiActual;
 use App\Models\KpiPeriod;
 use App\Models\KpiTarget;
 use App\Models\OpacPlan;
 use App\Models\ProductionLine;
 use App\Models\User;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -91,7 +93,13 @@ class KpiTargetController extends Controller
             ->get()
             ->groupBy('kpi_id');
 
-        $rows = $kpis->map(function (Kpi $kpi) use ($periods, $savedTargets) {
+        $activityCounts = KpiActivity::whereIn('kpi_id', $kpis->pluck('id'))
+            ->where('year', $year)
+            ->selectRaw('kpi_id, COUNT(*) as cnt')
+            ->groupBy('kpi_id')
+            ->pluck('cnt', 'kpi_id');
+
+        $rows = $kpis->map(function (Kpi $kpi) use ($periods, $savedTargets, $activityCounts) {
             $byPeriod = ($savedTargets->get($kpi->id) ?? collect())->keyBy('kpi_period_id');
             $monthly = [];
             $hasSaved = false;
@@ -111,6 +119,7 @@ class KpiTargetController extends Controller
                 'kpi' => $kpi,
                 'monthly' => $monthly,
                 'has_saved' => $hasSaved,
+                'activities_count' => (int) ($activityCounts->get($kpi->id) ?? 0),
             ];
         });
 
@@ -216,6 +225,97 @@ class KpiTargetController extends Controller
 
     public function printOpac(Request $request): View
     {
+        return view('kpi-targets.print-opac', $this->buildOpacData($request));
+    }
+
+    public function exportOpacExcel(Request $request, \App\Services\OpacTargetExcelService $excel): \Symfony\Component\HttpFoundation\StreamedResponse
+    {
+        return $excel->download($this->buildOpacData($request));
+    }
+
+    public function downloadImportTemplate(Request $request, \App\Services\KpiTargetExcelImportService $importer): \Symfony\Component\HttpFoundation\StreamedResponse
+    {
+        $year = max(2024, min(2035, (int) $request->query('year', (int) date('Y'))));
+        $divisionId = $request->filled('division_id') ? (int) $request->query('division_id') : null;
+        $departmentId = $request->filled('department_id') ? (int) $request->query('department_id') : null;
+        $productionLineId = $request->filled('production_line_id') ? (int) $request->query('production_line_id') : null;
+
+        $kpis = $this->queryKpis($divisionId, $departmentId, $productionLineId);
+        $periods = KpiPeriod::where('year', $year)->get()->keyBy('id');
+        $targets = KpiTarget::whereIn('kpi_id', $kpis->pluck('id'))
+            ->whereIn('kpi_period_id', $periods->keys())
+            ->get();
+
+        $targetsByKpiMonth = [];
+        foreach ($targets as $t) {
+            $m = $periods->get($t->kpi_period_id)?->month;
+            if ($m) {
+                $targetsByKpiMonth[$t->kpi_id][(int) $m] = (float) $t->target_value;
+            }
+        }
+
+        return $importer->downloadTemplate($year, $kpis, $targetsByKpiMonth);
+    }
+
+    public function importExcel(Request $request, \App\Services\KpiTargetExcelImportService $importer): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless(
+            $user && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove()),
+            403,
+            'Anda tidak memiliki izin mengimpor target KPI tahunan.'
+        );
+
+        $validated = $request->validate([
+            'year' => ['required', 'integer', 'min:2024', 'max:2035'],
+            'file' => ['required', 'file', 'mimes:xlsx,xls', 'max:5120'],
+            'dry_run' => ['nullable', 'boolean'],
+            'division_id' => ['nullable', 'integer'],
+            'department_id' => ['nullable', 'integer'],
+            'production_line_id' => ['nullable', 'integer'],
+        ], [
+            'file.required' => 'Pilih file Excel (.xlsx / .xls) terlebih dahulu.',
+            'file.mimes' => 'Format file harus Excel (.xlsx atau .xls).',
+        ]);
+
+        $year = (int) $validated['year'];
+        $dryRun = $request->boolean('dry_run');
+        $allowedDeptIds = $user->visibleDepartmentIds();
+
+        $report = $importer->import($request->file('file'), $year, $dryRun, $allowedDeptIds);
+
+        if (! $report['ok']) {
+            return back()
+                ->with('kpi_target_import_errors', $report['errors'])
+                ->withErrors(['file' => 'Pemeriksaan format/data gagal. Tidak ada target yang dimasukkan ke database.']);
+        }
+
+        $formatLabel = $report['format'] === 'opac_form' ? 'Form OPAC 5.6-1D' : 'Template Target KPI';
+
+        if (! $dryRun) {
+            \App\Services\AuditLogger::log(
+                'import',
+                null,
+                sprintf('Import Excel Target KPI %d (%s): %d KPI, %d sel bulan diperbarui.', $year, $formatLabel, $report['total_kpis'], $report['total_cells'])
+            );
+        }
+
+        $msg = $dryRun
+            ? sprintf('Validasi LOLOS (%s, tahun %d): %d KPI (%d target bulanan) siap diimpor. Belum disimpan ke database.', $formatLabel, $year, $report['total_kpis'], $report['total_cells'])
+            : sprintf('Import Target KPI %d berhasil (%s): %d KPI (%d target bulanan) diperbarui.', $year, $formatLabel, $report['total_kpis'], $report['total_cells']);
+
+        return redirect()
+            ->route('kpi-target.index', [
+                'year' => $year,
+                'division_id' => $validated['division_id'] ?? null,
+                'department_id' => $validated['department_id'] ?? null,
+                'production_line_id' => $validated['production_line_id'] ?? null,
+            ])
+            ->with('success', $msg);
+    }
+
+    private function buildOpacData(Request $request): array
+    {
         $year = max(2024, min(2035, (int) $request->query('year', (int) date('Y'))));
         $divisionId = $request->filled('division_id') ? (int) $request->query('division_id') : null;
         $departmentId = $request->filled('department_id') ? (int) $request->query('department_id') : null;
@@ -266,21 +366,42 @@ class KpiTargetController extends Controller
         $deptCount = $kpis->pluck('department_id')->unique()->count();
         $isCombinedDivision = $deptCount > 1 && $rawWeightTotal > 0;
 
-        $rows = $kpis->map(function (Kpi $kpi) use ($currPeriods, $targets, $currActuals, $prevActuals, $isCombinedDivision, $rawWeightTotal) {
+        $opacReport = app(\App\Services\OpacReportService::class)->build($year, $divisionId, $departmentId, $productionLineId);
+        $opacByKpiId = collect($opacReport['rows'])->keyBy(fn ($r) => $r['kpi']->id);
+
+        $printDate = now();
+        $ytdCutoffMonth = $year < (int) $printDate->year
+            ? 12
+            : ($year === (int) $printDate->year ? (int) $printDate->month : 0);
+
+        $rows = $kpis->map(function (Kpi $kpi) use ($currPeriods, $targets, $currActuals, $prevActuals, $isCombinedDivision, $rawWeightTotal, $opacByKpiId, $ytdCutoffMonth) {
             $tByP = ($targets->get($kpi->id) ?? collect())->keyBy('kpi_period_id');
             $aByP = ($currActuals->get($kpi->id) ?? collect())->keyBy('kpi_period_id');
             $prevList = $prevActuals->get($kpi->id) ?? collect();
+            $opacRow = $opacByKpiId->get($kpi->id);
 
             $months = [];
-            $actualVals = [];
+            $targetVals = [];
+            $ytdActualVals = [];
             for ($m = 1; $m <= 12; $m++) {
                 $p = $currPeriods->get($m);
                 $tVal = $p ? $tByP->get($p->id)?->target_value : null;
                 $aVal = $p ? $aByP->get($p->id)?->actual_value : null;
-                $targetNum = $tVal !== null ? (float) $tVal : ($kpi->default_target !== null ? (float) $kpi->default_target : null);
-                $actualNum = $aVal !== null ? (float) $aVal : null;
-                if ($actualNum !== null) {
-                    $actualVals[] = $actualNum;
+                $opacTarget = $opacRow['months'][$m]['target'] ?? null;
+                $opacActual = $opacRow['months'][$m]['actual'] ?? null;
+                $opacFromErp = (bool) ($opacRow['months'][$m]['from_erp'] ?? false);
+                $targetNum = $opacTarget !== null
+                    ? (float) $opacTarget
+                    : ($tVal !== null ? (float) $tVal : ($kpi->default_target !== null ? (float) $kpi->default_target : null));
+                $actualNum = ($opacFromErp && $opacActual !== null)
+                    ? (float) $opacActual
+                    : ($aVal !== null ? (float) $aVal : ($opacActual !== null ? (float) $opacActual : null));
+
+                if ($targetNum !== null) {
+                    $targetVals[] = $targetNum;
+                }
+                if ($m <= $ytdCutoffMonth && $actualNum !== null) {
+                    $ytdActualVals[] = $actualNum;
                 }
 
                 $months[$m] = [
@@ -290,8 +411,16 @@ class KpiTargetController extends Controller
                 ];
             }
 
-            $prevAvg = $prevList->isNotEmpty() ? (float) $prevList->avg('actual_value') : null;
-            $currAvg = count($actualVals) ? array_sum($actualVals) / count($actualVals) : null;
+            $prevAvg = $prevList->isNotEmpty()
+                ? (float) $prevList->avg('actual_value')
+                : ($opacRow['prev_year_val'] ?? null);
+            $currYearTarget = count($targetVals)
+                ? array_sum($targetVals) / count($targetVals)
+                : ($kpi->default_target !== null ? (float) $kpi->default_target : null);
+            $currAvgYtd = count($ytdActualVals)
+                ? array_sum($ytdActualVals) / count($ytdActualVals)
+                : null;
+            $currYearMiss = $this->isMissed($kpi->polarity->value ?? 'max', $currYearTarget, $currAvgYtd);
             $effectiveWeight = $isCombinedDivision
                 ? round(((float) $kpi->weight / $rawWeightTotal) * 100, 2)
                 : (float) $kpi->weight;
@@ -300,7 +429,9 @@ class KpiTargetController extends Controller
                 'kpi' => $kpi,
                 'effective_weight' => $effectiveWeight,
                 'prev_year_val' => $prevAvg,
-                'curr_year_val' => $currAvg,
+                'curr_year_target' => $currYearTarget,
+                'curr_year_val' => $currAvgYtd,
+                'curr_year_miss' => $currYearMiss,
                 'months' => $months,
             ];
         });
@@ -316,7 +447,7 @@ class KpiTargetController extends Controller
 
         $director = User::where('role', Role::Management)->first()?->name ?? 'Sugiono Djojo Sutikno';
         $mrUser = User::where('email', 'kadiv.msqa@kpi.test')->first();
-        $mrName = $mrUser?->name ?? 'Dian Kurniata';
+        $mrName = Division::where('code', 'MSQA')->value('head_name') ?: ($mrUser?->name ?? 'DIAN KURNIATA');
         $divHeadUser = $division
             ? User::where('role', Role::DivisionHead)->where('division_id', $division->id)->first()
             : null;
@@ -324,16 +455,28 @@ class KpiTargetController extends Controller
             ? User::where('role', Role::DepartmentHead)->where('department_id', $department->id)->first()
             : null;
 
-        if ($deptHeadUser) {
-            $dibuat = ['name' => $deptHeadUser->name, 'title' => $deptHeadUser->job_title ?: 'Kepala Departemen'];
-            $diperiksa = ['name' => $divHeadUser?->name ?? 'Kepala Divisi', 'title' => $divHeadUser?->job_title ?: 'Kepala Divisi'];
+        $divHeadName = filled($division?->head_name)
+            ? trim((string) $division->head_name)
+            : ($divHeadUser?->name ?? 'Kepala Divisi');
+
+        if ($department) {
+            $deptHeadName = filled($department->head_name)
+                ? trim((string) $department->head_name)
+                : ($deptHeadUser?->name
+                    ?? ($productionLine ? \App\Models\ProductionLineSupervisor::getSupervisor($productionLine->code) : null)
+                    ?? 'Kepala Departemen');
+
+            $dibuat = ['name' => $deptHeadName, 'title' => 'Kepala Departemen'];
+            $diperiksa = ['name' => $divHeadName, 'title' => 'Kepala Divisi'];
         } else {
-            $dibuat = ['name' => $divHeadUser?->name ?? 'Kepala Divisi', 'title' => $divHeadUser?->job_title ?: 'Kepala Divisi'];
-            $diperiksa = ['name' => $opacPlan?->diperiksa_name ?? 'I Ketut Suastawa', 'title' => $opacPlan?->diperiksa_title ?? 'Plant Manager'];
+            $dibuat = ['name' => $divHeadName, 'title' => 'Kepala Divisi'];
+            $diperiksa = ['name' => $opacPlan?->diperiksa_name ?: 'I KETUT SUASTAWA', 'title' => 'Plant Manager'];
         }
 
-        return view('kpi-targets.print-opac', [
+        return [
             'year' => $year,
+            'printDate' => $printDate,
+            'ytdCutoffMonth' => $ytdCutoffMonth,
             'scopeLabel' => $scopeLabel,
             'department' => $department,
             'division' => $division,
@@ -352,12 +495,147 @@ class KpiTargetController extends Controller
                 'diperiksa' => $diperiksa,
                 'dibuat' => $dibuat,
             ],
-        ]);
+        ];
     }
 
     public function exportExcel(Request $request, $year): RedirectResponse
     {
         return back()->with('info', 'Gunakan tombol Print OPAC untuk mencetak atau menyimpan PDF.');
+    }
+
+    public function activitiesIndex(Request $request, Kpi $kpi): JsonResponse
+    {
+        $year = max(2024, min(2035, (int) $request->query('year', (int) date('Y') + 1)));
+
+        $items = KpiActivity::where('kpi_id', $kpi->id)
+            ->where('year', $year)
+            ->orderBy('due_date')
+            ->orderBy('id')
+            ->get()
+            ->map(fn (KpiActivity $a) => $this->formatActivity($a));
+
+        return response()->json([
+            'kpi' => [
+                'id' => $kpi->id,
+                'code' => $kpi->code,
+                'name' => $kpi->name,
+            ],
+            'year' => $year,
+            'activities' => $items,
+        ]);
+    }
+
+    public function activitiesStore(Request $request, Kpi $kpi): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless(
+            $user && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove()),
+            403,
+            'Anda tidak memiliki izin menambah detail activity.'
+        );
+
+        $data = $request->validate([
+            'year' => ['required', 'integer', 'min:2024', 'max:2035'],
+            'item_activity' => ['required', 'string', 'max:255'],
+            'detail_activity' => ['nullable', 'string', 'max:3000'],
+            'target_activity' => ['nullable', 'string', 'max:255'],
+            'pic' => ['nullable', 'string', 'max:150'],
+            'due_date' => ['nullable', 'date'],
+            'notes' => ['nullable', 'string', 'max:3000'],
+        ]);
+
+        $activity = KpiActivity::create([
+            'kpi_id' => $kpi->id,
+            'year' => (int) $data['year'],
+            'item_activity' => trim($data['item_activity']),
+            'detail_activity' => isset($data['detail_activity']) ? trim((string) $data['detail_activity']) : null,
+            'target_activity' => isset($data['target_activity']) ? trim((string) $data['target_activity']) : null,
+            'pic' => isset($data['pic']) ? trim((string) $data['pic']) : null,
+            'due_date' => $data['due_date'] ?: null,
+            'notes' => isset($data['notes']) ? trim((string) $data['notes']) : null,
+            'created_by' => $user->id,
+        ]);
+
+        $count = KpiActivity::where('kpi_id', $kpi->id)->where('year', (int) $data['year'])->count();
+
+        return response()->json([
+            'ok' => true,
+            'activity' => $this->formatActivity($activity),
+            'count' => $count,
+        ], 201);
+    }
+
+    public function activitiesUpdate(Request $request, KpiActivity $activity): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless(
+            $user && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove()),
+            403,
+            'Anda tidak memiliki izin mengubah detail activity.'
+        );
+
+        $data = $request->validate([
+            'item_activity' => ['required', 'string', 'max:255'],
+            'detail_activity' => ['nullable', 'string', 'max:3000'],
+            'target_activity' => ['nullable', 'string', 'max:255'],
+            'pic' => ['nullable', 'string', 'max:150'],
+            'due_date' => ['nullable', 'date'],
+            'notes' => ['nullable', 'string', 'max:3000'],
+        ]);
+
+        $activity->update([
+            'item_activity' => trim($data['item_activity']),
+            'detail_activity' => isset($data['detail_activity']) ? trim((string) $data['detail_activity']) : null,
+            'target_activity' => isset($data['target_activity']) ? trim((string) $data['target_activity']) : null,
+            'pic' => isset($data['pic']) ? trim((string) $data['pic']) : null,
+            'due_date' => $data['due_date'] ?: null,
+            'notes' => isset($data['notes']) ? trim((string) $data['notes']) : null,
+        ]);
+
+        $count = KpiActivity::where('kpi_id', $activity->kpi_id)->where('year', $activity->year)->count();
+
+        return response()->json([
+            'ok' => true,
+            'activity' => $this->formatActivity($activity->fresh()),
+            'count' => $count,
+        ]);
+    }
+
+    public function activitiesDestroy(Request $request, KpiActivity $activity): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless(
+            $user && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove()),
+            403,
+            'Anda tidak memiliki izin menghapus detail activity.'
+        );
+
+        $kpiId = $activity->kpi_id;
+        $year = $activity->year;
+        $activity->delete();
+
+        $count = KpiActivity::where('kpi_id', $kpiId)->where('year', $year)->count();
+
+        return response()->json([
+            'ok' => true,
+            'count' => $count,
+        ]);
+    }
+
+    private function formatActivity(KpiActivity $activity): array
+    {
+        return [
+            'id' => $activity->id,
+            'kpi_id' => $activity->kpi_id,
+            'year' => $activity->year,
+            'item_activity' => $activity->item_activity,
+            'detail_activity' => $activity->detail_activity ?? '',
+            'target_activity' => $activity->target_activity ?? '',
+            'pic' => $activity->pic ?? '',
+            'due_date' => $activity->due_date?->format('Y-m-d') ?? '',
+            'due_date_label' => $activity->due_date?->format('d M Y') ?? '—',
+            'notes' => $activity->notes ?? '',
+        ];
     }
 
     private function queryKpis(?int $divisionId, ?int $departmentId, ?int $productionLineId = null)

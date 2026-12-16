@@ -2,6 +2,7 @@
 
 namespace App\Services\EngAi;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 use Throwable;
@@ -20,11 +21,13 @@ class OllamaEmbeddingClient
 
     public function isAvailable(): bool
     {
-        try {
-            return Http::timeout(3)->get($this->baseUrl.'/api/tags')->successful();
-        } catch (Throwable) {
-            return false;
-        }
+        return Cache::remember('eng_ai:ollama:available', 60, function (): bool {
+            try {
+                return Http::connectTimeout(1)->timeout(2)->get($this->baseUrl.'/api/tags')->successful();
+            } catch (Throwable) {
+                return false;
+            }
+        });
     }
 
     public function model(): string

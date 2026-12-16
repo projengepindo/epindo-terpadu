@@ -21,6 +21,29 @@ class DummyDataCleanerService
     ) {}
 
     /**
+     * Query seluruh KpiActual yang berasal dari data dummy / DemoDataSeeder
+     * (tidak menyentuh realisasi hasil sinkron ERP live atau modul PM).
+     */
+    private function dummyKpiActualsQuery()
+    {
+        return KpiActual::query()
+            ->where(function ($q) {
+                $q->where('note', 'Data dummy untuk tampilan awal')
+                    ->orWhere('note', 'Data awal, menunggu verifikasi ulang.')
+                    ->orWhere('note', 'like', 'Tersinkron otomatis dari %.')
+                    ->orWhere(function ($sub) {
+                        $sub->where('source', 'manual')
+                            ->whereNull('note');
+                    });
+            })
+            ->where(function ($q) {
+                $q->whereNull('note')
+                    ->orWhere('note', 'not like', 'Sinkron otomatis dari ERP%');
+            })
+            ->where('source', '!=', 'pm_module');
+    }
+
+    /**
      * Hitung jumlah data dummy yang masih ada di database lokal.
      *
      * @return array<string, int>
@@ -32,7 +55,7 @@ class DummyDataCleanerService
             'surat_jalans' => SuratJalan::where('barcode', 'like', 'DUMMY-%')->orWhere('barcode', 'like', 'SJ-2026-001-BC')->count(),
             'production_trials' => ProductionTrial::where('barcode', 'like', 'DUMMY-%')->count(),
             'parts' => Part::where('code', 'like', 'DUMMY-%')->orWhere('code', 'PART-001')->count(),
-            'kpi_actuals' => KpiActual::where('note', 'Data dummy untuk tampilan awal')->count(),
+            'kpi_actuals' => $this->dummyKpiActualsQuery()->count(),
             'sales_targets' => SalesTargetMonthly::where('note', 'like', '%dummy%')->count(),
         ];
     }
@@ -61,7 +84,7 @@ class DummyDataCleanerService
                 ->orWhere('code', 'PART-001')
                 ->delete();
 
-            $deleted['kpi_actuals'] = KpiActual::where('note', 'Data dummy untuk tampilan awal')->delete();
+            $deleted['kpi_actuals'] = $this->dummyKpiActualsQuery()->delete();
 
             $deleted['sales_targets'] = SalesTargetMonthly::where('note', 'like', '%dummy%')->delete();
         });

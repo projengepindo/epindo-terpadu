@@ -9,6 +9,7 @@ use App\Models\EngAiSession;
 use App\Models\User;
 use App\Services\EngAi\Agent\Orchestrator;
 use App\Services\EngAi\Graph\OntologyQueryService;
+use App\Services\LineChecksheetLiveService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
@@ -23,16 +24,21 @@ class EngAiService
 
     public function health(): array
     {
+        $rt = app(EngAiSettingsService::class)->active();
+
         return [
             'configured' => $this->client->isConfigured(),
-            'chat_model' => config('eng_ai.deepseek.chat_model'),
-            'reasoner_model' => config('eng_ai.deepseek.reasoner_model'),
+            'preset' => $rt['preset'],
+            'label' => $rt['label'],
+            'chat_model' => $rt['chat_model'],
+            'reasoner_model' => $rt['reasoner_model'],
             'vector_store' => config('eng_ai.retrieval.chroma.url'),
-            'vector_driver' => config('eng_ai.retrieval.driver'),
+            'vector_driver' => $rt['retrieval_driver'],
             'chroma_available' => app(ChromaClient::class)->isAvailable(),
             'ollama_available' => app(OllamaEmbeddingClient::class)->isAvailable(),
             'indexed_documents' => EngAiDocument::query()->count(),
             'embedded_documents' => EngAiDocument::query()->whereNotNull('metadata->embedded_at')->count(),
+            'erp_tables_accessible' => count(app(ErpUniversalQueryService::class)->listTables()),
             'graph_store' => config('eng_ai.retrieval.neo4j.url'),
             'embedding' => config('eng_ai.embedding.model'),
         ];
@@ -58,11 +64,13 @@ class EngAiService
             'intent' => $this->detectIntent($question),
         ]);
 
+        $rt = app(EngAiSettingsService::class)->active();
+
         try {
             $result = $this->client->chat($messages, [
                 'model' => ! empty($context['deep_reasoning'])
-                    ? config('eng_ai.deepseek.reasoner_model')
-                    : config('eng_ai.deepseek.chat_model'),
+                    ? $rt['reasoner_model']
+                    : $rt['chat_model'],
             ]);
         } catch (Throwable $e) {
             $query->delete();
@@ -149,11 +157,28 @@ class EngAiService
 
     public function retrieve(string $question, array $context = []): array
     {
-        $topK = max(1, (int) config('eng_ai.retrieval.top_k', 6));
-        $driver = (string) config('eng_ai.retrieval.driver', 'auto');
+        $rt = app(EngAiSettingsService::class)->active();
+        $topK = max(1, (int) ($rt['top_k'] ?? config('eng_ai.retrieval.top_k', 6)));
+        $driver = (string) ($rt['retrieval_driver'] ?? config('eng_ai.retrieval.driver', 'auto'));
+        $attachments = $this->buildAttachmentEvidence($context);
+        $docCatalog = $this->retrieveDocCatalog($question, $context);
+        $erpTables = $this->retrieveErpTables($question, $context);
+        $live = $this->retrieveLiveChecksheet($question, $context);
+        $liveCombined = array_merge($attachments, $docCatalog, $erpTables, $live);
+        $limit = max($topK, count($attachments) + count($docCatalog) + 2);
 
         if ($driver === 'keyword') {
-            return $this->keywordRetrieve($question, $context);
+            $results = $this->keywordRetrieve($question, $context);
+
+            // Jika pertanyaan spesifik tentang dokumen/TDS/SOP/manual, dahulukan hasil dokumen sebelum live_checksheet
+            if ($this->isDocumentFocusedQuestion($question)) {
+                $docResults = array_values(array_filter($results, fn ($r) => ($r['source_type'] ?? '') === 'doc'));
+                $otherResults = array_values(array_filter($results, fn ($r) => ($r['source_type'] ?? '') !== 'doc'));
+
+                return array_slice(array_merge($attachments, $docCatalog, $docResults, $live, $otherResults), 0, $limit);
+            }
+
+            return array_slice(array_merge($liveCombined, $results), 0, $limit);
         }
 
         $vector = [];
@@ -165,12 +190,181 @@ class EngAiService
         }
 
         if ($driver === 'vector') {
-            return $vector;
+            return array_slice(array_merge($liveCombined, $vector), 0, $limit);
         }
 
         $keyword = $this->keywordRetrieve($question, $context);
+        $fused = $this->fuse($vector, $keyword, $topK);
 
-        return $this->fuse($vector, $keyword, $topK);
+        return array_slice(array_merge($liveCombined, $fused), 0, $limit);
+    }
+
+    /**
+     * Ubah file/gambar yang dilampirkan user di chat menjadi evidence prioritas #1.
+     *
+     * @param  array<string, mixed>  $context
+     * @return array<int, array<string, mixed>>
+     */
+    protected function buildAttachmentEvidence(array $context): array
+    {
+        $items = $context['attachments'] ?? [];
+        if (! is_array($items) || $items === []) {
+            return [];
+        }
+
+        $evidence = [];
+        foreach (array_slice($items, 0, 5) as $idx => $att) {
+            if (! is_array($att) || empty($att['name'])) {
+                continue;
+            }
+            $isImg = ! empty($att['is_image']);
+            $text = trim((string) ($att['extracted_text'] ?? ''));
+            if ($text === '') {
+                continue;
+            }
+            $evidence[] = [
+                'id' => 'attachment-'.$idx,
+                'source' => 'user_upload',
+                'source_type' => $isImg ? 'uploaded_image' : 'uploaded_file',
+                'title' => ($isImg ? 'Lampiran Gambar: ' : 'Lampiran File: ').(string) $att['name'],
+                'snippet' => Str::limit($text, 2400),
+                'credibility' => 0.99,
+                'score' => 100.0,
+            ];
+        }
+
+        return $evidence;
+    }
+
+    /**
+     * Deteksi apakah pertanyaan fokus menanyakan dokumen terindeks (TDS, SOP, Manual, Datasheet).
+     */
+    protected function isDocumentFocusedQuestion(string $question): bool
+    {
+        return preg_match('/\b(tds|sop|manual|datasheet|data\s*sheet|dokumen|prosedur|make[\s-]?up|dosis|atstrip|dipsol|lanthane|envirozin|inhibitor|stripping|bright\s*nickel|semi\s*bright|degreasing|anodic|cathodic)\b/i', $question) === 1;
+    }
+
+    /**
+     * Jika user bertanya daftar dokumen/TDS/SOP/Manual apa saja yang diketahui AI,
+     * berikan katalog ringkas seluruh dokumen terindeks (unik per file/judul).
+     *
+     * @param  array<string, mixed>  $context
+     * @return array<int, array<string, mixed>>
+     */
+    protected function retrieveDocCatalog(string $question, array $context = []): array
+    {
+        $isCatalogQuery = preg_match('/(apa\s+saja|daftar|list|semua|berapa|punya).*\b(tds|sop|manual|datasheet|dokumen)\b|\b(tds|sop|manual|datasheet|dokumen)\b.*(apa\s+saja|yang\s+kamu\s+tahu|yang\s+ada|terindeks|tersedia|sudah\s+diupload)/i', $question) === 1;
+
+        if (! $isCatalogQuery) {
+            return [];
+        }
+
+        $docs = EngAiDocument::query()
+            ->where('source_type', 'doc')
+            ->orderByDesc('id')
+            ->get(['title', 'metadata']);
+
+        if ($docs->isEmpty()) {
+            return [];
+        }
+
+        $unique = [];
+        foreach ($docs as $d) {
+            $meta = (array) $d->metadata;
+            if (! empty($meta['superseded'])) {
+                continue;
+            }
+            $file = (string) ($meta['file'] ?? $d->title);
+            if (isset($unique[$file])) {
+                $unique[$file]['chunks']++;
+                continue;
+            }
+            $kind = strtoupper((string) ($meta['kind'] ?? 'DOC'));
+            $title = trim((string) ($meta['title'] ?? preg_replace('/\s*\(bagian\s+\d+\/\d+\)\s*$/i', '', (string) $d->title)));
+            $line = strtoupper(trim((string) ($meta['line'] ?? '')));
+            $unique[$file] = [
+                'kind' => $kind,
+                'title' => $title,
+                'file' => basename($file),
+                'line' => $line !== '' ? $line : 'Umum',
+                'chunks' => 1,
+            ];
+        }
+
+        $lines = ['Daftar lengkap '.count($unique).' dokumen internal/TDS yang sudah terindeks di Engineering AI:'];
+        $i = 1;
+        foreach ($unique as $u) {
+            $lines[] = sprintf('%d. [%s] %s (file: %s, line: %s, %d bagian)', $i++, $u['kind'], $u['title'], $u['file'], $u['line'], $u['chunks']);
+        }
+
+        return [[
+            'id' => 'eng-ai-doc-catalog',
+            'source' => 'internal',
+            'source_type' => 'doc_catalog',
+            'title' => 'Katalog '.count($unique).' Dokumen Terindeks (TDS / SOP / Manual)',
+            'snippet' => implode("\n", $lines),
+            'credibility' => 0.99,
+            'score' => 99.5,
+        ]];
+    }
+
+    /**
+     * Ambil bukti live (read-only) dari tabel-tabel ERP `project_epindo` yang relevan
+     * dengan pertanyaan pengguna (mendukung seluruh tabel di database ERP).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected function retrieveErpTables(string $question, array $context = []): array
+    {
+        try {
+            return app(ErpUniversalQueryService::class)->buildAiEvidence($question, $context);
+        } catch (Throwable $e) {
+            Log::warning('EngAi universal ERP retrieval gagal', [
+                'error' => $e->getMessage(),
+            ]);
+
+            return [];
+        }
+    }
+
+    /**
+     * Ambil ringkasan data checksheet live (read-only) dari `project_epindo`
+     * berdasarkan line & periode aktif di konteks atau pertanyaan.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected function retrieveLiveChecksheet(string $question, array $context = []): array
+    {
+        $line = Str::upper(trim((string) ($context['line'] ?? '')));
+
+        if ($line === '' && preg_match('/\b(PZ6|PZIR|PN1|PBR|PHC|PEN)\b/i', $question, $m) === 1) {
+            $line = Str::upper($m[1]);
+        }
+
+        if ($line === '') {
+            return [];
+        }
+
+        $year = (int) now()->year;
+        $month = (int) now()->month;
+        $period = (string) ($context['period'] ?? '');
+
+        if (preg_match('/^(\d{4})-(\d{2})/', $period, $pm) === 1) {
+            $year = (int) $pm[1];
+            $month = (int) $pm[2];
+        }
+
+        try {
+            return app(LineChecksheetLiveService::class)->buildAiEvidence($line, $year, $month);
+        } catch (Throwable $e) {
+            Log::warning('EngAi live checksheet retrieval gagal', [
+                'line' => $line,
+                'period' => sprintf('%04d-%02d', $year, $month),
+                'error' => $e->getMessage(),
+            ]);
+
+            return [];
+        }
     }
 
     /**
@@ -267,12 +461,20 @@ class EngAiService
     {
         $topK = max(1, (int) config('eng_ai.retrieval.top_k', 6));
 
-        $terms = collect(preg_split('/\s+/', Str::lower($question)))
-            ->map(fn ($term) => trim($term, '.,;:!?()[]{}'))
-            ->filter(fn ($term) => Str::length($term) >= 4)
-            ->reject(fn ($term) => in_array($term, ['yang', 'dengan', 'pada', 'untuk', 'dari', 'atau', 'juga', 'adalah', 'sering', 'bulan', 'tahun', 'data', 'hasil', 'masalah', 'penyebabnya', 'penyebab', 'tinggi', 'rendah'], true))
+        $shortAllow = ['tds', 'sop', 'ph', 'ng', 'oee', 'jig', 'hcl', 'ppm', 'dm2'];
+        $stopWords = [
+            'yang', 'dengan', 'pada', 'untuk', 'dari', 'atau', 'juga', 'adalah', 'sering', 'bulan',
+            'tahun', 'data', 'hasil', 'masalah', 'penyebabnya', 'penyebab', 'tinggi', 'rendah',
+            'apa', 'saja', 'kamu', 'tahu', 'anda', 'bisa', 'ada', 'ini', 'itu', 'dan', 'tidak',
+            'bagaimana', 'berapa', 'tolong', 'jelaskan', 'sebutkan', 'sudah', 'baru', 'upload',
+        ];
+
+        $terms = collect(preg_split('/[^a-z0-9\-]+/i', Str::lower($question)))
+            ->map(fn ($term) => trim($term, '-'))
+            ->filter(fn ($term) => Str::length($term) >= 3 || in_array($term, $shortAllow, true))
+            ->reject(fn ($term) => in_array($term, $stopWords, true))
             ->unique()
-            ->take(8)
+            ->take(10)
             ->values();
 
         if ($terms->isEmpty()) {
@@ -281,7 +483,7 @@ class EngAiService
 
         $documents = EngAiDocument::query()
             ->orderByDesc('credibility')
-            ->limit(400)
+            ->limit(500)
             ->get();
 
         $detectedLine = Str::upper((string) ($context['line'] ?? ''));
@@ -295,18 +497,42 @@ class EngAiService
             }
         }
 
-        $scored = $documents->map(function (EngAiDocument $document) use ($terms, $detectedLine) {
+        $docFocused = $this->isDocumentFocusedQuestion($question);
+        $qLower = Str::lower($question);
+
+        $scored = $documents->map(function (EngAiDocument $document) use ($terms, $detectedLine, $docFocused, $qLower) {
             $metadata = (array) $document->metadata;
+            if (! empty($metadata['superseded'])) {
+                return ['document' => $document, 'score' => 0.0];
+            }
+
             $docLine = Str::upper((string) ($metadata['line'] ?? ''));
-            $haystack = Str::lower((string) $document->title.' '.(string) $document->content);
+            $docKind = Str::lower((string) ($metadata['kind'] ?? ''));
+            $haystack = Str::lower((string) $document->title.' '.(string) ($metadata['file'] ?? '').' '.(string) $document->content);
             $score = 0.0;
+            $matchedTerms = 0;
 
             foreach ($terms as $term) {
-                $score += substr_count($haystack, $term);
+                $cnt = substr_count($haystack, $term);
+                if ($cnt > 0) {
+                    $matchedTerms++;
+                    $score += min(6, $cnt) * 2.5;
+                }
+            }
+
+            if ($matchedTerms > 0) {
+                $score += 6.0;
+            }
+
+            if ($docFocused && $document->source_type === 'doc') {
+                $score += 10.0;
+                if ($docKind !== '' && str_contains($qLower, $docKind)) {
+                    $score += 8.0;
+                }
             }
 
             if ($detectedLine !== '' && $docLine === $detectedLine) {
-                $score += 8.0;
+                $score += 5.0;
             }
 
             $period = (string) ($metadata['period'] ?? '');
@@ -364,13 +590,14 @@ class EngAiService
             'Anda adalah Engineering AI Agent (EAA) EPINDO, ahli metal finishing (elektroplating nikel, krom, seng, tembaga, emas) dan problem solving manufaktur.',
             'Jawab dalam Bahasa Indonesia yang jelas, ringkas, dan teknis.',
             'Gunakan hanya bukti internal dan pengetahuan eksternal yang diberikan. Bila bukti kurang, nyatakan keterbatasannya dan sebutkan data yang perlu diambil.',
-            'Bedakan secara eksplisit temuan internal (QCPC, parameter proses, SOP) dari referensi eksternal (jurnal, forum, TDS).',
+            'Bedakan secara eksplisit temuan internal (live ERP project_epindo, live checksheet, QCPC, parameter proses, SOP) dari referensi eksternal (jurnal, forum, TDS).',
             'Struktur jawaban: Ringkasan, Analisis Akar Masalah, Rencana Tindakan (prioritas, PIC, cara verifikasi), Pencegahan, Referensi.',
             'Jangan mengarang angka, standar, atau sitasi. Sitasi hanya dari bukti yang diberikan.',
             'Tolak dengan sopan pertanyaan di luar domain engineering dan operasional EPINDO.',
         ];
 
         $contextLines = collect($context)
+            ->except(['citations', 'citation_text', 'tool_results', 'deep_reasoning', 'attachments'])
             ->filter(fn ($value) => ! is_null($value) && $value !== '')
             ->map(fn ($value, $key) => '- '.$key.': '.(is_scalar($value) ? $value : json_encode($value)))
             ->implode(PHP_EOL);
@@ -412,7 +639,7 @@ class EngAiService
 
         foreach ($map as $intent => $needles) {
             foreach ($needles as $needle) {
-                if (Str::contains($text, $needle)) {
+                if (preg_match('/\b'.preg_quote($needle, '/').'\b/u', $text) === 1) {
                     return $intent;
                 }
             }

@@ -86,6 +86,13 @@ class ErpSyncService
             ->orderBy('code')
             ->get();
 
+        $actuals = KpiActual::query()
+            ->where('kpi_period_id', $period->id)
+            ->get()
+            ->keyBy('kpi_id');
+
+        DB::beginTransaction();
+
         foreach ($mappings as $mapping) {
             $summary['processed']++;
 
@@ -105,10 +112,8 @@ class ErpSyncService
                     continue;
                 }
 
-                $actual = KpiActual::firstOrNew([
-                    'kpi_id' => $mapping->kpi_id,
-                    'kpi_period_id' => $period->id,
-                ]);
+                $actual = $actuals->get($mapping->kpi_id)
+                    ?? new KpiActual(['kpi_id' => $mapping->kpi_id, 'kpi_period_id' => $period->id]);
 
                 if ($this->isProtected($actual, $options)) {
                     $summary['skipped']++;
@@ -154,6 +159,8 @@ class ErpSyncService
                 ]);
             }
         }
+
+        DB::commit();
 
         $source->update(['last_synced_at' => now()]);
 

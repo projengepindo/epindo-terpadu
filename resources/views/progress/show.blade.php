@@ -128,12 +128,23 @@
                     <input type="datetime-local" name="completed_at" value="{{ $order->completed_at?->format('Y-m-d\TH:i') }}" {{ $editable ? '' : 'disabled' }} class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs">
                 </div>
                 <div>
-                    <label class="block text-[11px] font-bold text-slate-600 mb-1">Jumlah Waktu Perbaikan (Jam)</label>
-                    <input type="number" step="0.5" min="0" name="repair_hours" value="{{ $order->repair_hours }}" {{ $editable ? '' : 'disabled' }} class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold">
+                    <label class="block text-[11px] font-bold text-slate-600 mb-1">Jumlah Waktu Perbaikan / Repair (Jam)</label>
+                    <input type="number" step="0.5" min="0" name="repair_hours" value="{{ $order->effectiveRepairHours() }}" {{ $editable ? '' : 'disabled' }} class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold">
                 </div>
                 <div>
-                    <label class="block text-[11px] font-bold text-slate-600 mb-1">Jumlah Waktu Down Time (Jam)</label>
-                    <input type="number" step="0.5" min="0" name="downtime_hours" value="{{ $order->downtime_hours }}" {{ $editable ? '' : 'disabled' }} class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-rose-700">
+                    <label class="block text-[11px] font-bold text-slate-600 mb-1">
+                        Jumlah Waktu Down Time (Jam)
+                        @if(! $order->isStopDowntime())
+                            <span class="ml-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-semibold text-[9.5px]">Bukan STOP → Repair</span>
+                        @endif
+                    </label>
+                    @if($order->isStopDowntime())
+                        <input type="number" step="0.5" min="0" name="downtime_hours" value="{{ $order->downtime_hours }}" {{ $editable ? '' : 'disabled' }} class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-rose-700">
+                    @else
+                        <input type="hidden" name="downtime_hours" value="0">
+                        <input type="number" value="0" disabled class="w-full px-2.5 py-1.5 bg-slate-100 border border-slate-200 rounded-lg text-xs font-bold text-slate-400 cursor-not-allowed">
+                        <p class="text-[10px] text-slate-400 mt-1">Status bukan STOP/STOP LINE — durasi dihitung sebagai Waktu Perbaikan (Repair).</p>
+                    @endif
                 </div>
             </div>
             <div>

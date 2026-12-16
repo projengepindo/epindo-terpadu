@@ -77,7 +77,7 @@
         <x-stat label="Disetujui" :value="$summary['approved_count']" hint="Terverifikasi atasan" tone="emerald" />
     </div>
 
-    <form method="POST" action="{{ route('actuals.save') }}" class="mt-5">
+    <form method="POST" action="{{ route('actuals.save') }}" enctype="multipart/form-data" class="mt-5">
         @csrf
         <input type="hidden" name="period_id" value="{{ $period->id }}">
         <input type="hidden" name="department_id" value="{{ $department->id }}">
@@ -105,6 +105,7 @@
                             <th class="px-3 py-3 text-right">Target</th>
                             <th class="px-3 py-3 text-right">Realisasi</th>
                             <th class="px-5 py-3">Catatan</th>
+                            <th class="px-4 py-3">Lampiran (Gambar/PDF)</th>
                             <th class="px-3 py-3 text-right">Pencapaian</th>
                             <th class="px-5 py-3">Status</th>
                         </tr>
@@ -151,6 +152,47 @@
                                                class="w-full min-w-40 rounded-lg border border-slate-300 px-2 py-1.5 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20">
                                     @else
                                         <span class="text-xs text-slate-500">{{ $actual?->note ?: '—' }}</span>
+                                    @endif
+                                </td>
+                                <td class="px-4 py-3">
+                                    @if ($editable)
+                                        <div class="flex flex-col gap-1.5 min-w-44">
+                                            <label class="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-700">
+                                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v12" />
+                                                </svg>
+                                                <span>{{ $actual?->hasEvidence() ? 'Ganti File' : 'Upload Gambar/PDF' }}</span>
+                                                <input type="file"
+                                                       name="rows[{{ $loop->index }}][evidence]"
+                                                       accept="image/*,.pdf,application/pdf"
+                                                       class="sr-only"
+                                                       onchange="const el = this.closest('div').querySelector('[data-file-name]'); if (el) { el.textContent = this.files[0] ? this.files[0].name : ''; el.classList.toggle('hidden', !this.files[0]); }">
+                                            </label>
+                                            <span data-file-name class="hidden max-w-44 truncate text-[11px] font-medium text-emerald-700"></span>
+
+                                            @if ($actual?->hasEvidence())
+                                                <div class="flex items-center gap-2 text-[11px]">
+                                                    <a href="{{ route('actuals.evidence', $actual) }}" target="_blank" rel="noopener"
+                                                       title="{{ $actual->evidence_name }}"
+                                                       class="inline-flex max-w-36 items-center gap-1 truncate font-medium text-sky-600 hover:text-sky-800 hover:underline">
+                                                        <span>{{ str_ends_with(strtolower((string) $actual->evidence_name), '.pdf') ? 'PDF' : 'IMG' }}:</span>
+                                                        <span class="truncate">{{ $actual->evidence_name ?: 'Lihat Lampiran' }}</span>
+                                                    </a>
+                                                    <label class="inline-flex cursor-pointer items-center gap-1 text-rose-600 hover:text-rose-800">
+                                                        <input type="checkbox" name="rows[{{ $loop->index }}][remove_evidence]" value="1" class="h-3 w-3 rounded border-slate-300 text-rose-600">
+                                                        <span>Hapus</span>
+                                                    </label>
+                                                </div>
+                                            @endif
+                                        </div>
+                                    @elseif ($actual?->hasEvidence())
+                                        <a href="{{ route('actuals.evidence', $actual) }}" target="_blank" rel="noopener"
+                                           title="{{ $actual->evidence_name }}"
+                                           class="inline-flex max-w-40 items-center gap-1 rounded-lg bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 ring-1 ring-sky-200 hover:bg-sky-100">
+                                            <span class="truncate">{{ $actual->evidence_name ?: 'Lihat Lampiran' }}</span>
+                                        </a>
+                                    @else
+                                        <span class="text-xs text-slate-400">—</span>
                                     @endif
                                 </td>
                                 <td class="px-3 py-3 text-right">

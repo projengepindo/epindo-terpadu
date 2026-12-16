@@ -21,6 +21,15 @@
 /storage/*.key
 /storage/pail
 /vendor
+/database/database.sqlite
+/database/database.sqlite-journal
+/database/database.sqlite-shm
+/database/database.sqlite-wal
+/storage/app/mom-attachments
+/storage/app/eng-ai-exports
+/storage/app/presentasi
+/storage/app/surat
+/storage/app/laporan-produksi
 _ide_helper.php
 Homestead.json
 Homestead.yaml

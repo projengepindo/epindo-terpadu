@@ -10,6 +10,7 @@ use App\Models\RepairOrder;
 use Carbon\Carbon;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -177,9 +178,9 @@ class EpindoTableApiService
                     ->selectRaw('ROUND(SUM(COALESCE(i.jam_kerja, 0)), 1) AS jam_kerja')
                     ->selectRaw('ROUND(SUM(COALESCE(i.jam_lembur, 0)), 1) AS jam_lembur')
                     ->selectRaw('ROUND(SUM(COALESCE(i.abnormality_waktu, 0)) / 60, 2) AS abnormality_hours')
-                    ->whereYear('l.tgl_mulai', $year)
-                    ->whereMonth('l.tgl_mulai', $month)
-                    ->whereIn(DB::raw('UPPER(l.line)'), $this->expandMasterLineCodes($lines))
+                    ->where('l.tgl_mulai', '>=', Carbon::create($year, $month, 1)->startOfMonth()->toDateString())
+                    ->where('l.tgl_mulai', '<', Carbon::create($year, $month, 1)->addMonth()->startOfMonth()->toDateString())
+                    ->whereIn('l.line', $this->expandMasterLineCodes($lines))
                     ->groupBy('line_code')
                     ->get()
                     ->keyBy('line_code');
@@ -666,7 +667,7 @@ class EpindoTableApiService
             $ml = $mtcLive->get($ln);
             $lnOrders = $orders->filter(fn (RepairOrder $o) => strtoupper($o->dari_line) === $ln);
             $overdue = $lnOrders->filter(fn (RepairOrder $o) => $o->status !== RepairStatus::Completed && $o->effective_commitment_date && $o->effective_commitment_date->lt($today))->count();
-            $sppDown = round((float) $lnOrders->sum('downtime_hours'), 2);
+            $sppDown = round((float) $lnOrders->sum(fn (RepairOrder $o) => $o->effectiveOeeDowntimeHours()), 2);
             $abnDown = (float) ($m?->abnormality_hours ?? 0);
             $planned = (float) ($m?->jam_kerja_hours ?: 176.0);
             $totDown = round($abnDown + $sppDown, 2);
@@ -1123,6 +1124,13 @@ class EpindoTableApiService
             return $this->masterAvailable;
         }
 
+        // Status lintas request: bila master mati, jangan menunggu timeout lagi.
+        $cached = Cache::get('epindo_master.available');
+
+        if ($cached !== null) {
+            return $this->masterAvailable = (bool) $cached;
+        }
+
         if (! (bool) env('EPINDO_MASTER_ENABLED', true)
             || empty(config('database.connections.epindo_master.host'))
             || empty(config('database.connections.epindo_master.database'))
@@ -1132,9 +1140,12 @@ class EpindoTableApiService
 
         try {
             $this->master()->getPdo();
+            Cache::put('epindo_master.available', true, 60);
 
             return $this->masterAvailable = true;
         } catch (Throwable) {
+            Cache::put('epindo_master.available', false, 60);
+
             return $this->masterAvailable = false;
         }
     }

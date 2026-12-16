@@ -7,17 +7,41 @@ use App\Models\MaintenancePmExecution;
 use App\Models\MaintenancePmPlan;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Artisan;
 
 /**
- * Data demo modul Preventive Maintenance.
+ * Default schedule Preventive Maintenance.
  *
- * Membuat master mesin + rencana PM untuk 6 line produksi, serta riwayat
- * eksekusi PM pada bulan berjalan agar rekap % PM completion terisi.
+ * Jika folder `storage/app/pm-checksheets` berisi file Excel check sheet,
+ * seeder otomatis mengimpor seluruh master mesin, item cek, dan frekuensi
+ * dari Excel tersebut dengan PIC default `Operator & Leader Maintenance Mesin`.
+ * Jika folder kosong/tidak ada, fallback ke data demo 6 line.
  */
 class PreventiveMaintenanceSeeder extends Seeder
 {
     public function run(): void
     {
+        $checksheetDir = storage_path('app/pm-checksheets');
+        $excelFiles = is_dir($checksheetDir)
+            ? array_values(array_filter(
+                glob($checksheetDir.'/*.{xlsx,xls}', GLOB_BRACE) ?: [],
+                fn (string $f): bool => ! str_starts_with(basename($f), '~$')
+            ))
+            : [];
+
+        if ($excelFiles !== []) {
+            Artisan::call('pm:import-checksheets', [
+                'path' => $checksheetDir,
+                '--pic' => 'Operator & Leader Maintenance Mesin',
+            ]);
+
+            if ($this->command) {
+                $this->command->line(trim(Artisan::output()));
+            }
+
+            return;
+        }
+
         $now = Carbon::now();
         $year = (int) now()->year;
         $month = (int) now()->month;
@@ -27,7 +51,7 @@ class PreventiveMaintenanceSeeder extends Seeder
         $machineSpecs = [
             'PZ6' => [
                 ['code' => 'PZ6-BAK-01', 'name' => 'Bak Zinc Plating 1', 'category' => 'Bak', 'location' => 'Area Bak 1'],
-                ['code' => 'PZ6-RACK-01', 'name' => 'Rak悬挂 Angkut', 'category' => 'Handling', 'location' => 'Area Rak'],
+                ['code' => 'PZ6-RACK-01', 'name' => 'Rak Gantung Angkut', 'category' => 'Handling', 'location' => 'Area Rak'],
                 ['code' => 'PZ6-OVEN-01', 'name' => 'Oven Pengering', 'category' => 'Utilitas', 'location' => 'Area Oven'],
             ],
             'PZIR' => [
@@ -70,7 +94,7 @@ class PreventiveMaintenanceSeeder extends Seeder
 
         $findingsPool = [
             'Baut pelekatan rak mulai longgar, perlu dikencangkan.',
-            'Level oli turun, требу replenishment oli hidraulik.',
+            'Level oli turun, perlu penambahan oli hidraulik.',
             'Filter bak tersumbat ringan, throughput menurun.',
             'Sensor suhu penyimpangan 1,5 °C dari setting.',
             'Grease bearing sudah discolor, indikasi keausan.',

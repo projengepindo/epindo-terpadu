@@ -9,10 +9,15 @@ use App\Models\MeetingNotification;
 use App\Models\User;
 use App\Services\AuditTrailService;
 use App\Services\MeetingNotificationService;
+use App\Services\MomFileImportService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class MeetingAuditController extends Controller
 {
@@ -64,27 +69,67 @@ class MeetingAuditController extends Controller
 
     public function create(): View
     {
+        $departments = Department::with('division')->orderBy('division_id')->orderBy('name')->get();
+        $users = User::where('is_active', true)->orderBy('name')->get();
+
+        $erpCustomers = [];
+        try {
+            $erpCustomers = DB::connection('epindo_master')
+                ->table('mstcustomer')
+                ->select('cus_code', 'cus_name')
+                ->where('flag_active', 1)
+                ->orderBy('cus_name')
+                ->get()
+                ->map(fn ($c) => [
+                    'code' => trim((string) ($c->cus_code ?? '')),
+                    'name' => trim((string) ($c->cus_name ?? '')),
+                ])
+                ->filter(fn ($c) => $c['name'] !== '')
+                ->values()
+                ->all();
+        } catch (\Throwable) {
+            $erpCustomers = [];
+        }
+
         return view('meetings.create', [
             'types' => MeetingAudit::TYPES,
-            'departments' => Department::with('division')->orderBy('division_id')->orderBy('name')->get(),
-            'users' => User::where('is_active', true)->orderBy('name')->get(),
+            'departments' => $departments,
+            'users' => $users,
+            'peopleByDept' => $this->buildDepartmentPeople($departments, $users),
+            'erpCustomers' => $erpCustomers,
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
         $validated = $request->validate([
-            'type' => ['required', 'in:meeting,iso_9001,iso_14001,audit_customer'],
+            'type' => ['required', 'in:meeting,meeting_customer,iso_9001,iso_14001,audit_customer'],
             'title' => ['required', 'string', 'max:200'],
             'meeting_date' => ['required', 'date'],
             'start_time' => ['nullable', 'string', 'max:10'],
             'end_time' => ['nullable', 'string', 'max:10'],
             'location' => ['nullable', 'string', 'max:120'],
             'auditor_or_leader' => ['nullable', 'string', 'max:120'],
+            'customer_name' => ['nullable', 'string', 'max:160'],
             'agenda' => ['nullable', 'string'],
             'summary' => ['nullable', 'string'],
+            'notes_for_epindo' => ['nullable', 'string'],
+            'notes_for_customer' => ['nullable', 'string'],
             'department_ids' => ['nullable', 'array'],
             'department_ids.*' => ['integer', 'exists:departments,id'],
+            'attendees' => ['nullable', 'array'],
+            'attendees.*.department_id' => ['nullable', 'integer', 'exists:departments,id'],
+            'attendees.*.name' => ['required_with:attendees.*', 'string', 'max:150'],
+            'attendees.*.jabatan' => ['nullable', 'string', 'max:120'],
+            'attendees.*.user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'customer_attendees' => ['nullable', 'array'],
+            'customer_attendees.*.name' => ['nullable', 'string', 'max:150'],
+            'customer_attendees.*.position' => ['nullable', 'string', 'max:120'],
+            'discussion_sections' => ['nullable', 'array'],
+            'discussion_sections.*.title' => ['nullable', 'string', 'max:250'],
+            'discussion_sections.*.content' => ['nullable', 'string'],
+            'discussion_sections.*.table_headers' => ['nullable', 'string'],
+            'discussion_sections.*.table_rows' => ['nullable', 'string'],
             'items' => ['nullable', 'array'],
             'items.*.topic_or_clause' => ['required_with:items.*.action_plan', 'nullable', 'string', 'max:200'],
             'items.*.category' => ['nullable', 'string', 'max:40'],
@@ -96,6 +141,7 @@ class MeetingAuditController extends Controller
         ]);
 
         $prefix = match ($validated['type']) {
+            'meeting_customer' => 'MOMCUST',
             'iso_9001' => 'AUD9001',
             'iso_14001' => 'AUD14001',
             'audit_customer' => 'AUDCUST',
@@ -105,7 +151,92 @@ class MeetingAuditController extends Controller
         $seq = MeetingAudit::where('code', 'like', "{$prefix}-{$year}-%")->count() + 1;
         $code = sprintf('%s-%s-%03d', $prefix, $year, $seq);
 
-        $ma = DB::transaction(function () use ($validated, $code, $request) {
+        $deptLookup = Department::all()->keyBy('id');
+        $normalizedAttendees = [];
+        $seenAtt = [];
+        foreach ($validated['attendees'] ?? [] as $att) {
+            $name = trim((string) ($att['name'] ?? ''));
+            if ($name === '') {
+                continue;
+            }
+            $deptId = ! empty($att['department_id']) ? (int) $att['department_id'] : null;
+            $dept = $deptId ? $deptLookup->get($deptId) : null;
+            $dedupKey = ($deptId ?? 0).'|'.mb_strtolower($name);
+            if (isset($seenAtt[$dedupKey])) {
+                continue;
+            }
+            $seenAtt[$dedupKey] = true;
+            $normalizedAttendees[] = [
+                'department_id' => $deptId,
+                'department_code' => $dept?->code ?? '',
+                'department_name' => $dept?->name ?? '',
+                'name' => $name,
+                'jabatan' => trim((string) ($att['jabatan'] ?? '')),
+                'user_id' => ! empty($att['user_id']) ? (int) $att['user_id'] : null,
+            ];
+        }
+
+        $mergedDeptIds = collect($validated['department_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->merge(collect($normalizedAttendees)->pluck('department_id')->filter())
+            ->unique()
+            ->values()
+            ->all();
+
+        $normalizedCustomerAttendees = [];
+        foreach ($validated['customer_attendees'] ?? [] as $ca) {
+            $cName = trim((string) ($ca['name'] ?? ''));
+            if ($cName === '') {
+                continue;
+            }
+            $normalizedCustomerAttendees[] = [
+                'name' => $cName,
+                'position' => trim((string) ($ca['position'] ?? '')),
+            ];
+        }
+
+        $normalizedSections = [];
+        foreach ($validated['discussion_sections'] ?? [] as $sec) {
+            $sTitle = trim((string) ($sec['title'] ?? ''));
+            $sContent = trim((string) ($sec['content'] ?? ''));
+            $rawHeaders = trim((string) ($sec['table_headers'] ?? ''));
+            $rawRows = trim((string) ($sec['table_rows'] ?? ''));
+
+            $table = null;
+            if ($rawHeaders !== '' || $rawRows !== '') {
+                $headers = $rawHeaders !== ''
+                    ? array_values(array_map('trim', explode('|', $rawHeaders)))
+                    : [];
+                $rows = [];
+                if ($rawRows !== '') {
+                    foreach (preg_split('/\r\n|\r|\n/', $rawRows) as $line) {
+                        $line = trim($line);
+                        if ($line === '') {
+                            continue;
+                        }
+                        $rows[] = array_map('trim', explode('|', $line));
+                    }
+                }
+                if (! empty($headers) || ! empty($rows)) {
+                    $table = [
+                        'headers' => $headers,
+                        'rows' => $rows,
+                    ];
+                }
+            }
+
+            if ($sTitle === '' && $sContent === '' && $table === null) {
+                continue;
+            }
+
+            $normalizedSections[] = [
+                'title' => $sTitle,
+                'content' => $sContent,
+                'table' => $table,
+            ];
+        }
+
+        $ma = DB::transaction(function () use ($validated, $code, $request, $mergedDeptIds, $normalizedAttendees, $normalizedCustomerAttendees, $normalizedSections) {
             $ma = MeetingAudit::create([
                 'code' => $code,
                 'type' => $validated['type'],
@@ -115,9 +246,15 @@ class MeetingAuditController extends Controller
                 'end_time' => $validated['end_time'] ?? null,
                 'location' => $validated['location'] ?? null,
                 'auditor_or_leader' => $validated['auditor_or_leader'] ?? null,
+                'customer_name' => trim((string) ($validated['customer_name'] ?? '')) ?: null,
                 'agenda' => $validated['agenda'] ?? null,
                 'summary' => $validated['summary'] ?? null,
-                'department_ids' => array_map('intval', $validated['department_ids'] ?? []),
+                'discussion_sections' => ! empty($normalizedSections) ? $normalizedSections : null,
+                'notes_for_epindo' => trim((string) ($validated['notes_for_epindo'] ?? '')) ?: null,
+                'notes_for_customer' => trim((string) ($validated['notes_for_customer'] ?? '')) ?: null,
+                'department_ids' => $mergedDeptIds,
+                'attendees' => $normalizedAttendees,
+                'customer_attendees' => ! empty($normalizedCustomerAttendees) ? $normalizedCustomerAttendees : null,
                 'status' => 'in_progress',
                 'created_by' => $request->user()?->id,
             ]);
@@ -164,11 +301,23 @@ class MeetingAuditController extends Controller
     public function show(MeetingAudit $meetingAudit): View
     {
         $meetingAudit->load(['actionItems.department', 'actionItems.picUser', 'actionItems.closedBy', 'creator']);
+        $departments = Department::orderBy('name')->get();
+        $users = User::where('is_active', true)->orderBy('name')->get();
 
         return view('meetings.show', [
             'ma' => $meetingAudit,
-            'departments' => Department::orderBy('name')->get(),
-            'users' => User::where('is_active', true)->orderBy('name')->get(),
+            'departments' => $departments,
+            'users' => $users,
+            'peopleByDept' => $this->buildDepartmentPeople($departments, $users),
+        ]);
+    }
+
+    public function print(MeetingAudit $meetingAudit): View
+    {
+        $meetingAudit->load(['actionItems.department', 'actionItems.picUser', 'creator']);
+
+        return view('meetings.print-mom', [
+            'ma' => $meetingAudit,
         ]);
     }
 
@@ -272,6 +421,388 @@ class MeetingAuditController extends Controller
             return redirect()->route('meetings.show', $notification->meeting_audit_id);
         }
 
+        if ($notification->production_action_id) {
+            $reportId = $notification->productionAction?->report_id;
+            if ($reportId) {
+                return redirect()->route('produksi.harian.pdf', $reportId);
+            }
+        }
+
         return back();
+    }
+
+    /**
+     * Kumpulkan daftar orang (peserta attendance) per departemen dari gabungan
+     * akun aktif lokal (`users`) dan karyawan aktif ERP (`epindo_master.karyawan_all`).
+     *
+     * @param  \Illuminate\Support\Collection<int, Department>  $departments
+     * @param  \Illuminate\Support\Collection<int, User>  $users
+     * @return array<int, array<int, array{name:string, jabatan:string, user_id:?int}>>
+     */
+    private function buildDepartmentPeople($departments, $users): array
+    {
+        $byDeptId = [];
+        $seenByDept = [];
+        $deptByCode = [];
+
+        foreach ($departments as $d) {
+            $byDeptId[$d->id] = [];
+            $seenByDept[$d->id] = [];
+            $deptByCode[strtoupper($d->code)] = $d->id;
+        }
+
+        foreach ($users as $u) {
+            $dId = $u->department_id ? (int) $u->department_id : null;
+            if (! $dId || ! isset($byDeptId[$dId])) {
+                continue;
+            }
+            $name = trim((string) $u->name);
+            if ($name === '') {
+                continue;
+            }
+            $key = mb_strtolower($name);
+            if (isset($seenByDept[$dId][$key])) {
+                continue;
+            }
+            $seenByDept[$dId][$key] = true;
+            $byDeptId[$dId][] = [
+                'name' => $name,
+                'jabatan' => trim((string) ($u->job_title ?: ($u->role?->label() ?? ''))),
+                'user_id' => (int) $u->id,
+            ];
+        }
+
+        if ((bool) env('EPINDO_MASTER_ENABLED', true) && ! empty(config('database.connections.epindo_master.database'))) {
+            try {
+                $empRows = DB::connection('epindo_master')
+                    ->table('karyawan_all')
+                    ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
+                    ->orderBy('nama')
+                    ->get(['nama', 'jabatan', 'divisi', 'sub_departemen', 'lane']);
+
+                foreach ($empRows as $emp) {
+                    $name = trim((string) ($emp->nama ?? ''));
+                    if ($name === '') {
+                        continue;
+                    }
+                    $code = $this->resolveKaryawanDepartmentCode(
+                        (string) ($emp->divisi ?? ''),
+                        (string) ($emp->sub_departemen ?? ''),
+                        (string) ($emp->lane ?? '')
+                    );
+                    if (! $code || ! isset($deptByCode[$code])) {
+                        continue;
+                    }
+                    $dId = $deptByCode[$code];
+                    $key = mb_strtolower($name);
+                    if (isset($seenByDept[$dId][$key])) {
+                        continue;
+                    }
+                    $seenByDept[$dId][$key] = true;
+                    $byDeptId[$dId][] = [
+                        'name' => $name,
+                        'jabatan' => trim((string) ($emp->jabatan ?? '')),
+                        'user_id' => null,
+                    ];
+                }
+            } catch (\Throwable) {
+                // Fallback otomatis ke daftar user lokal bila epindo_master tidak terjangkau
+            }
+        }
+
+        foreach ($byDeptId as $dId => $list) {
+            usort($list, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
+            $byDeptId[$dId] = $list;
+        }
+
+        return $byDeptId;
+    }
+
+    private function resolveKaryawanDepartmentCode(string $divisi, string $subDept, string $lane): ?string
+    {
+        $div = strtoupper(trim($divisi));
+        $sub = strtoupper(trim($subDept));
+        $ln = strtoupper(trim($lane));
+
+        if (str_contains($sub, 'IT') || $ln === 'IT') {
+            return 'IT';
+        }
+        if (in_array($ln, ['PZ6', 'PZIR', 'PN1', 'PBR', 'PEN'], true)) {
+            return $ln;
+        }
+        if ($ln === 'PHC' || $ln === 'PHC1') {
+            return 'PHC';
+        }
+        if (str_contains($ln, 'MARKETING')) {
+            return 'MKT';
+        }
+        if (str_contains($ln, 'CSO') || str_contains($sub, 'CSO')) {
+            return 'CSO';
+        }
+        if (str_contains($ln, 'PURCHAS')) {
+            return 'PUR';
+        }
+        if (in_array($ln, ['ACCOUNTING', 'FINANCE', 'FAKTUR'], true)) {
+            return 'FIN';
+        }
+        if (str_contains($ln, 'SHE') || str_contains($ln, 'SAFETY') || str_contains($ln, 'K3')) {
+            return 'SHE';
+        }
+        if ($div === 'MAINTENANCE' || str_contains($ln, 'MTC') || str_contains($ln, 'MAINTENANCE')) {
+            return 'MNT';
+        }
+        if (str_contains($ln, 'ENGINEER') || str_contains($ln, 'UTILITY') || str_contains($sub, 'UTILITY')) {
+            return 'ENG';
+        }
+        if (str_contains($ln, 'INCOMING') || str_contains($ln, 'DELIVERY') || str_contains($ln, 'WAREHOUSE') || str_contains($ln, 'FG') || str_contains($sub, 'WAREHOUSE')) {
+            return 'IFD';
+        }
+        if (in_array($ln, ['QA', 'QC', 'LAB', 'INSPEKSI'], true) || str_contains($div, 'QA')) {
+            return 'QA';
+        }
+        if ($div === 'HCM' || in_array($ln, ['HRD', 'GA', 'PAYROLL'], true)) {
+            return 'HRD';
+        }
+
+        return null;
+    }
+
+    /**
+     * Tahap 1: Terima file lampiran MoM, ekstrak teks & susun draft untuk dikonfirmasi pembuat.
+     */
+    public function previewImportFile(Request $request, MomFileImportService $importer): RedirectResponse
+    {
+        $validated = $request->validate([
+            'type' => ['required', 'in:meeting,meeting_customer,iso_9001,iso_14001,audit_customer'],
+            'mom_file' => ['required', 'file', 'max:15360', 'mimes:pdf,docx,xlsx,xls,csv,txt,md,jpg,jpeg,png'],
+        ], [
+            'mom_file.required' => 'Pilih file Minute of Meeting terlebih dahulu.',
+            'mom_file.mimes' => 'Format file harus PDF, DOCX, XLSX, XLS, CSV, TXT, atau gambar (JPG/PNG).',
+            'mom_file.max' => 'Ukuran file maksimal 15 MB.',
+        ]);
+
+        $file = $request->file('mom_file');
+        $originalName = $file->getClientOriginalName();
+        $ext = strtolower($file->getClientOriginalExtension() ?: 'bin');
+        $tmpName = Str::uuid()->toString().'.'.$ext;
+        $tmpRelPath = $file->storeAs('mom-attachments/tmp', $tmpName, 'local');
+        $absPath = Storage::disk('local')->path($tmpRelPath);
+
+        $extracted = $importer->extractDraft(
+            $absPath,
+            $originalName,
+            $validated['type'],
+            $request->user()?->name,
+        );
+
+        $request->session()->put('mom_file_import', [
+            'tmp_path' => $tmpRelPath,
+            'original_name' => $originalName,
+            'size_kb' => round(($file->getSize() ?: 0) / 1024, 1),
+            'extractor' => $extracted['extractor'],
+            'warnings' => $extracted['warnings'],
+            'raw_text' => Str::limit($extracted['raw_text'], 20000, "\n...(dipotong untuk preview)..."),
+            'draft' => $extracted['draft'],
+        ]);
+
+        return redirect()->route('meetings.import-file.confirm-form');
+    }
+
+    /**
+     * Tahap 2: Tampilkan halaman konfirmasi isi MoM oleh pembuat sebelum masuk ke database.
+     */
+    public function showImportConfirm(Request $request): View|RedirectResponse
+    {
+        $payload = $request->session()->get('mom_file_import');
+        if (! is_array($payload) || empty($payload['tmp_path']) || ! Storage::disk('local')->exists($payload['tmp_path'])) {
+            return redirect()
+                ->route('meetings.index')
+                ->with('error', 'Sesi upload file MoM sudah berakhir atau file tidak ditemukan. Silakan unggah ulang file MoM.');
+        }
+
+        $departments = Department::with('division')->orderBy('division_id')->orderBy('name')->get();
+        $users = User::where('is_active', true)->orderBy('name')->get();
+
+        return view('meetings.import-confirm', [
+            'payload' => $payload,
+            'draft' => $payload['draft'],
+            'types' => MeetingAudit::TYPES,
+            'departments' => $departments,
+            'users' => $users,
+        ]);
+    }
+
+    /**
+     * Tahap 3: Setelah pembuat mengonfirmasi isi, simpan MoM + file lampiran ke dalam sistem.
+     */
+    public function confirmImportFile(Request $request): RedirectResponse
+    {
+        $payload = $request->session()->get('mom_file_import');
+        if (! is_array($payload) || empty($payload['tmp_path']) || ! Storage::disk('local')->exists($payload['tmp_path'])) {
+            return redirect()
+                ->route('meetings.index')
+                ->with('error', 'File lampiran MoM tidak ditemukan di sesi. Silakan unggah ulang.');
+        }
+
+        $validated = $request->validate([
+            'creator_confirmed' => ['accepted'],
+            'type' => ['required', 'in:meeting,meeting_customer,iso_9001,iso_14001,audit_customer'],
+            'title' => ['required', 'string', 'max:200'],
+            'meeting_date' => ['required', 'date'],
+            'start_time' => ['nullable', 'string', 'max:10'],
+            'end_time' => ['nullable', 'string', 'max:10'],
+            'location' => ['nullable', 'string', 'max:120'],
+            'auditor_or_leader' => ['nullable', 'string', 'max:120'],
+            'customer_name' => ['nullable', 'string', 'max:160'],
+            'agenda' => ['nullable', 'string'],
+            'summary' => ['nullable', 'string'],
+            'department_ids' => ['nullable', 'array'],
+            'department_ids.*' => ['integer', 'exists:departments,id'],
+            'attendees' => ['nullable', 'array'],
+            'attendees.*.department_id' => ['nullable', 'integer', 'exists:departments,id'],
+            'attendees.*.name' => ['nullable', 'string', 'max:150'],
+            'attendees.*.jabatan' => ['nullable', 'string', 'max:120'],
+            'items' => ['nullable', 'array'],
+            'items.*.topic_or_clause' => ['nullable', 'string', 'max:200'],
+            'items.*.category' => ['nullable', 'string', 'max:40'],
+            'items.*.action_plan' => ['nullable', 'string'],
+            'items.*.department_id' => ['nullable', 'integer', 'exists:departments,id'],
+            'items.*.pic_user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'items.*.pic_name' => ['nullable', 'string', 'max:120'],
+            'items.*.due_date' => ['nullable', 'date'],
+        ], [
+            'creator_confirmed.accepted' => 'Centang kotak konfirmasi pembuat terlebih dahulu sebelum memasukkan MoM ke sistem.',
+        ]);
+
+        $prefix = match ($validated['type']) {
+            'meeting_customer' => 'MOMCUST',
+            'iso_9001' => 'AUD9001',
+            'iso_14001' => 'AUD14001',
+            'audit_customer' => 'AUDCUST',
+            default => 'MOM',
+        };
+        $year = date('Y', strtotime($validated['meeting_date']));
+        $seq = MeetingAudit::where('code', 'like', "{$prefix}-{$year}-%")->count() + 1;
+        $code = sprintf('%s-%s-%03d', $prefix, $year, $seq);
+
+        $ext = strtolower(pathinfo((string) $payload['original_name'], PATHINFO_EXTENSION) ?: 'bin');
+        $finalPath = 'mom-attachments/'.$code.'_'.Str::random(8).'.'.$ext;
+        Storage::disk('local')->move($payload['tmp_path'], $finalPath);
+
+        $deptLookup = Department::all()->keyBy('id');
+        $normalizedAttendees = [];
+        $seenAtt = [];
+        foreach ($validated['attendees'] ?? [] as $att) {
+            $name = trim((string) ($att['name'] ?? ''));
+            if ($name === '') {
+                continue;
+            }
+            $deptId = ! empty($att['department_id']) ? (int) $att['department_id'] : null;
+            $dept = $deptId ? $deptLookup->get($deptId) : null;
+            $dedupKey = ($deptId ?? 0).'|'.mb_strtolower($name);
+            if (isset($seenAtt[$dedupKey])) {
+                continue;
+            }
+            $seenAtt[$dedupKey] = true;
+            $normalizedAttendees[] = [
+                'department_id' => $deptId,
+                'department_code' => $dept?->code ?? '',
+                'department_name' => $dept?->name ?? '',
+                'name' => $name,
+                'jabatan' => trim((string) ($att['jabatan'] ?? '')),
+                'user_id' => null,
+            ];
+        }
+
+        $mergedDeptIds = collect($validated['department_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->merge(collect($normalizedAttendees)->pluck('department_id')->filter())
+            ->unique()
+            ->values()
+            ->all();
+
+        $ma = DB::transaction(function () use ($validated, $code, $request, $mergedDeptIds, $normalizedAttendees, $finalPath, $payload) {
+            $attrs = [
+                'code' => $code,
+                'type' => $validated['type'],
+                'title' => $validated['title'],
+                'meeting_date' => $validated['meeting_date'],
+                'start_time' => $validated['start_time'] ?? null,
+                'end_time' => $validated['end_time'] ?? null,
+                'location' => $validated['location'] ?? null,
+                'auditor_or_leader' => $validated['auditor_or_leader'] ?? null,
+                'customer_name' => trim((string) ($validated['customer_name'] ?? '')) ?: null,
+                'agenda' => $validated['agenda'] ?? null,
+                'summary' => $validated['summary'] ?? null,
+                'department_ids' => $mergedDeptIds,
+                'attendees' => $normalizedAttendees,
+                'status' => 'in_progress',
+                'created_by' => $request->user()?->id,
+            ];
+
+            if (Schema::hasColumn('meetings_audits', 'attachment_path')) {
+                $attrs['attachment_path'] = $finalPath;
+                $attrs['attachment_original_name'] = (string) $payload['original_name'];
+            }
+            if (Schema::hasColumn('meetings_audits', 'confirmed_by_creator_at')) {
+                $attrs['confirmed_by_creator_at'] = now();
+            }
+
+            $ma = MeetingAudit::create($attrs);
+
+            $no = 1;
+            foreach ($validated['items'] ?? [] as $row) {
+                $topic = trim((string) ($row['topic_or_clause'] ?? ''));
+                $plan = trim((string) ($row['action_plan'] ?? ''));
+                if ($topic === '' && $plan === '') {
+                    continue;
+                }
+                $picUser = ! empty($row['pic_user_id']) ? User::find($row['pic_user_id']) : null;
+                MeetingActionItem::create([
+                    'meeting_audit_id' => $ma->id,
+                    'item_no' => $no++,
+                    'topic_or_clause' => $topic ?: $plan,
+                    'category' => ($row['category'] ?? '') ?: 'Tindak Lanjut',
+                    'action_plan' => $plan ?: $topic,
+                    'department_id' => ! empty($row['department_id']) ? (int) $row['department_id'] : null,
+                    'pic_user_id' => $picUser?->id,
+                    'pic_name' => trim((string) ($row['pic_name'] ?? '')) ?: ($picUser?->name ?? 'PIC Bagian'),
+                    'due_date' => ! empty($row['due_date']) ? $row['due_date'] : $validated['meeting_date'],
+                    'status' => 'open',
+                    'progress_pct' => 0,
+                ]);
+            }
+
+            if ($ma->actionItems()->count() === 0) {
+                $ma->update(['status' => 'scheduled']);
+            }
+
+            $this->notifService->notifyRelatedDepartments($ma);
+            $this->notifService->syncDueDateNotifications();
+            $this->audit->record("Membuat {$ma->typeLabel()} {$ma->code} dari lampiran file ({$payload['original_name']}) setelah konfirmasi pembuat: {$ma->title}");
+
+            return $ma;
+        });
+
+        $request->session()->forget('mom_file_import');
+
+        return redirect()
+            ->route('meetings.show', $ma)
+            ->with('success', "{$ma->typeLabel()} ({$ma->code}) dari file \"{$payload['original_name']}\" telah dikonfirmasi pembuat dan berhasil masuk ke sistem.");
+    }
+
+    /**
+     * Unduh / lihat file lampiran asli MoM.
+     */
+    public function downloadAttachment(MeetingAudit $meetingAudit): BinaryFileResponse
+    {
+        abort_if(empty($meetingAudit->attachment_path) || ! Storage::disk('local')->exists($meetingAudit->attachment_path), 404, 'File lampiran tidak ditemukan.');
+
+        $downloadName = $meetingAudit->attachment_original_name ?: basename($meetingAudit->attachment_path);
+
+        return response()->download(
+            Storage::disk('local')->path($meetingAudit->attachment_path),
+            $downloadName
+        );
     }
 }

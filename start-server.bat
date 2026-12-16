@@ -1,5 +1,6 @@
 @echo off
 setlocal EnableExtensions
+set "PATH=%SystemRoot%\System32;%SystemRoot%\System32\WindowsPowerShell\v1.0;%PATH%"
 cd /d "%~dp0"
 
 rem ------------------------------------------------------------------
@@ -45,6 +46,14 @@ if errorlevel 1 (
     start "EPINDO - Queue" /min cmd /k ""%PHP%" artisan queue:work --tries=1"
 ) else (
     echo [SKIP]  Queue worker sudah berjalan.
+)
+
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\check-service.ps1" -Pattern "schedule:work" >nul 2>&1
+if errorlevel 1 (
+    echo [START] Scheduler (sinkron otomatis epindo:sync tiap 5 menit)
+    start "EPINDO - Scheduler" /min cmd /k ""%PHP%" artisan schedule:work"
+) else (
+    echo [SKIP]  Scheduler sudah berjalan.
 )
 
 echo.

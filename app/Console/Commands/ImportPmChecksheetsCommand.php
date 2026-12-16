@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\MaintenanceMachine;
+use App\Models\MaintenancePmExecution;
 use App\Models\MaintenancePmPlan;
 use Illuminate\Console\Command;
 use Illuminate\Support\Str;
@@ -11,7 +12,10 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 class ImportPmChecksheetsCommand extends Command
 {
-    protected $signature = 'pm:import-checksheets {path=C:\\Users\\sudad\\CHECK SHEET  MESIN : Path folder berisi file Excel check sheet}';
+    protected $signature = 'pm:import-checksheets
+        {path? : Path folder berisi file Excel check sheet (default: storage/app/pm-checksheets)}
+        {--fresh : Hapus data mesin, rencana, dan eksekusi PM lama sebelum impor}
+        {--pic=Operator & Leader Maintenance Mesin : Nama PIC default untuk seluruh rencana PM}';
 
     protected $description = 'Import master mesin dan item checklist Preventive Maintenance dari file Excel check sheet manual';
 
@@ -19,12 +23,22 @@ class ImportPmChecksheetsCommand extends Command
     {
         ini_set('memory_limit', '1024M');
 
-        $dir = rtrim((string) $this->argument('path'), "\\/");
+        $argPath = (string) ($this->argument('path') ?? '');
+        $dir = rtrim($argPath !== '' ? $argPath : storage_path('app/pm-checksheets'), "\\/");
         if (! is_dir($dir)) {
             $this->error("Folder tidak ditemukan: {$dir}");
 
             return self::FAILURE;
         }
+
+        if ($this->option('fresh')) {
+            MaintenancePmExecution::query()->delete();
+            MaintenancePmPlan::query()->delete();
+            MaintenanceMachine::query()->delete();
+            $this->warn('Data mesin, rencana, dan eksekusi PM lama telah dibersihkan (--fresh).');
+        }
+
+        $picName = trim((string) $this->option('pic')) ?: 'Operator & Leader Maintenance Mesin';
 
         $files = array_values(array_filter(
             glob($dir.'/*.{xlsx,xls}', GLOB_BRACE) ?: [],
@@ -86,7 +100,7 @@ class ImportPmChecksheetsCommand extends Command
                                 'frequency' => $freq,
                                 'frequency_days' => $freqDays,
                                 'checklist' => $checklist,
-                                'pic_name' => 'Teknisi Maintenance',
+                                'pic_name' => $picName,
                                 'estimated_hours' => match ($freq) {
                                     'Harian' => 0.5,
                                     'Mingguan' => 1.0,

@@ -42,7 +42,7 @@
             <div class="sm:col-span-2">
                 <label class="block text-sm font-medium text-slate-700">Nama Kepala Departemen</label>
                 <x-employee-select name="head_name" :selected="old('head_name', $department->head_name)" :employees="$employees" />
-                <p class="mt-1 text-xs text-slate-500">Daftar diambil dari data karyawan aktif. Belum ada? Tambahkan dulu di menu Pengguna.</p>
+                <p class="mt-1 text-xs text-slate-500">Daftar diambil langsung dari data karyawan aktif HRD (<code>project_epindo.karyawan_all</code>).</p>
             </div>
             <div class="sm:col-span-2">
                 <label class="block text-sm font-medium text-slate-700">Deskripsi</label>

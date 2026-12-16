@@ -38,8 +38,10 @@ return [
             'port' => env('PUSHER_PORT', 443),
             'scheme' => env('PUSHER_SCHEME', 'https'),
             'curl_options' => [
-                CURLOPT_SSL_VERIFYPEER => false,
-                CURLOPT_SSL_VERIFYHOST => false,
+                'ssl' => [
+                    'verify_peer' => false,
+                    'verify_peer_name' => false,
+                ],
             ],
         ],
 
@@ -63,8 +65,8 @@ return [
                 'useTLS' => env('REVERB_SCHEME', 'http') === 'https',
                 'timeout' => 3,
                 'curl_options' => [
-                    CURLOPT_SSL_VERIFYPEER => false,
-                    CURLOPT_SSL_VERIFYHOST => false,
+                    'verify_peer' => false,
+                    'verify_peer_name' => false,
                 ],
             ],
             // Jangan biarkan penyimpanan data tertahan lama bila server

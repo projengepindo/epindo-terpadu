@@ -131,6 +131,164 @@
         </div>
     </div>
 
+    {{-- ================= Penggunaan Air per dm2 Proses ================= --}}
+    <div class="bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden">
+        <div class="px-4 py-3 border-b border-[#e3e6f0] flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <h2 class="text-sm font-extrabold text-slate-800">
+                    <i data-lucide="droplets" class="w-4 h-4 text-[#36b9cc] mr-2 inline"></i>
+                    Penggunaan Air per dm2 Proses per Line
+                </h2>
+                <p class="text-[10.5px] text-slate-500 mt-0.5">
+                    Efisiensi air = volume air (Liter) dibagi dm2 proses (inspeksi QC) pada hari yang sama.
+                    - {{ \Carbon\Carbon::create()->month($bulan)->format('F') }} {{ $tahun }}
+                </p>
+            </div>
+            <div class="text-right">
+                <div class="text-[10px] text-slate-400">Sumber: air_&lt;line&gt;.airkawasan* + air50* / laporan_qc_productivity.inspeksi_dm</div>
+            </div>
+        </div>
+
+        @if(!empty($airPerDm))
+            {{-- KPI ringkas --}}
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 p-4 pb-0">
+                <div class="rounded-lg border border-[#e3e6f0] border-l-4 border-l-[#36b9cc] bg-[#f8f9fc] p-3">
+                    <div class="text-[10px] font-bold uppercase text-slate-500">Rata-rata Air per dm2</div>
+                    <div class="text-2xl font-extrabold font-mono text-slate-800 mt-0.5">
+                        {{ $totalAirPerDmRatio !== null ? number_format($totalAirPerDmRatio, 2, ',', '.') : '-' }}
+                        <span class="text-sm text-slate-500">L/dm2</span>
+                    </div>
+                    <div class="text-[10px] text-slate-500 mt-1">Total tertimbang semua line</div>
+                </div>
+                <div class="rounded-lg border border-[#e3e6f0] border-l-4 border-l-[#4e73df] bg-[#f8f9fc] p-3">
+                    <div class="text-[10px] font-bold uppercase text-slate-500">Total dm2 Proses</div>
+                    <div class="text-2xl font-extrabold font-mono text-slate-800 mt-0.5">
+                        {{ number_format($totalAirPerDmDm2, 0, ',', '.') }}
+                    </div>
+                    <div class="text-[10px] text-slate-500 mt-1">Akumulasi hari yang cocok</div>
+                </div>
+                <div class="rounded-lg border border-[#e3e6f0] border-l-4 border-l-[#1cc88a] bg-[#f8f9fc] p-3">
+                    <div class="text-[10px] font-bold uppercase text-slate-500">Total Air (hari cocok)</div>
+                    <div class="text-2xl font-extrabold font-mono text-slate-800 mt-0.5">
+                        {{ number_format($totalAirPerDmM3, 2, ',', '.') }}
+                        <span class="text-sm text-slate-500">m3</span>
+                    </div>
+                    <div class="text-[10px] text-slate-500 mt-1">
+                        {{ number_format($totalAirPerDmLiters, 0, ',', '.') }} L - Rp {{ number_format($totalAirPerDmRp, 0, ',', '.') }}
+                    </div>
+                </div>
+                <div class="rounded-lg border border-[#e3e6f0] border-l-4 border-l-[#f6c23e] bg-[#f8f9fc] p-3">
+                    <div class="text-[10px] font-bold uppercase text-slate-500">Line Paling Efisien / Boros</div>
+                    <div class="text-sm font-extrabold text-slate-800 mt-0.5">
+                        @if($bestAirPerDmLine)
+                            <span class="text-emerald-600">{{ $bestAirPerDmLine['line'] }}</span>
+                            <span class="font-mono text-xs text-slate-500">{{ number_format($bestAirPerDmLine['l_per_dm2'], 2, ',', '.') }}</span>
+                        @else
+                            -
+                        @endif
+                    </div>
+                    <div class="text-sm font-extrabold text-slate-800">
+                        @if($worstAirPerDmLine)
+                            <span class="text-rose-600">{{ $worstAirPerDmLine['line'] }}</span>
+                            <span class="font-mono text-xs text-slate-500">{{ number_format($worstAirPerDmLine['l_per_dm2'], 2, ',', '.') }}</span>
+                        @else
+                            -
+                        @endif
+                    </div>
+                    <div class="text-[10px] text-slate-500 mt-1">satuan L/dm2</div>
+                </div>
+            </div>
+
+            {{-- Grafik --}}
+            <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 p-4">
+                <div class="rounded-lg border border-[#e3e6f0] p-3">
+                    <div class="flex items-center justify-between mb-2">
+                        <h3 class="text-xs font-extrabold text-slate-700">Perbandingan L/dm2 per Line</h3>
+                        <span class="text-[10px] text-slate-400">makin rendah makin efisien</span>
+                    </div>
+                    <div class="relative w-full" style="height: 280px;">
+                        <canvas id="airPerDmBarChart"></canvas>
+                    </div>
+                </div>
+                <div class="rounded-lg border border-[#e3e6f0] p-3">
+                    <div class="flex items-center justify-between mb-2">
+                        <h3 class="text-xs font-extrabold text-slate-700">Tren Harian L/dm2 per Line</h3>
+                        <span class="text-[10px] text-slate-400">hari dengan data air + dm2</span>
+                    </div>
+                    @if(!empty($airPerDmDates))
+                        <div class="relative w-full" style="height: 280px;">
+                            <canvas id="airPerDmTrendChart"></canvas>
+                        </div>
+                    @else
+                        <p class="py-10 text-center text-slate-400 text-xs">Belum ada hari yang memiliki data air dan dm2 sekaligus.</p>
+                    @endif
+                </div>
+            </div>
+
+            {{-- Tabel per line --}}
+            <div class="border-t border-[#e3e6f0] overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead class="bg-[#f8f9fc]">
+                        <tr class="text-slate-600 font-bold border-b border-[#e3e6f0]">
+                            <th class="py-2 px-3">Line</th>
+                            <th class="py-2 px-3 text-center">Hari Cocok</th>
+                            <th class="py-2 px-3 text-right">Air (m3)</th>
+                            <th class="py-2 px-3 text-right">dm2 Proses</th>
+                            <th class="py-2 px-3 text-right">L/dm2</th>
+                            <th class="py-2 px-3 text-right">Rp/dm2</th>
+                            <th class="py-2 px-3 text-center">Peringkat</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach($airPerDm as $row)
+                            <tr class="border-b border-[#e3e6f0]">
+                                <td class="py-2 px-3 font-mono font-bold text-[#4e73df]">{{ $row['line'] }}</td>
+                                <td class="py-2 px-3 text-center font-mono">{{ $row['days'] }}</td>
+                                <td class="py-2 px-3 text-right font-mono">{{ number_format($row['m3'], 2, ',', '.') }}</td>
+                                <td class="py-2 px-3 text-right font-mono">{{ number_format($row['dm2'], 0, ',', '.') }}</td>
+                                <td class="py-2 px-3 text-right font-mono font-bold text-slate-800">
+                                    {{ $row['l_per_dm2'] !== null ? number_format($row['l_per_dm2'], 2, ',', '.') : '-' }}
+                                </td>
+                                <td class="py-2 px-3 text-right font-mono text-slate-700">
+                                    {{ $row['rp_per_dm2'] !== null ? number_format($row['rp_per_dm2'], 1, ',', '.') : '-' }}
+                                </td>
+                                <td class="py-2 px-3 text-center">
+                                    @if($row['rank'] === 1)
+                                        <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700">#1 Terbaik</span>
+                                    @elseif($row['rank'] !== null)
+                                        <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-600">#{{ $row['rank'] }}</span>
+                                    @else
+                                        <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-400">N/A</span>
+                                    @endif
+                                </td>
+                            </tr>
+                        @endforeach
+                        <tr class="bg-slate-50 font-bold border-t border-slate-300">
+                            <td class="py-2 px-3" colspan="2">Total Tertimbang</td>
+                            <td class="py-2 px-3 text-right font-mono">{{ number_format($totalAirPerDmM3, 2, ',', '.') }}</td>
+                            <td class="py-2 px-3 text-right font-mono">{{ number_format($totalAirPerDmDm2, 0, ',', '.') }}</td>
+                            <td class="py-2 px-3 text-right font-mono">
+                                {{ $totalAirPerDmRatio !== null ? number_format($totalAirPerDmRatio, 2, ',', '.') : '-' }}
+                            </td>
+                            <td class="py-2 px-3 text-right font-mono">
+                                {{ $totalAirPerDmDm2 > 0 ? number_format($totalAirPerDmRp / $totalAirPerDmDm2, 1, ',', '.') : '-' }}
+                            </td>
+                            <td class="py-2 px-3"></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="px-4 py-2 text-[10px] text-slate-400 border-t border-[#e3e6f0]">
+                Catatan: dm2 proses = total inspeksi_dm laporan QC per tanggal (PHC1 dipetakan ke PHC).
+                Hari tanpa data dm2 tidak diikutsertakan agar rasio tidak bias.
+            </div>
+        @else
+            <p class="py-8 text-center text-slate-400 text-xs">
+                Tidak ada data air/dm2 proses untuk periode ini.
+            </p>
+        @endif
+    </div>
+
     {{-- Grafik Garis Pemakaian Air Harian per Line --}}
     <div class="bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden">
         <div class="px-4 py-3 border-b border-[#e3e6f0] flex items-center justify-between gap-2">
@@ -492,6 +650,115 @@
                         grid: { display: false },
                         ticks: { font: { size: 10 } }
                     }
+                }
+            }
+        });
+    })();
+
+    (function () {
+        const canvas = document.getElementById('airPerDmBarChart');
+        if (!canvas || typeof Chart === 'undefined') return;
+
+        const rows = @json(array_values($airPerDm));
+        if (!rows.length) return;
+
+        const labels = rows.map(function (r) { return r.line; });
+        const values = rows.map(function (r) { return r.l_per_dm2; });
+        const palette = ['#4e73df', '#36b9cc', '#1cc88a', '#f6c23e', '#e74a3b', '#858796'];
+
+        new Chart(canvas.getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: 'L/dm2',
+                    data: values,
+                    backgroundColor: labels.map(function (_, i) { return palette[i % palette.length] + 'cc'; }),
+                    borderColor: labels.map(function (_, i) { return palette[i % palette.length]; }),
+                    borderWidth: 1,
+                    borderRadius: 4,
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: function (ctx) {
+                                const v = ctx.parsed.y;
+                                return 'Air: ' + (v === null ? '-' : v.toLocaleString('id-ID', { maximumFractionDigits: 2 })) + ' L/dm2';
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        title: { display: true, text: 'Liter per dm2' },
+                        ticks: { font: { size: 10 } }
+                    },
+                    x: { grid: { display: false }, ticks: { font: { size: 10 } } }
+                }
+            }
+        });
+    })();
+
+    (function () {
+        const canvas = document.getElementById('airPerDmTrendChart');
+        if (!canvas || typeof Chart === 'undefined') return;
+
+        const rawDates = @json($airPerDmDates);
+        const series = @json($airPerDmSeries);
+
+        const labels = rawDates.map(function (d) {
+            const parts = String(d).split('-');
+            return parts.length === 3 ? parts[2] + '/' + parts[1] : d;
+        });
+
+        const palette = ['#4e73df', '#36b9cc', '#1cc88a', '#f6c23e', '#e74a3b', '#858796'];
+        const datasets = Object.keys(series).map(function (line, i) {
+            const color = palette[i % palette.length];
+            return {
+                label: line,
+                data: rawDates.map(function (d) { return series[line][d] !== undefined ? series[line][d] : null; }),
+                borderColor: color,
+                backgroundColor: color + '22',
+                borderWidth: 2,
+                pointRadius: 2,
+                pointHoverRadius: 4,
+                tension: 0.3,
+                spanGaps: true,
+                fill: false,
+            };
+        });
+
+        new Chart(canvas.getContext('2d'), {
+            type: 'line',
+            data: { labels: labels, datasets: datasets },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+                    tooltip: {
+                        callbacks: {
+                            label: function (ctx) {
+                                const v = ctx.parsed.y;
+                                return ctx.dataset.label + ': ' + (v === null ? '-' : v.toLocaleString('id-ID', { maximumFractionDigits: 2 })) + ' L/dm2';
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        title: { display: true, text: 'L/dm2' },
+                        ticks: { font: { size: 10 } }
+                    },
+                    x: { grid: { display: false }, ticks: { font: { size: 10 } } }
                 }
             }
         });

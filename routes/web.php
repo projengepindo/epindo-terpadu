@@ -21,6 +21,7 @@ use App\Http\Controllers\IncomingController;
 use App\Http\Controllers\IntegrationController;
 use App\Http\Controllers\KpiController;
 use App\Http\Controllers\KpiTargetController;
+use App\Http\Controllers\LineEaisyDashboardController;
 use App\Http\Controllers\LineLoadingController;
 use App\Http\Controllers\LineWorkspaceController;
 use App\Http\Controllers\ManagerPortalController;
@@ -160,6 +161,16 @@ Route::post('/logout', [AuthController::class, 'destroy'])
 // (yang kemudian meneruskan ke halaman login).
 Route::get('/', fn () => redirect()->route('dashboard'))->name('home');
 
+/*
+|----------------------------------------------------------------------
+| ERP Toggle Routes
+|----------------------------------------------------------------------
+*/
+Route::prefix('erp')->name('erp.')->group(function () {
+    Route::post('/toggle-sync-on-dashboard', [App\Http\Controllers\Erp\ErpToggleController::class, 'toggleSyncOnDashboard'])->name('toggle-sync-on-dashboard');
+    Route::get('/status', [App\Http\Controllers\Erp\ErpToggleController::class, 'status'])->name('status');
+});
+
 Route::middleware('auth')->group(function () {
     Route::post('/demo/switch-user', [AuthController::class, 'demoSwitch'])->name('demo.switch-user');
     Route::post('/system/sim-date', [AuthController::class, 'setSimulationDate'])->name('system.sim-date');
@@ -185,6 +196,17 @@ Route::middleware('auth')->group(function () {
     Route::get('/manager/m/home_spv', [ManagerPortalController::class, 'homeSpv'])->name('manager.home-spv');
     Route::get('/portal-manager', [ManagerPortalController::class, 'homeSpv'])->name('manager.portal');
 
+    // Dashboard Operasional Line (gaya EAISY: /line-pz6/dashboard + 7 modul live project_epindo).
+    Route::get('/line-{line}/dashboard', [LineEaisyDashboardController::class, 'dashboard'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('line.eaisy.dashboard');
+    Route::get('/line-{line}/{feature}', [LineEaisyDashboardController::class, 'feature'])
+        ->where([
+            'line' => '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)',
+            'feature' => '(monitoring-temperature|checksheet-ph|checksheet-ampere|laporan-pemagnetan|autonomous-maintenance|penambahan-chemical|verifikasi-dozing-pump)',
+        ])
+        ->name('line.eaisy.feature');
+
     // Workspace Line Produksi.
     Route::get('/home/{line}', [LineWorkspaceController::class, 'show'])
         ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
@@ -196,6 +218,30 @@ Route::middleware('auth')->group(function () {
     Route::get('/home/{line}/lab-chart', [LineWorkspaceController::class, 'labChart'])
         ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
         ->name('line.lab.chart');
+    Route::get('/home/{line}/checksheet-ph-print', [LineWorkspaceController::class, 'printChromatePh'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('line.checksheet.ph-print');
+    Route::get('/home/{line}/checksheet-dozing-print', [LineWorkspaceController::class, 'printDozingPump'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('line.checksheet.dozing-print');
+    Route::get('/home/{line}/checksheet-oven-print', [LineWorkspaceController::class, 'printOvenChecksheet'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('line.checksheet.oven-print');
+    Route::get('/home/{line}/checksheet-pretreatment-print', [LineWorkspaceController::class, 'printPretreatmentTempChecksheet'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('line.checksheet.pretreatment-print');
+    Route::get('/home/{line}/checksheet-pemagnetan-print', [LineWorkspaceController::class, 'printPemagnetanChecksheet'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('line.checksheet.pemagnetan-print');
+    Route::get('/home/{line}/checksheet-water-rinse-print', [LineWorkspaceController::class, 'printWaterRinseChecksheet'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('line.checksheet.water-rinse-print');
+    Route::get('/home/{line}/checksheet-filter-chromate-print', [LineWorkspaceController::class, 'printFilterChromateChecksheet'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('line.checksheet.filter-chromate-print');
+    Route::get('/home/{line}/checksheet-filter-plating-print', [LineWorkspaceController::class, 'printFilterPlatingChecksheet'])
+        ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
+        ->name('line.checksheet.filter-plating-print');
     Route::post('/home/{line}/checksheet', [LineWorkspaceController::class, 'storeChecksheet'])
         ->where('line', '(?i)(pz6|pzir|pn1|pbr|phc1|phc|pen)')
         ->name('line.checksheet.store');
@@ -229,14 +275,30 @@ Route::middleware('auth')->group(function () {
     */
     Route::prefix('preventive-maintenance')->name('preventive-maintenance.')->group(function () {
         Route::get('/', [PreventiveMaintenanceController::class, 'index'])->name('index');
+        Route::get('/raw', [PreventiveMaintenanceController::class, 'rawTables'])->name('raw');
+        Route::get('/raw/{table}/export', [PreventiveMaintenanceController::class, 'exportRawTable'])->name('raw.export');
         Route::get('/print', [PreventiveMaintenanceController::class, 'print'])->name('print');
         Route::get('/master-schedule-print', [PreventiveMaintenanceController::class, 'printMasterSchedule'])->name('master-schedule-print');
         Route::post('/executions', [PreventiveMaintenanceController::class, 'storeExecution'])->name('executions.store');
-        Route::post('/machines', [PreventiveMaintenanceController::class, 'storeMachine'])->name('machines.store');
-        Route::post('/plans', [PreventiveMaintenanceController::class, 'storePlan'])->name('plans.store');
-        Route::delete('/plans/{plan}', [PreventiveMaintenanceController::class, 'destroyPlan'])->name('plans.destroy');
         Route::post('/kpi-sync', [PreventiveMaintenanceController::class, 'syncKpi'])->name('kpi-sync');
-        Route::post('/sync-erp', [PreventiveMaintenanceController::class, 'syncFromErp'])->name('sync-erp');
+
+        // Generate schedule PM otomatis & update master checksheet mesin: HANYA role Super Admin dan Kepala Divisi.
+        Route::middleware('role:super_admin,division_head')->group(function () {
+            Route::post('/generate-schedule', [PreventiveMaintenanceController::class, 'generateSchedule'])->name('generate-schedule');
+            Route::put('/machines/{machine}/checksheet', [PreventiveMaintenanceController::class, 'updateMachineChecksheet'])->name('machines.checksheet.update');
+        });
+
+        // Master mesin, rencana PM, dan edit manual jadwal: Super Admin, Manajemen, dan Kepala Divisi.
+        Route::middleware('role:super_admin,management,division_head')->group(function () {
+            Route::post('/machines', [PreventiveMaintenanceController::class, 'storeMachine'])->name('machines.store');
+            Route::post('/plans', [PreventiveMaintenanceController::class, 'storePlan'])->name('plans.store');
+            Route::put('/plans/{plan}', [PreventiveMaintenanceController::class, 'updatePlan'])->name('plans.update');
+            Route::post('/plans/{plan}/reschedule', [PreventiveMaintenanceController::class, 'reschedulePlan'])->name('plans.reschedule');
+            Route::delete('/plans/{plan}', [PreventiveMaintenanceController::class, 'destroyPlan'])->name('plans.destroy');
+            Route::put('/schedules/{schedule}', [PreventiveMaintenanceController::class, 'updateSchedule'])->name('schedules.update');
+            Route::delete('/schedules/{schedule}', [PreventiveMaintenanceController::class, 'destroySchedule'])->name('schedules.destroy');
+            Route::post('/sync-erp', [PreventiveMaintenanceController::class, 'syncFromErp'])->name('sync-erp');
+        });
 
     });
 
@@ -359,14 +421,29 @@ Route::middleware('auth')->group(function () {
     // Panduan & SOP.
     Route::get('/panduan', [GuideController::class, 'index'])->name('guide.index');
 
-    // Engineering AI Agent (EAA) — dipakai tab UI di OPAC & Line Workspace.
+    // Engineering AI Agent (EAA) — dipakai tab UI di OPAC & Line Workspace (semua user login).
     Route::prefix('eng-ai')->name('eng-ai.')->group(function () {
         Route::post('/ask', [EngAiController::class, 'ask'])->name('ask');
         Route::post('/ask-agent', [EngAiController::class, 'askAgent'])->name('ask.agent');
         Route::post('/ask-agent-stream', [EngAiController::class, 'askAgentStream'])->name('ask.agent.stream');
+        Route::post('/upload-attachment', [EngAiController::class, 'uploadAttachment'])->name('upload-attachment');
         Route::get('/history', [EngAiController::class, 'history'])->name('history');
         Route::post('/feedback', [EngAiController::class, 'feedback'])->name('feedback');
         Route::get('/health', [EngAiController::class, 'health'])->name('health');
+        Route::get('/queries/{engAiQuery}/export-pptx', [EngAiController::class, 'exportPptx'])->name('export.pptx');
+        Route::get('/queries/{engAiQuery}/export-pdf', [EngAiController::class, 'exportPdf'])->name('export.pdf');
+        Route::get('/settings', [EngAiController::class, 'settings'])->name('settings.show');
+        Route::post('/settings', [EngAiController::class, 'updateSettings'])
+            ->middleware('role:super_admin,management,division_head')
+            ->name('settings.update');
+    });
+
+    // Upgrade Kemampuan Engineering AI (tambah file internal / eksternal) — HANYA Super Admin.
+    Route::middleware(['auth', 'role:super_admin'])->group(function () {
+        Route::get('/eng-ai/documents-add', [App\Http\Controllers\EngAi\DocumentsAddController::class, 'index'])
+            ->name('eng-ai.documents-add');
+        Route::post('/eng-ai/documents-add', [App\Http\Controllers\EngAi\DocumentsAddController::class, 'store'])
+            ->name('eng-ai.documents-add.store');
     });
 
     // OPAC (Form 5.6-1D) & Sistem KPI OPAC.
@@ -416,6 +493,8 @@ Route::middleware('auth')->group(function () {
     Route::prefix('kpi-target')->name('kpi-target.')->group(function () {
         Route::get('/', [KpiTargetController::class, 'index'])->name('index');
         Route::post('/', [KpiTargetController::class, 'store'])->name('store');
+        Route::get('/import-template', [KpiTargetController::class, 'downloadImportTemplate'])->name('import.template');
+        Route::post('/import', [KpiTargetController::class, 'importExcel'])->name('import');
         Route::get('/print-opac', [KpiTargetController::class, 'printOpac'])->name('print-opac');
         Route::get('/export-opac-excel', [KpiTargetController::class, 'exportOpacExcel'])->name('export-opac-excel');
         Route::get('/export/{year}', [KpiTargetController::class, 'exportExcel'])->name('export');
@@ -512,6 +591,8 @@ Route::middleware('auth')->group(function () {
     Route::middleware('role:super_admin')->group(function () {
         Route::resource('divisions', DivisionController::class)->except('show', 'index');
         Route::resource('departments', DepartmentController::class)->except('show', 'index');
+        Route::get('/kpis/import-template', [KpiController::class, 'downloadImportTemplate'])->name('kpis.import.template');
+        Route::post('/kpis/import', [KpiController::class, 'importExcel'])->name('kpis.import');
         Route::resource('kpis', KpiController::class)->except('show', 'index');
         Route::resource('users', UserController::class)->except('show', 'index');
 
@@ -541,8 +622,12 @@ Route::middleware('auth')->group(function () {
     Route::prefix('meetings-audits')->name('meetings.')->group(function () {
         Route::get('/', [MeetingAuditController::class, 'index'])->name('index');
         Route::get('/create', [MeetingAuditController::class, 'create'])->name('create');
+        Route::post('/import-file/preview', [MeetingAuditController::class, 'previewImportFile'])->name('import-file.preview');
+        Route::get('/import-file/confirm', [MeetingAuditController::class, 'showImportConfirm'])->name('import-file.confirm-form');
+        Route::post('/import-file/confirm', [MeetingAuditController::class, 'confirmImportFile'])->name('import-file.confirm');
         Route::post('/', [MeetingAuditController::class, 'store'])->name('store');
         Route::get('/{meetingAudit}', [MeetingAuditController::class, 'show'])->name('show');
+        Route::get('/{meetingAudit}/attachment', [MeetingAuditController::class, 'downloadAttachment'])->name('attachment');
         Route::get('/{meetingAudit}/print', [MeetingAuditController::class, 'print'])->name('print');
         Route::post('/{meetingAudit}/action-items', [MeetingAuditController::class, 'storeActionItem'])->name('action-items.store');
         Route::patch('/action-items/{actionItem}', [MeetingAuditController::class, 'updateActionItem'])->name('action-items.update');

@@ -8,6 +8,7 @@ use App\Models\IntegrationSource;
 use App\Models\KpiPeriod;
 use App\Services\AuditLogger;
 use App\Services\EpindoErpCatalogService;
+use App\Services\ErpApiService;
 use App\Services\ErpSyncService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -15,15 +16,15 @@ use Illuminate\Validation\ValidationException;
 
 class IntegrationController extends Controller
 {
-    public function index(EpindoErpCatalogService $catalog)
+    public function index(EpindoErpCatalogService $catalog, ErpApiService $erpApi)
     {
         $sources = IntegrationSource::withCount('logs')->latest()->get();
         $logs = IntegrationLog::with('source')->latest()->limit(25)->get();
         $mappings = ErpMetricMapping::with('kpi.department.division')->orderBy('code')->get();
         $erpPeriod = KpiPeriod::resolve();
         $erpDriver = config('erp.driver', 'api');
-        $erpApiBase = config('erp.api.base_url');
-        $erpApiConfigured = trim((string) config('erp.api.api_key', '')) !== '';
+        $erpApiBase = $erpApi->baseUrl();
+        $erpApiConfigured = $erpApi->isConfigured();
         $erpLines = $catalog->lineCatalog();
         $erpMasterTables = $catalog->masterTables();
         $erpKpiSources = $catalog->kpiSourceGroups();

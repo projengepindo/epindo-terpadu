@@ -43,11 +43,24 @@ class UtilityController extends Controller
         // Data grafik garis pemakaian air harian per line (sebulan).
         $chartDates = [];
         $chartSeries = [];
+        $airDailyRp = [];
 
         // Rekap pemakaian air sebulan penuh per line.
         $airMonthly = [];
         $totalAirMonthlyM3 = 0;
         $totalAirMonthlyRp = 0;
+
+        // Efisiensi air per dm2 proses (dm2 dari laporan QC).
+        $airPerDm = [];
+        $airPerDmSeries = [];
+        $airPerDmDates = [];
+        $totalAirPerDmM3 = 0;
+        $totalAirPerDmLiters = 0;
+        $totalAirPerDmRp = 0;
+        $totalAirPerDmDm2 = 0;
+        $totalAirPerDmRatio = null;
+        $bestAirPerDmLine = null;
+        $worstAirPerDmLine = null;
 
         // Rekap pemakaian listrik sebulan penuh per line.
         $listrikMonthly = [];
@@ -101,6 +114,8 @@ class UtilityController extends Controller
 
                             $series[$tglKey] = round(($series[$tglKey] ?? 0) + $m3, 2);
                             $chartDateSet[$tglKey] = true;
+
+                            $airDailyRp[$line][$tglKey] = ($airDailyRp[$line][$tglKey] ?? 0) + $rp;
 
                             $monthly['total_m3'] += $m3;
                             $monthly['total_rp'] += $rp;
@@ -233,6 +248,130 @@ class UtilityController extends Controller
                     ->orderBy('line')
                     ->get(['line', 'rp_dm']);
 
+                // ============================================================
+                // Efisiensi air per dm2 proses per line.
+                // dm2 proses diambil dari laporan QC (inspeksi_dm) per tanggal.
+                // Hanya hari yang memiliki data air DAN dm2 yang dihitung,
+                // agar rasio tidak terdistorsi oleh hari yang belum lengkap.
+                // ============================================================
+                try {
+                    $dmRows = $m->table('laporan_qc as q')
+                        ->join('laporan_qc_productivity as p', 'p.id_laporan_qc', '=', 'q.id')
+                        ->whereYear('q.tgl_mulai', $tahun)
+                        ->whereMonth('q.tgl_mulai', $bulan)
+                        ->groupBy('q.tgl_mulai', 'p.line')
+                        ->selectRaw('q.tgl_mulai as tgl, p.line as line, SUM(p.inspeksi_dm) as dm2')
+                        ->get();
+
+                    $dmDaily = [];
+                    $dmMonthly = [];
+                    foreach ($dmRows as $dmRow) {
+                        $lineName = strtoupper(trim((string) $dmRow->line));
+                        // Tabel air memakai PHC, laporan QC memakai PHC1.
+                        if ($lineName === 'PHC1') {
+                            $lineName = 'PHC';
+                        }
+                        if ($lineFilter !== '' && $lineFilter !== $lineName) {
+                            continue;
+                        }
+                        $tglKey = substr((string) $dmRow->tgl, 0, 10);
+                        if ($tglKey === '') {
+                            continue;
+                        }
+                        $dmValue = (float) $dmRow->dm2;
+                        $dmDaily[$lineName][$tglKey] = ($dmDaily[$lineName][$tglKey] ?? 0) + $dmValue;
+                        $dmMonthly[$lineName] = ($dmMonthly[$lineName] ?? 0) + $dmValue;
+                    }
+
+                    $ratioDateSet = [];
+                    foreach ($airMonthly as $lineName => $am) {
+                        $targetKey = $lineName === 'PHC' ? 'PHC1' : $lineName;
+                        $targetRow = $targetAir->firstWhere('line', $targetKey);
+                        $targetRpDm = $targetRow ? (float) $targetRow->rp_dm : null;
+
+                        $matchedM3 = 0.0;
+                        $matchedRp = 0.0;
+                        $matchedDm2 = 0.0;
+                        $matchedDays = 0;
+                        $series = [];
+
+                        foreach (($chartSeries[$lineName] ?? []) as $tglKey => $m3) {
+                            $dm2 = $dmDaily[$lineName][$tglKey] ?? null;
+                            if ($dm2 === null || $dm2 <= 0) {
+                                continue;
+                            }
+
+                            $rp = (float) ($airDailyRp[$lineName][$tglKey] ?? 0);
+                            $liters = ((float) $m3) * 1000;
+
+                            $matchedM3 += (float) $m3;
+                            $matchedRp += $rp;
+                            $matchedDm2 += $dm2;
+                            $matchedDays++;
+                            $series[$tglKey] = round($liters / $dm2, 3);
+                            $ratioDateSet[$tglKey] = true;
+                        }
+
+                        $lPerDm2 = $matchedDm2 > 0 ? ($matchedM3 * 1000) / $matchedDm2 : null;
+                        $rpPerDm2 = $matchedDm2 > 0 ? $matchedRp / $matchedDm2 : null;
+
+                        if ($matchedDays > 0) {
+                            $airPerDm[$lineName] = [
+                                'line' => $lineName,
+                                'days' => $matchedDays,
+                                'm3' => round($matchedM3, 2),
+                                'dm2' => round($matchedDm2, 2),
+                                'liters' => round($matchedM3 * 1000, 2),
+                                'l_per_dm2' => $lPerDm2 !== null ? round($lPerDm2, 3) : null,
+                                'rp' => round($matchedRp, 2),
+                                'rp_per_dm2' => $rpPerDm2 !== null ? round($rpPerDm2, 2) : null,
+                                'target_rp_dm' => $targetRpDm,
+                                'capaian_rp' => ($targetRpDm !== null && $targetRpDm > 0 && $rpPerDm2 !== null)
+                                    ? round(($rpPerDm2 / $targetRpDm) * 100, 1)
+                                    : null,
+                                'rank' => null,
+                            ];
+
+                            $airPerDmSeries[$lineName] = $series;
+
+                            $totalAirPerDmM3 += $matchedM3;
+                            $totalAirPerDmLiters += $matchedM3 * 1000;
+                            $totalAirPerDmRp += $matchedRp;
+                            $totalAirPerDmDm2 += $matchedDm2;
+                        }
+                    }
+
+                    // Urutkan sesuai urutan line produksi.
+                    $lineOrder = array_flip(['PZ6', 'PZIR', 'PN1', 'PBR', 'PHC', 'PEN']);
+                    uksort($airPerDm, function ($a, $b) use ($lineOrder) {
+                        return ($lineOrder[$a] ?? 99) <=> ($lineOrder[$b] ?? 99);
+                    });
+                    uksort($airPerDmSeries, function ($a, $b) use ($lineOrder) {
+                        return ($lineOrder[$a] ?? 99) <=> ($lineOrder[$b] ?? 99);
+                    });
+
+                    $ratioDates = array_keys($ratioDateSet);
+                    sort($ratioDates);
+                    $airPerDmDates = $ratioDates;
+
+                    if ($totalAirPerDmDm2 > 0) {
+                        $totalAirPerDmRatio = round(($totalAirPerDmLiters / $totalAirPerDmDm2), 3);
+
+                        $ranked = array_filter($airPerDm, fn ($row) => $row['l_per_dm2'] !== null && $row['days'] > 0);
+                        usort($ranked, fn ($a, $b) => $a['l_per_dm2'] <=> $b['l_per_dm2']);
+                        if (! empty($ranked)) {
+                            $rank = 1;
+                            foreach ($ranked as $rankedRow) {
+                                $airPerDm[$rankedRow['line']]['rank'] = $rank++;
+                            }
+                            $bestAirPerDmLine = $ranked[0];
+                            $worstAirPerDmLine = $ranked[count($ranked) - 1];
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    \Log::warning('Utility air per dm2: '.$e->getMessage());
+                }
+
                 // Ambil pemakaian solar harian (liter) + biaya per hari.
                 try {
                     $solarRows = $m->table('solar')
@@ -317,6 +456,16 @@ class UtilityController extends Controller
             'chartDates' => $chartDates,
             'chartSeries' => $chartSeries,
             'airMonthly' => $airMonthly,
+            'airPerDm' => $airPerDm,
+            'airPerDmSeries' => $airPerDmSeries,
+            'airPerDmDates' => $airPerDmDates,
+            'totalAirPerDmM3' => round($totalAirPerDmM3, 2),
+            'totalAirPerDmLiters' => round($totalAirPerDmLiters, 2),
+            'totalAirPerDmRp' => round($totalAirPerDmRp, 2),
+            'totalAirPerDmDm2' => round($totalAirPerDmDm2, 2),
+            'totalAirPerDmRatio' => $totalAirPerDmRatio,
+            'bestAirPerDmLine' => $bestAirPerDmLine,
+            'worstAirPerDmLine' => $worstAirPerDmLine,
             'totalAirMonthlyM3' => round($totalAirMonthlyM3, 2),
             'totalAirMonthlyRp' => $totalAirMonthlyRp,
             'listrikMonthly' => $listrikMonthly,

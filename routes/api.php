@@ -13,7 +13,11 @@ Route::post('/ingest/{source}', [IngestController::class, 'store'])->name('api.i
 
 Route::prefix('v1/erp')->name('erp.')->group(function () {
     Route::post('/sync-now', [ApiController::class, 'erpSyncNow'])
-        ->middleware(AllowSessionOrApiKey::class)
+        ->middleware([
+            \Illuminate\Cookie\Middleware\EncryptCookies::class,
+            \Illuminate\Session\Middleware\StartSession::class,
+            AllowSessionOrApiKey::class,
+        ])
         ->name('sync-now');
 });
 

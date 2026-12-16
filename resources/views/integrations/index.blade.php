@@ -54,7 +54,7 @@
                 <p class="mt-1 text-xs text-slate-500">
                     @if ($erpDriver === 'api' || $erpDriver === 'auto')
                         API <span class="font-mono">{{ $erpApiBase }}</span>
-                        · {{ $erpApiConfigured ? 'API key terpasang' : 'API key belum diisi' }}
+                        · {{ $erpApiBase === 'internal://epindo-erp-kpi' ? 'Integrasi internal aktif (tanpa API key)' : ($erpApiConfigured ? 'API key terpasang' : 'API key belum diisi') }}
                     @endif
                     @if ($erpDriver === 'database' || $erpDriver === 'auto')
                         Koneksi <span class="font-mono">{{ config('erp.connection') }}</span>

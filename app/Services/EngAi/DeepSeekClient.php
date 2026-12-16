@@ -3,6 +3,7 @@
 namespace App\Services\EngAi;
 
 use Generator;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -14,37 +15,77 @@ class DeepSeekClient
         protected ?string $baseUrl = null,
         protected ?string $model = null,
     ) {
-        $this->apiKey ??= config('eng_ai.deepseek.api_key');
-        $this->baseUrl = rtrim($baseUrl ?? config('eng_ai.deepseek.base_url', 'https://api.deepseek.com'), '/');
-        $this->model ??= config('eng_ai.deepseek.chat_model', 'deepseek-chat');
+        $this->apiKey = $apiKey;
+        $this->baseUrl = $baseUrl !== null ? rtrim($baseUrl, '/') : null;
+        $this->model = $model;
+    }
+
+    /**
+     * @return array{api_key: string, base_url: string, model: string, max_tokens: int, timeout: int}
+     */
+    protected function resolveRuntime(): array
+    {
+        $runtime = app(EngAiSettingsService::class)->active();
+
+        return [
+            'api_key' => $this->apiKey ?? $runtime['api_key'],
+            'base_url' => rtrim($this->baseUrl ?? $runtime['base_url'], '/'),
+            'model' => $this->model ?? $runtime['chat_model'],
+            'max_tokens' => $runtime['max_tokens'],
+            'timeout' => $runtime['timeout'],
+        ];
     }
 
     public function isConfigured(): bool
     {
-        return filled($this->apiKey);
+        return filled($this->resolveRuntime()['api_key']);
+    }
+
+    /**
+     * Pesan error yang mudah dipahami pengguna untuk kegagalan API DeepSeek.
+     */
+    protected function friendlyHttpError(int $status, string $body = ''): string
+    {
+        $rt = $this->resolveRuntime();
+        $model = $rt['model'];
+
+        return match ($status) {
+            401 => "API key tidak valid untuk model {$model}. Periksa API key pada pengaturan ⚡ AI di Dashboard.",
+            402 => 'Saldo akun provider AI habis (Insufficient Balance). Silakan top-up atau ganti mode di Dashboard.',
+            404 => "Model '{$model}' tidak ditemukan di endpoint {$rt['base_url']}. Jika memakai Ollama, jalankan: ollama pull {$model}.",
+            422 => 'Permintaan ke AI ditolak (parameter tidak valid): '.mb_substr($body, 0, 200),
+            429 => 'Batas permintaan AI terlampaui (rate limit). Coba lagi beberapa saat.',
+            default => "AI API error ({$model}): HTTP {$status} ".mb_substr($body, 0, 200),
+        };
     }
 
     public function chat(array $messages, array $options = []): array
     {
-        if (! $this->isConfigured()) {
-            throw new RuntimeException('ENG_AI_DEEPSEEK_API_KEY belum diset pada .env');
+        $rt = $this->resolveRuntime();
+
+        if (! filled($rt['api_key'])) {
+            throw new RuntimeException('API key Engineering AI belum diset. Pilih mode atau isi API key di Dashboard.');
         }
 
         $payload = [
-            'model' => $options['model'] ?? $this->model,
+            'model' => $options['model'] ?? $rt['model'],
             'messages' => $messages,
             'temperature' => $options['temperature'] ?? (float) config('eng_ai.deepseek.temperature', 0.2),
-            'max_tokens' => $options['max_tokens'] ?? (int) config('eng_ai.deepseek.max_tokens', 1800),
+            'max_tokens' => $options['max_tokens'] ?? $rt['max_tokens'],
             'stream' => false,
         ];
 
         $started = microtime(true);
 
-        $response = Http::withToken($this->apiKey)
-            ->acceptJson()
-            ->timeout((int) config('eng_ai.deepseek.timeout', 90))
-            ->retry(2, 750)
-            ->post($this->baseUrl.'/chat/completions', $payload);
+        try {
+            $response = Http::withToken($rt['api_key'])
+                ->acceptJson()
+                ->timeout($rt['timeout'])
+                ->retry(2, 750, fn ($e) => ! ($e instanceof RequestException) || ! in_array($e->response->status(), [401, 402, 403, 422], true))
+                ->post($rt['base_url'].'/chat/completions', $payload);
+        } catch (RequestException $e) {
+            throw new RuntimeException($this->friendlyHttpError($e->response->status(), $e->response->body()), 0, $e);
+        }
 
         $latency = (int) round((microtime(true) - $started) * 1000);
 
@@ -54,7 +95,7 @@ class DeepSeekClient
                 'body' => mb_substr($response->body(), 0, 500),
             ]);
 
-            throw new RuntimeException('DeepSeek API error: HTTP '.$response->status());
+            throw new RuntimeException($this->friendlyHttpError($response->status(), $response->body()));
         }
 
         $data = $response->json() ?? [];
@@ -76,30 +117,36 @@ class DeepSeekClient
      */
     public function chatStream(array $messages, array $options = []): Generator
     {
-        if (! $this->isConfigured()) {
-            throw new RuntimeException('ENG_AI_DEEPSEEK_API_KEY belum diset pada .env');
+        $rt = $this->resolveRuntime();
+
+        if (! filled($rt['api_key'])) {
+            throw new RuntimeException('API key Engineering AI belum diset. Pilih mode atau isi API key di Dashboard.');
         }
 
         $payload = [
-            'model' => $options['model'] ?? $this->model,
+            'model' => $options['model'] ?? $rt['model'],
             'messages' => $messages,
             'temperature' => $options['temperature'] ?? (float) config('eng_ai.deepseek.temperature', 0.2),
-            'max_tokens' => $options['max_tokens'] ?? (int) config('eng_ai.deepseek.max_tokens', 1800),
+            'max_tokens' => $options['max_tokens'] ?? $rt['max_tokens'],
             'stream' => true,
             'stream_options' => ['include_usage' => true],
         ];
 
-        $client = Http::withToken($this->apiKey)
-            ->timeout((int) config('eng_ai.deepseek.timeout', 90))
-            ->retry(2, 750)
-            ->withHeaders([
-                'Accept' => 'text/event-stream',
-                'Cache-Control' => 'no-cache',
-            ])
-            ->withOptions([
-                'stream' => true,
-            ])
-            ->post($this->baseUrl.'/chat/completions', $payload);
+        try {
+            $client = Http::withToken($rt['api_key'])
+                ->timeout($rt['timeout'])
+                ->retry(2, 750, fn ($e) => ! ($e instanceof RequestException) || ! in_array($e->response->status(), [401, 402, 403, 422], true))
+                ->withHeaders([
+                    'Accept' => 'text/event-stream',
+                    'Cache-Control' => 'no-cache',
+                ])
+                ->withOptions([
+                    'stream' => true,
+                ])
+                ->post($rt['base_url'].'/chat/completions', $payload);
+        } catch (RequestException $e) {
+            throw new RuntimeException($this->friendlyHttpError($e->response->status(), $e->response->body()), 0, $e);
+        }
 
         if ($client->failed()) {
             Log::warning('EngAi DeepSeek stream failed', [
@@ -107,18 +154,22 @@ class DeepSeekClient
                 'body' => mb_substr($client->body(), 0, 500),
             ]);
 
-            throw new RuntimeException('DeepSeek API stream error: HTTP '.$client->status());
+            throw new RuntimeException($this->friendlyHttpError($client->status(), $client->body()));
         }
 
-        $body = $client->body();
+        $stream = $client->toPsrResponse()->getBody();
         $buffer = '';
         $accumulatedContent = '';
         $accumulatedReasoning = '';
         $promptTokens = 0;
         $completionTokens = 0;
-        $model = $options['model'] ?? $this->model;
+        $model = $options['model'] ?? $rt['model'];
 
-        foreach ($body as $chunk) {
+        while (! $stream->eof()) {
+            $chunk = $stream->read(1024);
+            if ($chunk === '') {
+                continue;
+            }
             $buffer .= $chunk;
             $lines = explode("\n", $buffer);
             $buffer = array_pop($lines); // incomplete line stays in buffer

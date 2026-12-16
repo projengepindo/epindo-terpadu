@@ -213,11 +213,31 @@ class SystemKpiSyncService
 
             $claimByMonth = $this->safe(fn () => $master->table('laporan_qc_delivery_claim as dc')
                 ->join('laporan_qc as lq', 'lq.id', '=', 'dc.id_laporan_qc')
-                ->whereYear('lq.tgl_laporan', $year)
-                ->selectRaw('MONTH(lq.tgl_laporan) as m, SUM(COALESCE(dc.delivery_harian_dm,0)) as deliv, SUM(COALESCE(dc.claim_dm,0)) as claim')
+                ->whereYear('lq.tgl_mulai', $year)
+                ->selectRaw('MONTH(lq.tgl_mulai) as m, SUM(COALESCE(dc.delivery_harian_dm,0)) as deliv, SUM(COALESCE(dc.claim_dm,0)) as claim')
                 ->groupBy('m')
                 ->get()
                 ->keyBy('m')
+                ->all(), []);
+
+            $shippedOkByMonth = $this->safe(fn () => $master->table('sj_customer as s')
+                ->join('item_sj_customer as i', 'i.sj_id', '=', 's.id')
+                ->leftJoin('part_all as p', 'p.part_id', '=', 'i.part_id')
+                ->whereNull('s.deleted_at')
+                ->whereNull('s.status_batal')
+                ->whereNull('i.deleted_at')
+                ->whereYear('s.tgl_terbit', $year)
+                ->selectRaw('MONTH(s.tgl_terbit) as m, SUM(COALESCE(i.qty, 0) * COALESCE(p.wide, 0)) as dm_ok')
+                ->groupBy('m')
+                ->pluck('dm_ok', 'm')
+                ->all(), []);
+
+            $returnCustByMonth = $this->safe(fn () => $master->table('inspeksi_return as r')
+                ->leftJoin('part_all as p', 'p.part_id', '=', 'r.part_id')
+                ->whereYear('r.created_at', $year)
+                ->selectRaw('MONTH(r.created_at) as m, SUM(COALESCE(r.qty, 0) * COALESCE(p.wide, 0)) as dm_return')
+                ->groupBy('m')
+                ->pluck('dm_return', 'm')
                 ->all(), []);
 
             $subconByMonth = $this->safe(fn () => $master->table('inspeksi_incoming_subcon')
@@ -250,7 +270,7 @@ class SystemKpiSyncService
                 ->all(), []);
 
             $activeHeadcount = max(1, (int) $this->safe(fn () => $master->table('karyawan_all')
-                ->where(fn ($q) => $q->whereNull('status')->orWhereNotIn(DB::raw('UPPER(status)'), ['RESIGN', 'NON AKTIF', 'NONAKTIF', 'KELUAR']))
+                ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
                 ->count(), 1));
 
             $absenByMonth = $this->safe(fn () => $master->table('absensi_x100c')
@@ -263,7 +283,7 @@ class SystemKpiSyncService
 
             $mtcByMonth = $this->safe(fn () => $master->table('mtc_mesin')
                 ->whereYear('tgl', $year)
-                ->selectRaw("MONTH(tgl) as m, COUNT(*) as cases, SUM(CASE WHEN tgl_mulai IS NOT NULL AND jam_mulai IS NOT NULL AND tgl_selesai IS NOT NULL AND jam_selesai IS NOT NULL THEN GREATEST(0, TIMESTAMPDIFF(MINUTE, CONCAT(tgl_mulai,' ',jam_mulai), CONCAT(tgl_selesai,' ',jam_selesai))/60) ELSE 0 END) as dt_hours")
+                ->selectRaw("MONTH(tgl) as m, COUNT(*) as cases, SUM(CASE WHEN UPPER(TRIM(COALESCE(tipe, ''))) IN ('STOP LINE', 'STOP') AND tgl_mulai IS NOT NULL AND jam_mulai IS NOT NULL AND tgl_selesai IS NOT NULL AND jam_selesai IS NOT NULL THEN GREATEST(0, TIMESTAMPDIFF(MINUTE, CONCAT(tgl_mulai,' ',jam_mulai), CONCAT(tgl_selesai,' ',jam_selesai))/60) ELSE 0 END) as stop_hours, SUM(CASE WHEN tgl_mulai IS NOT NULL AND jam_mulai IS NOT NULL AND tgl_selesai IS NOT NULL AND jam_selesai IS NOT NULL THEN GREATEST(0, TIMESTAMPDIFF(MINUTE, CONCAT(tgl_mulai,' ',jam_mulai), CONCAT(tgl_selesai,' ',jam_selesai))/60) ELSE 0 END) as dt_hours")
                 ->groupBy('m')
                 ->get()
                 ->keyBy('m')
@@ -274,7 +294,7 @@ class SystemKpiSyncService
             $salesByMonth = $targetSalesByMonth = $newCustByMonth = $spvForecastByMonth = [];
             $forecastLoadByMonth = $poStatsByMonth = $csoSlowByMonth = $airByMonth = $kwhByMonth = [];
             $wwtByMonth = $claimByMonth = $subconByMonth = $budgetByMonth = $dsoByMonth = [];
-            $absenByMonth = $mtcByMonth = [];
+            $absenByMonth = $mtcByMonth = $shippedOkByMonth = $returnCustByMonth = [];
             $totalLineCapacity = 0.0;
             $activeHeadcount = 1;
             $supplierCount = 0.0;
@@ -364,19 +384,25 @@ class SystemKpiSyncService
             if ($lm->isNotEmpty()) {
                 $out['ENG-01'][$m] = round((float) $lm->avg(fn ($r) => $r->jam_kerja_hours > 0 ? max(0, (($r->jam_kerja_hours - $r->mtc_downtime_hours) / $r->jam_kerja_hours) * 100) : 100), 2);
             }
-            $out['ENG-02'][$m] = isset($airByMonth[$m]) ? round((float) $airByMonth[$m], 2) : null;
-            $out['ENG-03'][$m] = isset($kwhByMonth[$m]) ? round((float) $kwhByMonth[$m], 2) : null;
             if (isset($wwtByMonth[$m]) && (int) $wwtByMonth[$m]->total > 0) {
                 $w = $wwtByMonth[$m];
-                $out['ENG-05'][$m] = round(((int) $w->ok_cnt / (int) $w->total) * 100, 2);
+                $wwtPct = round(((int) $w->ok_cnt / (int) $w->total) * 100, 2);
+                $out['ENG-05'][$m] = $wwtPct;
+                $out['SHE-02'][$m] = $wwtPct;
             }
 
-            // QA
+            // QA: Customer Claim PPM dalam dm² (utama dari laporan_qc_delivery_claim, fallback qty*wide)
             if (isset($claimByMonth[$m]) && (float) $claimByMonth[$m]->deliv > 0) {
                 $cl = $claimByMonth[$m];
-                $ppm = ((float) $cl->claim / (float) $cl->deliv) * 1000000;
-                $out['QA-07'][$m] = round($ppm, 1);
-                $out['QA-01'][$m] = round(max(0, 100 - (((float) $cl->claim / (float) $cl->deliv) * 100)), 2);
+                $ppm = round(((float) $cl->claim / (float) $cl->deliv) * 1000000, 0);
+                $out['QA-07'][$m] = $ppm;
+                $out['QA-01'][$m] = $ppm;
+            } else {
+                $shipOkDm = (float) ($shippedOkByMonth[$m] ?? 0);
+                $retCustDm = (float) ($returnCustByMonth[$m] ?? 0);
+                if ($shipOkDm > 0) {
+                    $out['QA-01'][$m] = round(($retCustDm / $shipOkDm) * 1000000, 0);
+                }
             }
             if ($lm->isNotEmpty()) {
                 $out['QA-02'][$m] = round((float) $lm->avg('ng_internal_pct'), 2);
@@ -391,10 +417,7 @@ class SystemKpiSyncService
             }
             if (isset($subconByMonth[$m]) && (float) $subconByMonth[$m]->qty_sj > 0) {
                 $sb = $subconByMonth[$m];
-                $out['PUR-04'][$m] = round(((float) $sb->jml_ng / (float) $sb->qty_sj) * 100, 2);
-            }
-            if ($supplierCount > 0 && $m <= (int) now()->month) {
-                $out['PUR-05'][$m] = $supplierCount;
+                $out['PUR-02'][$m] = round(max(0, 100 - (((float) $sb->jml_ng / (float) $sb->qty_sj) * 100)), 2);
             }
             if (isset($budgetByMonth[$m]) && (float) $budgetByMonth[$m]->acc > 0) {
                 $bg = $budgetByMonth[$m];
@@ -433,17 +456,19 @@ class SystemKpiSyncService
             }
             if (isset($mtcByMonth[$m])) {
                 $mt = $mtcByMonth[$m];
-                $out['MNT-02'][$m] = round((float) $mt->dt_hours, 2);
+                $stopHours = (float) ($mt->stop_hours ?? 0);
+                $repairTotalHours = (float) ($mt->dt_hours ?? 0);
+                $out['MNT-02'][$m] = round($stopHours, 2);
                 if ((int) $mt->cases > 0) {
-                    $out['MNT-03'][$m] = round((float) $mt->dt_hours / (int) $mt->cases, 2);
+                    $out['MNT-03'][$m] = round($repairTotalHours / (int) $mt->cases, 2);
                     $opHours = (float) $lm->sum('jam_kerja_hours');
                     if ($opHours > 0) {
-                        $out['MNT-04'][$m] = round(max(0, ($opHours - (float) $mt->dt_hours) / (int) $mt->cases), 1);
+                        $out['MNT-04'][$m] = round(max(0, ($opHours - $stopHours) / (int) $mt->cases), 1);
                     }
                 }
             }
             if ($sparepartTotal > 0 && $m <= (int) now()->month) {
-                $out['MNT-06'][$m] = round(($sparepartReady / $sparepartTotal) * 100, 1);
+                $out['MNT-05'][$m] = round(($sparepartReady / $sparepartTotal) * 100, 1);
             }
         }
 

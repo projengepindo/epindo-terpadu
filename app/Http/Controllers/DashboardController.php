@@ -67,7 +67,9 @@ class DashboardController extends Controller
                 ->get();
 
             $company = $scoring->companySummary($period, $divisions);
-            $trend = $scoring->companyTrend(6);
+            $trend = app()->runningUnitTests()
+                ? $scoring->companyTrend(6)
+                : \Illuminate\Support\Facades\Cache::remember('dash.trend.'.$period->id, 60, fn () => $scoring->companyTrend(6));
         } elseif ($scope === 'division') {
             $division = $user->division
                 ? $scoring->divisionSummary($user->division, $period)

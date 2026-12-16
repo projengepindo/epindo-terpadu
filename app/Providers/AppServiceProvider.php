@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Enums\RepairStatus;
 use App\Models\KpiActual;
 use App\Models\RepairOrder;
 use App\Models\User;
@@ -22,6 +23,7 @@ use App\Services\EngAi\Graph\OntologyQueryService;
 use App\Services\SlaCalculatorService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\View;
@@ -64,14 +66,16 @@ class AppServiceProvider extends ServiceProvider
         });
 
         $this->app->singleton(Orchestrator::class, function ($app) {
+            // Kunci harus sama dengan nama tool yang dipakai Planner (mis. 'defect_tool').
+            $tools = [];
+            foreach ([ChemistryTool::class, DefectTool::class, RootCauseTool::class, MaintenanceTool::class] as $toolClass) {
+                $tool = $app->make($toolClass);
+                $tools[$tool->name()] = $tool;
+            }
+
             return new Orchestrator(
                 $app->make(Planner::class),
-                [
-                    ChemistryTool::class => $app->make(ChemistryTool::class),
-                    DefectTool::class => $app->make(DefectTool::class),
-                    RootCauseTool::class => $app->make(RootCauseTool::class),
-                    MaintenanceTool::class => $app->make(MaintenanceTool::class),
-                ],
+                $tools,
                 $app->make(CitationFormatter::class),
                 $app->make(AnswerValidator::class),
                 $app->make(EngAiService::class),
@@ -118,13 +122,25 @@ class AppServiceProvider extends ServiceProvider
 
             /** @var SlaCalculatorService $sla */
             $sla = app(SlaCalculatorService::class);
-            $orders = RepairOrder::with(['jobs', 'reschedules'])->get();
-            $metrics = $sla->buildDashboardMetrics($orders);
+            $today = $sla->referenceDate();
+
+            // Hanya muat order yang belum selesai agar tidak membaca seluruh riwayat historis.
+            // Tidak di-cache karena berisi koleksi model Eloquent (hindari masalah serialisasi cache SQLite).
+            $orders = RepairOrder::query()
+                ->where('status', '!=', RepairStatus::Completed)
+                ->with(['jobs', 'reschedules'])
+                ->get();
+
+            $alerts = $sla->buildDashboardMetrics($orders, $today)['alerts'];
+
+            $demoUsers = config('app.demo_mode')
+                ? User::where('is_active', true)->orderBy('level')->orderBy('name')->get()
+                : collect();
 
             $view->with([
-                'globalAlerts' => $metrics['alerts'],
-                'systemToday' => $metrics['today'],
-                'demoUsers' => config('app.demo_mode') ? User::where('is_active', true)->orderBy('level')->orderBy('name')->get() : collect(),
+                'globalAlerts' => $alerts,
+                'systemToday' => $today,
+                'demoUsers' => $demoUsers,
             ]);
         });
     }

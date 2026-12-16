@@ -290,12 +290,24 @@
     $workPeriod = $printData['work_period'];
     $totalPeriods = $printData['total_periods'];
     $sigs = $printData['signatories'];
+    $statusFilter = $printData['status_filter'] ?? 'pending';
+    $machineIdFilter = $printData['machine_id'] ?? null;
     $fillingDate = session('sim_date') ? \Carbon\Carbon::parse(session('sim_date'))->format('Y-m-d') : now()->format('Y-m-d');
+    $canManagePm = in_array(auth()->user()?->role?->value, ['super_admin', 'division_head'], true);
+    $updateChecksheetUrlTemplate = route('preventive-maintenance.machines.checksheet.update', ['machine' => '__ID__']);
 @endphp
 
 <div class="toolbar no-print">
     <form method="GET" action="{{ route('preventive-maintenance.print') }}" class="toolbar-form">
         <strong>Filter Check Sheet:</strong>
+        <select name="status" style="font-weight:700; border-color:#2563eb; background:#eff6ff; color:#1e40af;">
+            <option value="pending" @selected($statusFilter === 'pending')>Belum Diisi</option>
+            <option value="done" @selected($statusFilter === 'done')>Sudah Diisi (Selesai)</option>
+            <option value="all" @selected($statusFilter === 'all')>Semua (Terisi &amp; Belum)</option>
+        </select>
+        @if($machineIdFilter)
+            <input type="hidden" name="machine_id" value="{{ $machineIdFilter }}">
+        @endif
         <select name="line">
             <option value="">Semua Line</option>
             @foreach($lineCodes as $lc)
@@ -323,10 +335,16 @@
             <input type="date" name="task_date" value="{{ $printData['task_date'] }}">
         </label>
         <button type="submit" class="btn btn-primary">Terapkan</button>
+        @if($machineIdFilter)
+            <a href="{{ route('preventive-maintenance.print', ['status' => $statusFilter, 'line' => $printData['line_code'], 'department' => $printData['department'] ?? '', 'month' => $printData['month'], 'year' => $printData['year']]) }}" class="btn btn-light">Semua Mesin</a>
+        @endif
     </form>
 
     <div style="display:flex; gap:8px; align-items:center;">
-        <span style="font-size:11px; color:#475569;"><strong>{{ count($sheets) }}</strong> mesin belum diisi</span>
+        <span style="font-size:11px; color:#475569;">
+            <strong>{{ count($sheets) }}</strong> mesin
+            ({{ $statusFilter === 'done' ? 'sudah diisi' : ($statusFilter === 'all' ? 'semua status' : 'belum diisi') }})
+        </span>
         <button type="button" onclick="window.print()" class="btn btn-green">Cetak / Simpan PDF</button>
         <a href="{{ route('preventive-maintenance.index', ['line' => $printData['line_code'], 'month' => $printData['month'], 'year' => $printData['year'], 'task_date' => $printData['task_date']]) }}" class="btn btn-light">Kembali</a>
     </div>
@@ -348,15 +366,36 @@
                 <strong>{{ $sheet['line_code'] }}</strong> &bull;
                 <strong>{{ $sheet['machine_name'] }}</strong>
                 (<span style="font-family:monospace;">{{ $sheet['machine_code'] }}</span>) &bull;
-                {{ count($sheet['fillable_tasks']) }} jadwal belum diisi
+                @if(($sheet['executed_count'] ?? 0) > 0)
+                    <span style="color:#047857; font-weight:700;">{{ $sheet['executed_count'] }} jadwal sudah diisi</span>
+                    @if(count($sheet['fillable_tasks']) > 0) &bull; @endif
+                @endif
+                @if(count($sheet['fillable_tasks']) > 0)
+                    <span>{{ count($sheet['fillable_tasks']) }} jadwal belum diisi</span>
+                @endif
             </div>
-            @if(count($sheet['fillable_tasks']) > 0)
-                <button type="button"
-                    class="btn btn-amber"
-                    onclick="openFillModal({{ $sheetIdx }})">
-                    Isi Checksheet
-                </button>
-            @endif
+            <div style="display:flex; gap:6px; align-items:center;">
+                @if(!empty($sheet['machine_id']) && !$machineIdFilter)
+                    <a href="{{ route('preventive-maintenance.print', ['status' => $statusFilter === 'pending' && ($sheet['executed_count'] ?? 0) > 0 ? 'all' : $statusFilter, 'machine_id' => $sheet['machine_id'], 'line' => $sheet['line_code'], 'month' => $printData['month'], 'year' => $printData['year']]) }}"
+                        class="btn btn-light">
+                        Cetak Mesin Ini Saja
+                    </a>
+                @endif
+                @if($canManagePm && !empty($sheet['machine_id']))
+                    <button type="button"
+                        class="btn btn-primary"
+                        onclick="openEditChecksheetModal({{ $sheetIdx }})">
+                        &#9998; Update Checksheet
+                    </button>
+                @endif
+                @if(count($sheet['fillable_tasks']) > 0)
+                    <button type="button"
+                        class="btn btn-amber"
+                        onclick="openFillModal({{ $sheetIdx }})">
+                        Isi Checksheet
+                    </button>
+                @endif
+            </div>
         </div>
 
         <table class="cs-table">
@@ -446,36 +485,72 @@
                         <td style="text-align:center; font-size:8.5px;">{{ $item['freq_short'] }}</td>
                         @foreach($displayDays as $dInfo)
                             @php
-                                $isScheduled = isset($item['scheduled_days'][$dInfo['day']]);
-                                $isExecuted = isset($item['executed_days'][$dInfo['day']]);
+                                $dNum = $dInfo['day'];
+                                $isScheduled = isset($item['scheduled_days'][$dNum]);
+                                $isExecuted = isset($item['executed_days'][$dNum]);
+                                $rawVal = $item['day_values'][$dNum] ?? null;
+                                $isNumType = strcasecmp($item['input_type'], 'Angka') === 0;
                                 $dayClass = $dInfo['is_red'] ? 'day-red' : ($dInfo['is_saturday'] ? 'day-sat' : '');
                             @endphp
                             <td class="day-col {{ $dayClass }}">
                                 @if($isScheduled)
-                                    @if(strcasecmp($item['input_type'], 'Angka') === 0)
-                                        <span class="{{ $isExecuted ? 'sym-square-filled' : 'sym-square' }}" title="{{ $isExecuted ? 'Sudah dilaksanakan' : 'Planning (Isi angka pengukuran)' }}"></span>
+                                    @if($isExecuted)
+                                        @if($isNumType && $rawVal !== null && !in_array(strtoupper((string) $rawVal), ['OK', 'NG'], true))
+                                            <span style="font-size:7.5px; font-weight:700; color:#047857;" title="Hasil ukur: {{ $rawVal }}">{{ $rawVal }}</span>
+                                        @elseif(strcasecmp((string) $rawVal, 'NG') === 0)
+                                            <span style="font-size:10px; font-weight:800; color:#dc2626;" title="NG">&#8855;</span>
+                                        @elseif((string) $rawVal === '-')
+                                            <span style="font-size:8px; color:#64748b;" title="Tidak Dilakukan">-</span>
+                                        @else
+                                            <span class="{{ $isNumType ? 'sym-square-filled' : 'sym-circle-filled' }}" title="OK (Sudah dilaksanakan)"></span>
+                                        @endif
                                     @else
-                                        <span class="{{ $isExecuted ? 'sym-circle-filled' : 'sym-circle' }}" title="{{ $isExecuted ? 'Sudah dilaksanakan' : 'Planning (OK / NG)' }}"></span>
+                                        @if($isNumType)
+                                            <span class="sym-square" title="Planning (Isi angka pengukuran)"></span>
+                                        @else
+                                            <span class="sym-circle" title="Planning (OK / NG)"></span>
+                                        @endif
                                     @endif
                                 @endif
                             </td>
                         @endforeach
-                        <td></td>
+                        @if($idx === 0)
+                            <td rowspan="{{ $rowCount }}" style="font-size:7.5px; vertical-align:top; padding:3px;">
+                                @if(!empty($sheet['notes']))
+                                    {!! implode('<br>', array_map('e', $sheet['notes'])) !!}
+                                @endif
+                            </td>
+                        @endif
                     </tr>
                 @endforeach
                 <tr style="height:18px;">
                     <td colspan="7" style="text-align:right; font-weight:700; font-size:8.5px; padding-right:6px;">Judgment</td>
-                    <td colspan="{{ max(1, $dayCount) }}"></td>
+                    @foreach($displayDays as $dInfo)
+                        @php $dm = $sheet['day_meta'][$dInfo['day']] ?? null; @endphp
+                        <td class="day-col" style="font-size:7px; font-weight:700; color:{{ ($dm['judgment'] ?? '') === 'NG' ? '#dc2626' : '#047857' }};">
+                            {{ $dm['judgment'] ?? '' }}
+                        </td>
+                    @endforeach
                     <td></td>
                 </tr>
                 <tr style="height:18px;">
                     <td colspan="7" style="text-align:right; font-weight:700; font-size:8.5px; padding-right:6px;">Teknisi</td>
-                    <td colspan="{{ max(1, $dayCount) }}"></td>
+                    @foreach($displayDays as $dInfo)
+                        @php $dm = $sheet['day_meta'][$dInfo['day']] ?? null; @endphp
+                        <td class="day-col" style="font-size:6.5px; font-weight:700;" title="{{ $dm['executor_full'] ?? '' }}">
+                            {{ $dm ? \Illuminate\Support\Str::limit($dm['executor'], 4, '') : '' }}
+                        </td>
+                    @endforeach
                     <td></td>
                 </tr>
                 <tr style="height:18px;">
                     <td colspan="7" style="text-align:right; font-weight:700; font-size:8.5px; padding-right:6px;">Senior Teknisi</td>
-                    <td colspan="{{ max(1, $dayCount) }}"></td>
+                    @foreach($displayDays as $dInfo)
+                        @php $dm = $sheet['day_meta'][$dInfo['day']] ?? null; @endphp
+                        <td class="day-col" style="font-size:6.5px; font-weight:700;">
+                            {{ !empty($dm['verified_by']) ? \Illuminate\Support\Str::limit($dm['verified_by'], 4, '') : '' }}
+                        </td>
+                    @endforeach
                     <td></td>
                 </tr>
             </tbody>
@@ -495,9 +570,67 @@
     </div>
 @empty
     <div class="sheet-page" style="text-align:center; padding:30px; color:#64748b;">
-        Semua check sheet yang terjadwal pada filter ini sudah diisi, atau tidak ada jadwal yang belum dilaksanakan.
+        @if($statusFilter === 'done')
+            Belum ada check sheet yang sudah diisi pada filter periode/line ini.
+        @else
+            Semua check sheet yang terjadwal pada filter ini sudah diisi, atau tidak ada jadwal yang cocok. Pilih status <strong>"Sudah Diisi (Selesai)"</strong> di atas untuk mencetak checksheet yang sudah dikerjakan.
+        @endif
     </div>
 @endforelse
+
+{{-- Modal Update Item Checksheet --}}
+@if($canManagePm)
+<div id="editChecksheetModal" class="modal-backdrop no-print">
+    <div class="modal-card" style="max-width:920px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding-bottom:8px;">
+            <div>
+                <h3 id="editCsTitle" style="margin:0; font-size:14px; color:#1e3a8a;">Update Check Sheet Mesin</h3>
+                <div id="editCsSubtitle" style="font-size:11px; color:#64748b;"></div>
+            </div>
+            <button type="button" onclick="closeEditChecksheetModal()" class="btn btn-light">Tutup</button>
+        </div>
+
+        <form id="editChecksheetForm" method="POST" action="" style="margin-top:12px;">
+            @csrf
+            @method('PUT')
+            <input type="hidden" name="return_line" value="{{ $printData['line_code'] }}">
+            <input type="hidden" name="return_department" value="{{ $printData['department'] ?? '' }}">
+            <input type="hidden" name="return_month" value="{{ $printData['month'] }}">
+            <input type="hidden" name="return_year" value="{{ $printData['year'] }}">
+            <input type="hidden" name="return_task_date" value="{{ $printData['task_date'] }}">
+            <input type="hidden" name="return_status" value="{{ $statusFilter }}">
+            <input type="hidden" name="return_machine_id" value="{{ $machineIdFilter }}">
+
+            <div style="overflow-x:auto;">
+                <table class="modal-table">
+                    <thead>
+                        <tr>
+                            <th style="width:28px; text-align:center;">No</th>
+                            <th>Item Check *</th>
+                            <th style="width:125px;">Metode *</th>
+                            <th style="width:135px;">Standar *</th>
+                            <th style="width:110px;">Frekuensi *</th>
+                            <th style="width:110px;">Tipe Input *</th>
+                            <th style="width:46px; text-align:center;">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody id="editCsItemsBody"></tbody>
+                </table>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; flex-wrap:wrap; gap:8px;">
+                <button type="button" onclick="addEditCsRow()" class="btn btn-light" style="border-color:#2563eb; color:#1d4ed8;">
+                    + Tambah Item Check
+                </button>
+                <div style="display:flex; gap:8px;">
+                    <button type="button" onclick="closeEditChecksheetModal()" class="btn btn-light">Batal</button>
+                    <button type="submit" class="btn btn-green">Simpan Perubahan Checksheet</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+@endif
 
 {{-- Modal Pengisian Checksheet --}}
 <div id="fillModal" class="modal-backdrop no-print">
@@ -580,7 +713,87 @@
 <script>
     const sheetsData = @json($sheets);
     const defaultFillingDate = @json($fillingDate);
+    const updateChecksheetUrlTemplate = @json($updateChecksheetUrlTemplate);
+    const pmFrequencies = @json(\App\Models\MaintenancePmPlan::FREQUENCIES);
     let activeTasks = [];
+
+    function openEditChecksheetModal(sheetIdx) {
+        const sheet = sheetsData[sheetIdx];
+        const modal = document.getElementById('editChecksheetModal');
+        const form = document.getElementById('editChecksheetForm');
+        const tbody = document.getElementById('editCsItemsBody');
+        if (!sheet || !modal || !form || !tbody) return;
+
+        form.action = updateChecksheetUrlTemplate.replace('__ID__', String(sheet.machine_id));
+        document.getElementById('editCsTitle').textContent = 'Update Check Sheet — ' + sheet.machine_name;
+        document.getElementById('editCsSubtitle').textContent = sheet.line_code + ' • ' + sheet.machine_code + ' • Ubah Item Check, Metode, Standar, Frekuensi, atau Tipe Input';
+
+        tbody.innerHTML = '';
+        (sheet.items || []).forEach(it => appendEditCsRow(it));
+        if (tbody.children.length === 0) {
+            appendEditCsRow({});
+        }
+        reindexEditCsRows();
+        modal.classList.add('open');
+    }
+
+    function addEditCsRow() {
+        appendEditCsRow({ item: '', metode: 'Visual', standar: 'Berfungsi', frequency: 'Bulanan', input_type: 'OK/NG' });
+        reindexEditCsRows();
+    }
+
+    function appendEditCsRow(it) {
+        const tbody = document.getElementById('editCsItemsBody');
+        if (!tbody) return;
+        const tr = document.createElement('tr');
+        const curFreq = it.frequency || 'Bulanan';
+        const curInput = (it.input_type || '').toLowerCase() === 'angka' ? 'Angka' : 'OK/NG';
+        const freqOpts = pmFrequencies.map(f => `<option value="${escapeHtml(f)}" ${f === curFreq ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('');
+
+        tr.innerHTML = `
+            <td class="cs-row-no" style="text-align:center; font-weight:700;"></td>
+            <td><input type="text" data-field="item" value="${escapeHtml(it.item || '')}" required class="form-input" placeholder="Nama item check"></td>
+            <td><input type="text" data-field="metode" value="${escapeHtml(it.metode || 'Visual')}" required class="form-input" placeholder="Visual / Thermo Gun"></td>
+            <td><input type="text" data-field="standar" value="${escapeHtml(it.standar || 'OK')}" required class="form-input" placeholder="Bersih / 5 - 15 oC"></td>
+            <td><select data-field="frequency" class="form-input">${freqOpts}</select></td>
+            <td>
+                <select data-field="input_type" class="form-input">
+                    <option value="OK/NG" ${curInput === 'OK/NG' ? 'selected' : ''}>&#9675; OK / NG</option>
+                    <option value="Angka" ${curInput === 'Angka' ? 'selected' : ''}>&#9633; Angka</option>
+                </select>
+            </td>
+            <td style="text-align:center;">
+                <button type="button" onclick="removeEditCsRow(this)" title="Hapus item" style="background:#fee2e2; color:#b91c1c; border:1px solid #fecaca; border-radius:5px; padding:3px 7px; font-weight:700; cursor:pointer;">&times;</button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    }
+
+    function removeEditCsRow(btn) {
+        const tbody = document.getElementById('editCsItemsBody');
+        if (!tbody || tbody.children.length <= 1) {
+            alert('Minimal harus ada 1 item check pada checksheet.');
+            return;
+        }
+        btn.closest('tr')?.remove();
+        reindexEditCsRows();
+    }
+
+    function reindexEditCsRows() {
+        const tbody = document.getElementById('editCsItemsBody');
+        if (!tbody) return;
+        Array.from(tbody.children).forEach((tr, idx) => {
+            const noCell = tr.querySelector('.cs-row-no');
+            if (noCell) noCell.textContent = String(idx + 1);
+            tr.querySelectorAll('[data-field]').forEach(el => {
+                el.name = `items[${idx}][${el.dataset.field}]`;
+            });
+        });
+    }
+
+    function closeEditChecksheetModal() {
+        document.getElementById('editChecksheetModal')?.classList.remove('open');
+    }
 
     function openFillModal(sheetIdx) {
         const sheet = sheetsData[sheetIdx];

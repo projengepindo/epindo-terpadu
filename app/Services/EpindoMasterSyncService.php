@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use App\Models\Kpi;
+use App\Models\KpiPeriod;
+use App\Models\KpiTarget;
 use App\Models\LoadingItem;
 use App\Models\LoadingShift;
 use App\Models\MasterLineMetric;
@@ -69,12 +72,9 @@ class EpindoMasterSyncService
             $master = DB::connection('epindo_master');
             $master->getPdo();
 
-            // 1. Active Employee Headcount (karyawan_all)
+            // 1. Active Employee Headcount (karyawan_all — hanya keterangan = 'AKTIF')
             $headcount = (int) ($master->table('karyawan_all')
-                ->where(function ($q) {
-                    $q->whereNull('status')
-                        ->orWhereNotIn(DB::raw('UPPER(status)'), ['RESIGN', 'NON AKTIF', 'NONAKTIF', 'KELUAR']);
-                })
+                ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
                 ->count());
 
             if ($headcount > 0) {
@@ -315,7 +315,7 @@ class EpindoMasterSyncService
                 ->selectRaw('MONTH(m.tgl) AS bulan')
                 ->selectRaw("SUM(CASE WHEN m.tipe = 'Repair' THEN 1 ELSE 0 END) AS repair_cases")
                 ->selectRaw("SUM(CASE WHEN m.tipe = 'Stop Line' THEN 1 ELSE 0 END) AS stopline_cases")
-                ->selectRaw("ROUND(SUM(CASE WHEN m.tgl_mulai IS NOT NULL AND m.jam_mulai IS NOT NULL AND m.tgl_selesai IS NOT NULL AND m.jam_selesai IS NOT NULL THEN GREATEST(0, TIMESTAMPDIFF(MINUTE, CONCAT(m.tgl_mulai,' ',m.jam_mulai), CONCAT(m.tgl_selesai,' ',m.jam_selesai))) ELSE 0 END) / 60, 2) AS mtc_hours")
+                ->selectRaw("ROUND(SUM(CASE WHEN UPPER(TRIM(COALESCE(m.tipe, ''))) IN ('STOP LINE', 'STOP') AND m.tgl_mulai IS NOT NULL AND m.jam_mulai IS NOT NULL AND m.tgl_selesai IS NOT NULL AND m.jam_selesai IS NOT NULL THEN GREATEST(0, TIMESTAMPDIFF(MINUTE, CONCAT(m.tgl_mulai,' ',m.jam_mulai), CONCAT(m.tgl_selesai,' ',m.jam_selesai))) ELSE 0 END) / 60, 2) AS mtc_hours")
                 ->whereYear('m.tgl', $year)
                 ->whereNotNull('lm.line')
                 ->groupBy('line_code', 'bulan')
@@ -445,6 +445,9 @@ class EpindoMasterSyncService
 
             // Also recalculate the 4 local subsystems (Cost Down, 5S, Safety, SS)
             $this->recalculateLocalSubsystems($plan->fresh('items'));
+
+            // Selaraskan KPI PRD-03 (Internal Reject Rate dalam dm²) & PRD-04 (Customer Claim)
+            $this->syncProductionQualityKpis($plan->fresh('items'), $year);
 
             // Sync Data Shift Loading & Inspeksi semua 6 line dari server induk
             $details['line_shifts_synced'] = $this->syncLineShiftsFromMaster($year);
@@ -767,6 +770,58 @@ class EpindoMasterSyncService
         }
 
         return $u;
+    }
+
+    private function syncProductionQualityKpis(OpacPlan $plan, int $year): void
+    {
+        $ngHeader = $plan->items->first(fn (OpacItem $i) => $i->section_code === 'ng_internal' && $i->is_header_row);
+        $ngTargets = $ngHeader?->monthly_targets ?? [];
+
+        $prd03 = Kpi::where('code', 'PRD-03')->first();
+        if ($prd03) {
+            $prd03->update([
+                'unit' => 'dm²',
+                'default_target' => 7262,
+                'data_source' => 'erp',
+                'formula' => 'Total NG internal seluruh line (dm²) dari inspeksi ERP',
+            ]);
+
+            for ($m = 1; $m <= 12; $m++) {
+                $kTarget = $ngTargets[(string) $m] ?? null;
+                if ($kTarget === null) {
+                    continue;
+                }
+                $period = KpiPeriod::forDate($year, $m);
+                KpiTarget::updateOrCreate(
+                    ['kpi_id' => $prd03->id, 'kpi_period_id' => $period->id],
+                    ['target_value' => round((float) $kTarget * 1000, 0)]
+                );
+            }
+        }
+
+        $prd04 = Kpi::where('code', 'PRD-04')->first();
+        if ($prd04) {
+            $prd04->update([
+                'name' => 'Customer Claim',
+                'unit' => 'ppm',
+                'default_target' => 2000,
+                'data_source' => 'erp',
+                'formula' => 'Akumulasi Customer Claim dari laporan QC ERP (project_epindo)',
+            ]);
+
+            for ($m = 1; $m <= 12; $m++) {
+                $period = KpiPeriod::forDate($year, $m);
+                $existing = KpiTarget::where('kpi_id', $prd04->id)
+                    ->where('kpi_period_id', $period->id)
+                    ->first();
+                if (! $existing || (float) $existing->target_value <= 10) {
+                    KpiTarget::updateOrCreate(
+                        ['kpi_id' => $prd04->id, 'kpi_period_id' => $period->id],
+                        ['target_value' => 2000]
+                    );
+                }
+            }
+        }
     }
 
     private function logSync(int $year, string $status, string $message, array $details = []): void

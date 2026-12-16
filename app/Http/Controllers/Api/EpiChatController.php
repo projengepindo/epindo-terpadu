@@ -81,4 +81,22 @@ class EpiChatController extends Controller
             return response()->json(['ok' => false, 'fallback' => true, 'error' => $e->getMessage()], 503);
         }
     }
+
+    public function feedback(Request $request, \App\Services\EpiLearningService $learning): JsonResponse
+    {
+        $validated = $request->validate([
+            'interaction_id' => ['required', 'integer', 'min:1'],
+            'vote' => ['required', 'integer', 'in:-1,1'],
+            'correction' => ['nullable', 'string', 'max:600'],
+        ]);
+
+        $learning->recordFeedback(
+            (int) $validated['interaction_id'],
+            (int) $validated['vote'],
+            $validated['correction'] ?? null,
+            Auth::user(),
+        );
+
+        return response()->json(['ok' => true]);
+    }
 }

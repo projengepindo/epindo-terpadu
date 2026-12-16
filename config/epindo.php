@@ -24,8 +24,12 @@ return [
     // Batas tanggal awal data yang disinkronkan dari ERP existing (default 1 Januari 2026).
     'sync_start_date' => env('EPINDO_SYNC_START_DATE', '2026-01-01'),
 
-    // Tanggal mulai penjadwalan & notifikasi Preventive Maintenance (sebelum tanggal ini tidak ada jadwal/notif).
-    'pm_start_date' => env('EPINDO_PM_START_DATE', '2026-12-15'),
+    // Periode berlaku penjadwalan & notifikasi Preventive Maintenance (di luar rentang ini tidak ada jadwal/notif).
+    'pm_start_date' => env('EPINDO_PM_START_DATE', '2027-01-01'),
+    'pm_end_date' => env('EPINDO_PM_END_DATE', '2027-12-31'),
+
+    // Password proteksi sheet & struktur workbook hasil export Excel OPAC.
+    'opac_excel_password' => env('OPAC_EXCEL_PASSWORD', 'EPINDO-OPAC'),
 
     /*
     |--------------------------------------------------------------------------

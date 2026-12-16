@@ -10,6 +10,7 @@
         .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #1e293b; color: #fff; padding: 8px 14px; border-radius: 8px; margin-bottom: 10px; font-size: 12px; }
         .toolbar button, .toolbar a { border: 0; padding: 6px 12px; border-radius: 6px; font-weight: 700; cursor: pointer; text-decoration: none; font-size: 11px; }
         .btn-print { background: #10b981; color: #fff; }
+        .btn-excel { background: #2563eb; color: #fff; }
         .btn-back { background: #475569; color: #fff; }
         .sheet { background: #fff; padding: 8px; border: 1px solid #334155; }
         table { width: 100%; border-collapse: collapse; table-layout: fixed; }
@@ -39,6 +40,7 @@
         </div>
         <div style="display:flex;gap:8px;">
             <a href="{{ route('kpi-target.index', ['year' => $year, 'division_id' => $division?->id, 'department_id' => $department?->id, 'production_line_id' => $productionLine?->id]) }}" class="btn-back">← Kembali ke Input Target</a>
+            <a href="{{ route('kpi-target.export-opac-excel', ['year' => $year, 'division_id' => $division?->id, 'department_id' => $department?->id, 'production_line_id' => $productionLine?->id]) }}" class="btn-excel">📊 Export Excel</a>
             <button type="button" onclick="window.print()" class="btn-print">🖨 Cetak / Simpan PDF</button>
         </div>
     </div>
@@ -67,7 +69,10 @@
                 <td style="text-align:center;font-weight:700;">Dibuat</td>
             </tr>
             <tr>
-                <td style="font-size:8px;"><b>Per :</b> Jan s.d. Des {{ $year }}</td>
+                <td style="font-size:8px;">
+                    <b>Per :</b> Jan s.d. Des {{ $year }}
+                    <div style="font-size:7px;color:#475569;"><b>Tgl Cetak :</b> {{ ($printDate ?? now())->format('d/m/Y') }}</div>
+                </td>
                 <td class="sig-box"></td>
                 <td class="sig-box"></td>
                 <td class="sig-box"></td>
@@ -94,7 +99,7 @@
         {{-- Main OPAC Matrix --}}
         @php
             $totalSubRows = max(2, $rows->count() * 2);
-            $fmt = fn (?float $v) => $v === null ? '' : rtrim(rtrim(number_format($v, 2, ',', '.'), '0'), ',');
+            $fmt = fn (?float $v, int $dec = 2) => $v === null ? '' : ($dec === 0 ? number_format(round($v), 0, ',', '.') : rtrim(rtrim(number_format($v, $dec, ',', '.'), '0'), ','));
         @endphp
         <table>
             <colgroup>
@@ -173,18 +178,20 @@
                                 <div style="font-weight:400;font-size:6.5px;color:#64748b;">(Dept: {{ $fmt((float) $k->weight) }}%)</div>
                             @endif
                         </td>
-                        <td rowspan="2" class="num" style="background:#fff;text-align:center;">{{ $fmt($row['prev_year_val']) }}</td>
-                        <td rowspan="2" class="num" style="background:#fff;text-align:center;">{{ $fmt($row['curr_year_val']) }}</td>
+                        @php $rowDec = strtolower(trim((string) $k->unit)) === 'ppm' ? 0 : 2; @endphp
+                        <td rowspan="2" class="num" style="background:#fff;text-align:center;">{{ $fmt($row['prev_year_val'], $rowDec) }}</td>
+                        <td class="num" style="text-align:center;font-weight:700;" title="Target Tahunan {{ $year }}">{{ $fmt($row['curr_year_target'] ?? null, $rowDec) }}</td>
                         <td style="text-align:center;font-weight:700;">Target</td>
                         @for($m = 1; $m <= 12; $m++)
-                            <td class="num">{{ $fmt($row['months'][$m]['target']) }}</td>
+                            <td class="num">{{ $fmt($row['months'][$m]['target'], $rowDec) }}</td>
                         @endfor
                     </tr>
                     <tr>
+                        <td class="num {{ !empty($row['curr_year_miss']) ? 'miss' : '' }}" style="text-align:center;font-weight:700;" title="Rata-rata Aktual Jan s.d. {{ ($printDate ?? now())->format('d/m/Y') }}">{{ $fmt($row['curr_year_val'], $rowDec) }}</td>
                         <td style="text-align:center;color:#475569;">Aktual</td>
                         @for($m = 1; $m <= 12; $m++)
                             @php $cell = $row['months'][$m]; @endphp
-                            <td class="num {{ $cell['miss'] ? 'miss' : '' }}">{{ $fmt($cell['actual']) }}</td>
+                            <td class="num {{ $cell['miss'] ? 'miss' : '' }}">{{ $fmt($cell['actual'], $rowDec) }}</td>
                         @endfor
                     </tr>
                 @empty

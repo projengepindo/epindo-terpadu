@@ -104,13 +104,24 @@ class ProgressController extends Controller
             'time_keterangan' => ['nullable', 'string', 'max:255'],
         ]);
 
+        $repairHours = (float) ($validated['repair_hours'] ?? 0);
+        $downtimeHours = (float) ($validated['downtime_hours'] ?? 0);
+
+        // Aturan: hanya SPP dengan status STOP / STOP LINE yang dihitung Downtime; selain itu masuk ke Repair
+        if (! $repairOrder->isStopDowntime()) {
+            if ($downtimeHours > 0) {
+                $repairHours = $repairHours > 0 ? round($repairHours + $downtimeHours, 2) : $downtimeHours;
+            }
+            $downtimeHours = 0.0;
+        }
+
         $repairOrder->update([
             'tindakan' => $validated['tindakan'] ?? null,
             'hasil_pekerjaan' => $validated['hasil_pekerjaan'] ?? null,
             'started_at' => $validated['started_at'] ?: null,
             'completed_at' => $validated['completed_at'] ?: null,
-            'repair_hours' => (float) ($validated['repair_hours'] ?? 0),
-            'downtime_hours' => (float) ($validated['downtime_hours'] ?? 0),
+            'repair_hours' => $repairHours,
+            'downtime_hours' => $downtimeHours,
             'time_keterangan' => $validated['time_keterangan'] ?? null,
         ]);
 

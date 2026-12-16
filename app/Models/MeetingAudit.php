@@ -12,6 +12,7 @@ class MeetingAudit extends Model
 
     public const TYPES = [
         'meeting' => 'Minute of Meeting (MoM)',
+        'meeting_customer' => 'Minute of Meeting Customer',
         'iso_9001' => 'Audit ISO 9001',
         'iso_14001' => 'Audit ISO 14001',
         'audit_customer' => 'Audit Customer',
@@ -26,16 +27,29 @@ class MeetingAudit extends Model
         'end_time',
         'location',
         'auditor_or_leader',
+        'customer_name',
         'agenda',
         'summary',
+        'discussion_sections',
+        'notes_for_epindo',
+        'notes_for_customer',
+        'attachment_path',
+        'attachment_original_name',
         'department_ids',
+        'attendees',
+        'customer_attendees',
         'status',
+        'confirmed_by_creator_at',
         'created_by',
     ];
 
     protected $casts = [
         'meeting_date' => 'date',
+        'confirmed_by_creator_at' => 'datetime',
         'department_ids' => 'array',
+        'attendees' => 'array',
+        'customer_attendees' => 'array',
+        'discussion_sections' => 'array',
     ];
 
     public function actionItems(): HasMany

@@ -23,6 +23,21 @@
         'tidak_dilakukan' => 'Tidak Dilakukan',
         'terjadwal' => 'Terjadwal',
     ];
+    $canManagePm = in_array(auth()->user()?->role?->value, ['super_admin', 'management', 'division_head'], true);
+    $canGeneratePm = in_array(auth()->user()?->role?->value, ['super_admin', 'division_head'], true);
+    $defaultGenStart = old('start_date', $todayIso);
+    $defaultGenEnd = old('end_date', \Carbon\Carbon::parse($todayIso)->endOfMonth()->format('Y-m-d'));
+    $plansById = $plans->keyBy('id');
+    $plansByMachine = $plans->groupBy('maintenance_machine_id');
+    $planEditPayload = fn ($p) => json_encode([
+        'action' => route('preventive-maintenance.plans.update', $p),
+        'name' => $p->name,
+        'frequency' => $p->frequency,
+        'frequency_days' => $p->frequency_days,
+        'pic_name' => $p->pic_name ?? 'Operator & Leader Maintenance Mesin',
+        'estimated_hours' => $p->estimated_hours,
+        'checklist' => is_array($p->checklist) ? implode("\n", $p->checklist) : '',
+    ]);
 @endphp
 
 <div class="space-y-4">
@@ -72,10 +87,15 @@
                 <button type="submit" class="flex-1 px-4 py-2 btn-epindo-green rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs transition">
                     <i data-lucide="search" class="w-3.5 h-3.5"></i> Tampilkan
                 </button>
-                <a href="{{ route('preventive-maintenance.print', ['line' => $lineCode, 'month' => $month, 'year' => $year]) }}" target="_blank"
-                    title="Cetak Check Sheet Preventive per Mesin (Format Manual A4 Landscape)"
+                <a href="{{ route('preventive-maintenance.print', ['line' => $lineCode, 'month' => $month, 'year' => $year, 'status' => 'pending']) }}" target="_blank"
+                    title="Cetak Check Sheet Belum Diisi (Format Manual A4 Landscape)"
                     class="px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-[#d1d3e2] rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap">
-                    <i data-lucide="printer" class="w-3.5 h-3.5 text-[#4e73df]"></i> Cetak PDF
+                    <i data-lucide="printer" class="w-3.5 h-3.5 text-[#4e73df]"></i> Cetak Blanko
+                </a>
+                <a href="{{ route('preventive-maintenance.print', ['line' => $lineCode, 'month' => $month, 'year' => $year, 'status' => 'done']) }}" target="_blank"
+                    title="Cetak Check Sheet yang Sudah Diisi / Selesai (PDF)"
+                    class="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap">
+                    <i data-lucide="file-check" class="w-3.5 h-3.5 text-emerald-700"></i> Cetak Terisi
                 </a>
                 <a href="{{ route('preventive-maintenance.index', ['line' => $lineCode, 'month' => $month, 'year' => $year]) }}#form-pm"
                     class="px-3 py-2 btn-epindo-blue rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5">
@@ -90,13 +110,15 @@
                         <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sync KPI
                     </button>
                 </form>
-                <form method="POST" action="{{ route('preventive-maintenance.sync-erp') }}" class="shrink-0">
-                    @csrf
-                    <button type="submit" title="Sinkronisasi Master Mesin (listmesin_mtc) & Breakdown (mtc_mesin) dari ERP Existing"
-                        class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-[#d1d3e2] rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap">
-                        <i data-lucide="database" class="w-3.5 h-3.5 text-[#4e73df]"></i> Sync ERP
-                    </button>
-                </form>
+                @if($canManagePm)
+                    <form method="POST" action="{{ route('preventive-maintenance.sync-erp') }}" class="shrink-0">
+                        @csrf
+                        <button type="submit" title="Sinkronisasi Master Mesin (listmesin_mtc) & Breakdown (mtc_mesin) dari ERP Existing"
+                            class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-[#d1d3e2] rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap">
+                            <i data-lucide="database" class="w-3.5 h-3.5 text-[#4e73df]"></i> Sync ERP
+                        </button>
+                    </form>
+                @endif
             </div>
         </form>
     </div>
@@ -116,7 +138,7 @@
         <div class="bg-white rounded-xl border border-[#e3e6f0] border-l-4 border-l-[#e74a3b] p-3.5">
             <div class="text-[10px] font-bold uppercase text-slate-500">PM Terlambat</div>
             <div class="text-xl font-extrabold font-mono text-rose-700 mt-0.5">{{ $summary['notifications_enabled'] ? $summary['late_total'] : 0 }}</div>
-            <div class="text-[10px] text-slate-500 mt-0.5">{{ $summary['notifications_enabled'] ? 'Belum ada eksekusi' : 'Aktif mulai 15 Des 2026' }}</div>
+            <div class="text-[10px] text-slate-500 mt-0.5">{{ $summary['notifications_enabled'] ? 'Belum ada eksekusi' : 'Aktif '.$dailyTasks['pm_start_label'].' s/d '.$dailyTasks['pm_end_label'] }}</div>
         </div>
         <div class="bg-white rounded-xl border border-[#e3e6f0] border-l-4 border-l-[#36b9cc] p-3.5">
             <div class="text-[10px] font-bold uppercase text-slate-500">% PM Completion</div>
@@ -130,16 +152,106 @@
         </div>
     </div>
 
+    {{-- Generate Schedule Preventive Maintenance (Khusus Role Super Admin & Kepala Divisi) --}}
+    <div id="generate-pm-schedule" class="bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden">
+        <div class="px-4 py-3 bg-[#f8f9fc] border-b border-[#e3e6f0] flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <h2 class="text-sm font-extrabold text-[#4e73df] flex items-center gap-1.5">
+                    <i data-lucide="calendar-plus" class="w-4 h-4"></i>
+                    Generate Schedule Preventive Maintenance
+                </h2>
+                <p class="text-[11px] text-slate-500">
+                    Penyusunan jadwal PM otomatis &amp; merata hanya untuk tanggal yang belum terlewati (mulai <span class="font-mono font-bold">{{ \Carbon\Carbon::parse($todayIso)->format('d-m-Y') }}</span>). Data hasil realisasi PM tidak terpengaruh.
+                </p>
+            </div>
+            <div class="flex items-center gap-2 text-[10.5px]">
+                <span class="px-2.5 py-1 rounded-full font-bold {{ $canGeneratePm ? 'bg-indigo-100 text-indigo-800' : 'bg-slate-100 text-slate-600' }}">
+                    Akses: Super Admin &amp; Kepala Divisi
+                </span>
+                @if(!empty($latestGeneration))
+                    <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                        Generate terakhir: {{ $latestGeneration['min_date'] }} s/d {{ $latestGeneration['max_date'] }} ({{ $latestGeneration['total'] }} jadwal · {{ $latestGeneration['generated_by'] }})
+                    </span>
+                @endif
+            </div>
+        </div>
+
+        @if($canGeneratePm)
+            @if($errors->has('start_date') || $errors->has('end_date') || $errors->has('line_code') || $errors->has('custom_rules'))
+                <div class="mx-4 mt-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 font-semibold">
+                    {{ $errors->first('start_date') ?: ($errors->first('end_date') ?: ($errors->first('line_code') ?: $errors->first('custom_rules'))) }}
+                </div>
+            @endif
+            <form method="POST" action="{{ route('preventive-maintenance.generate-schedule') }}"
+                onsubmit="return confirm('Generate schedule Preventive Maintenance untuk rentang tanggal ini? Semua data hasil realisasi PM yang sudah ada TIDAK akan terpengaruh.');"
+                class="p-4 space-y-3 text-xs">
+                @csrf
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+                    <div class="md:col-span-2">
+                        <label class="block text-[11px] font-bold text-slate-700 mb-1">Tanggal Awal *</label>
+                        <input type="date" name="start_date" value="{{ $defaultGenStart }}" min="{{ $todayIso }}" required
+                            class="w-full px-3 py-2 bg-white border border-[#d1d3e2] rounded-lg font-mono text-xs focus:outline-none focus:border-[#4e73df]">
+                        @error('start_date')
+                            <p class="text-[10.5px] text-rose-600 mt-1 font-semibold">{{ $message }}</p>
+                        @enderror
+                    </div>
+                    <div class="md:col-span-2">
+                        <label class="block text-[11px] font-bold text-slate-700 mb-1">Tanggal Akhir *</label>
+                        <input type="date" name="end_date" value="{{ $defaultGenEnd }}" min="{{ $todayIso }}" required
+                            class="w-full px-3 py-2 bg-white border border-[#d1d3e2] rounded-lg font-mono text-xs focus:outline-none focus:border-[#4e73df]">
+                        @error('end_date')
+                            <p class="text-[10.5px] text-rose-600 mt-1 font-semibold">{{ $message }}</p>
+                        @enderror
+                    </div>
+                    <div class="md:col-span-2">
+                        <label class="block text-[11px] font-bold text-slate-700 mb-1">Line Produksi</label>
+                        <select name="line_code" class="w-full px-3 py-2 bg-white border border-[#d1d3e2] rounded-lg text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#4e73df]">
+                            <option value="">Semua Line</option>
+                            @foreach($lineCodes as $lc)
+                                <option value="{{ $lc }}" @selected(old('line_code', $lineCode) === $lc)>{{ $lc }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="md:col-span-4">
+                        <label class="block text-[11px] font-bold text-slate-700 mb-1">Aturan / Permintaan Tambahan User</label>
+                        <textarea name="custom_rules" rows="2"
+                            placeholder="Opsional: tulis aturan tambahan atau tanggal libur ekstra (format YYYY-MM-DD, mis. 2026-12-26)..."
+                            class="w-full px-3 py-1.5 bg-white border border-[#d1d3e2] rounded-lg text-xs focus:outline-none focus:border-[#4e73df]">{{ old('custom_rules', $latestGeneration['rules'] ?? '') }}</textarea>
+                    </div>
+                    <div class="md:col-span-2 md:pt-5">
+                        <button type="submit" class="w-full px-4 py-2.5 btn-epindo-blue rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs">
+                            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Generate Schedule
+                        </button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-2 border-t border-[#eef0f6] text-[10.5px] text-slate-600">
+                    <div class="flex items-start gap-1.5"><span class="font-extrabold text-[#4e73df]">1.</span> Hari kerja <strong>Senin–Sabtu</strong> (Minggu libur).</div>
+                    <div class="flex items-start gap-1.5"><span class="font-extrabold text-[#4e73df]">2.</span> PM <strong>pengukuran saat mesin hidup</strong> hanya <strong>Senin–Jumat</strong>.</div>
+                    <div class="flex items-start gap-1.5"><span class="font-extrabold text-[#4e73df]">3.</span> Mengikuti <strong>Kalender Indonesia + Cuti Bersama HRD</strong>.</div>
+                    <div class="flex items-start gap-1.5"><span class="font-extrabold text-[#4e73df]">4.</span> Pekerjaan disusun <strong>merata (balancing)</strong> tiap hari kerja.</div>
+                    <div class="flex items-start gap-1.5"><span class="font-extrabold text-[#4e73df]">5.</span> Waktu pelaksanaan maks <strong>0,5 jam (30 menit)</strong> per mesin.</div>
+                    <div class="flex items-start gap-1.5"><span class="font-extrabold text-[#4e73df]">6.</span> Hasil generate <strong>bisa diedit manual</strong> sesuai role &amp; <strong>realisasi PM tetap aman</strong>.</div>
+                </div>
+            </form>
+        @else
+            <div class="px-4 py-2.5 text-[11px] text-slate-600 flex items-center gap-2">
+                <i data-lucide="lock" class="w-3.5 h-3.5 text-slate-400"></i>
+                <span>Fitur <strong>Generate Schedule Preventive Maintenance</strong> hanya dapat dijalankan oleh pengguna dengan role <strong>Super Admin</strong> atau <strong>Kepala Divisi</strong>.</span>
+            </div>
+        @endif
+    </div>
+
     {{-- Tugas Harian Man Power Preventive (Dikelompokkan per Line Proses + Carry-Over Terlewat) --}}
-    <div class="bg-white rounded-xl border border-[#e3e6f0] p-4 space-y-3">
+    <div id="schedule-harian" class="bg-white rounded-xl border border-[#e3e6f0] p-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
                 <h2 class="text-sm font-extrabold text-[#4e73df] flex items-center gap-1.5">
                     <i data-lucide="clipboard-check" class="w-4 h-4"></i>
-                    Tugas Harian Man Power Preventive — {{ $dailyTasks['date_label'] }}
+                    Schedule Harian Man Power Preventive — {{ $dailyTasks['date_label'] }}
                 </h2>
                 <p class="text-[11px] text-slate-500">
-                    Dikelompokkan per <strong>Line Proses</strong>. Pekerjaan dari tanggal sebelumnya yang belum selesai (terlewat sejak 15 Des 2026) otomatis masuk ke jadwal hari ini.
+                    Dikelompokkan per <strong>Line Proses</strong>. Pekerjaan dari tanggal sebelumnya yang belum selesai (terlewat sejak {{ $dailyTasks['pm_start_label'] }}) otomatis masuk ke jadwal hari ini.
                 </p>
             </div>
             <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
@@ -151,7 +263,7 @@
                 <span class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-700">Selesai: {{ $dailyTasks['done_count'] }}</span>
                 <span class="px-2.5 py-1 rounded bg-amber-50 text-amber-800">Est. {{ number_format($dailyTasks['estimated_hours'], 1) }} jam</span>
                 @if($dailyTasks['is_active_period'] && $dailyTasks['total'] > 0)
-                    <a href="{{ route('preventive-maintenance.print', ['line' => $lineCode, 'month' => \Carbon\Carbon::parse($taskDate)->month, 'year' => \Carbon\Carbon::parse($taskDate)->year, 'task_date' => $taskDate]) }}" target="_blank"
+                    <a href="{{ route('preventive-maintenance.print', ['line' => $dailyLine, 'month' => \Carbon\Carbon::parse($taskDate)->month, 'year' => \Carbon\Carbon::parse($taskDate)->year, 'task_date' => $taskDate]) }}" target="_blank"
                         class="px-2.5 py-1 rounded bg-[#4e73df] text-white hover:opacity-90">
                         Cetak Check Sheet Tgl Ini
                     </a>
@@ -159,9 +271,50 @@
             </div>
         </div>
 
+        {{-- Filter Khusus Schedule Harian (Tanggal, Line, PIC) --}}
+        <form method="GET" action="{{ route('preventive-maintenance.index') }}#schedule-harian"
+            class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end bg-[#f8f9fc] p-3 rounded-lg border border-[#e3e6f0] text-xs">
+            <input type="hidden" name="line" value="{{ $lineCode }}">
+            <input type="hidden" name="month" value="{{ $month }}">
+            <input type="hidden" name="year" value="{{ $year }}">
+            <input type="hidden" name="department" value="{{ $department }}">
+            <div class="sm:col-span-3">
+                <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Tanggal Schedule Harian</label>
+                <input type="date" name="task_date" value="{{ $taskDate }}"
+                    class="w-full px-2.5 py-1.5 bg-white border border-[#d1d3e2] rounded-lg font-mono text-xs focus:outline-none focus:border-[#4e73df]">
+            </div>
+            <div class="sm:col-span-3">
+                <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Line Produksi</label>
+                <select name="daily_line" class="w-full px-2.5 py-1.5 bg-white border border-[#d1d3e2] rounded-lg text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#4e73df]">
+                    <option value="">Semua Line</option>
+                    @foreach($lineCodes as $lc)
+                        <option value="{{ $lc }}" @selected($dailyLine === $lc)>{{ $lc }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="sm:col-span-3">
+                <label class="block text-[10.5px] font-bold text-slate-600 mb-1">PIC / Man Power</label>
+                <select name="pic" class="w-full px-2.5 py-1.5 bg-white border border-[#d1d3e2] rounded-lg text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#4e73df]">
+                    <option value="">Semua PIC</option>
+                    @foreach($dailyTasks['pics'] ?? [] as $picOpt)
+                        <option value="{{ $picOpt }}" @selected($picFilter === $picOpt)>{{ $picOpt }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="sm:col-span-3 flex gap-1.5">
+                <button type="submit" class="flex-1 px-3 py-1.5 btn-epindo-green rounded-lg font-bold flex items-center justify-center gap-1">
+                    <i data-lucide="filter" class="w-3.5 h-3.5"></i> Filter Harian
+                </button>
+                <a href="{{ route('preventive-maintenance.index', ['line' => $lineCode, 'month' => $month, 'year' => $year, 'daily_line' => '']) }}#schedule-harian"
+                    class="px-3 py-1.5 bg-white border border-[#d1d3e2] text-slate-600 hover:bg-slate-50 rounded-lg font-semibold">
+                    Reset
+                </a>
+            </div>
+        </form>
+
         @if(! $dailyTasks['is_active_period'])
             <div class="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900">
-                Penjadwalan dan notifikasi Preventive Maintenance dimulai tanggal <strong>{{ $dailyTasks['pm_start_label'] }}</strong>. Tidak ada tugas atau notifikasi pelaksanaan sebelum tanggal tersebut.
+                Penjadwalan dan notifikasi Preventive Maintenance berlaku tanggal <strong>{{ $dailyTasks['pm_start_label'] }}</strong> s/d <strong>{{ $dailyTasks['pm_end_label'] }}</strong>. Tidak ada tugas atau notifikasi pelaksanaan di luar periode tersebut.
             </div>
         @elseif($dailyTasks['groups'] === [])
             <div class="py-6 text-center text-slate-400 text-xs">
@@ -232,7 +385,26 @@
                                             <td class="py-1.5 px-3">{{ $task['frequency'] }}</td>
                                             <td class="py-1.5 px-3">{{ $task['pic_name'] }}</td>
                                             <td class="py-1.5 px-3 font-mono text-right">{{ number_format($task['estimated_hours'], 1) }}</td>
-                                            <td class="py-1.5 px-3 text-right">
+                                            <td class="py-1.5 px-3 text-right whitespace-nowrap">
+                                                @if($canManagePm && isset($plansById[$task['plan_id']]))
+                                                    <button type="button"
+                                                        data-reschedule="{{ json_encode([
+                                                            'action' => route('preventive-maintenance.plans.reschedule', $task['plan_id']),
+                                                            'title' => $task['machine_name'].' — '.$task['plan_name'],
+                                                            'from_date' => $task['scheduled_date_iso'],
+                                                            'from_label' => $task['scheduled_date'],
+                                                        ]) }}"
+                                                        onclick="openReschedulePmModal(JSON.parse(this.dataset.reschedule))"
+                                                        class="px-2 py-1 rounded bg-sky-100 text-sky-900 text-[10px] font-bold hover:bg-sky-200 mr-1" title="Pindahkan jadwal ke hari lain">
+                                                        📅 Pindah Hari
+                                                    </button>
+                                                    <button type="button"
+                                                        data-plan="{{ $planEditPayload($plansById[$task['plan_id']]) }}"
+                                                        onclick="openEditPmPlanModal(JSON.parse(this.dataset.plan))"
+                                                        class="px-2 py-1 rounded bg-amber-100 text-amber-900 text-[10px] font-bold hover:bg-amber-200 mr-1">
+                                                        Edit
+                                                    </button>
+                                                @endif
                                                 <a href="#form-pm"
                                                     onclick="const f=document.querySelector('#form-pm form'); if(f){ f.querySelector('[name=maintenance_pm_plan_id]').value='{{ $task['plan_id'] }}'; f.querySelector('[name=scheduled_date]').value='{{ $task['scheduled_date_iso'] }}'; }"
                                                     class="px-2 py-1 rounded bg-[#4e73df] text-white text-[10px] font-bold hover:opacity-90">
@@ -269,7 +441,7 @@
             <div class="flex flex-wrap items-center gap-2">
                 <button type="button" id="master-schedule-toggle" onclick="toggleMasterSchedule()"
                     class="px-3 py-1.5 bg-[#4e73df] hover:opacity-90 text-white rounded-lg text-[11px] font-extrabold flex items-center gap-1.5 whitespace-nowrap">
-                    <span id="master-schedule-toggle-label">Tampilkan Tabel</span> <span id="master-schedule-toggle-icon">▼</span>
+                    <span id="master-schedule-toggle-label">Sembunyikan Tabel</span> <span id="master-schedule-toggle-icon">▲</span>
                 </button>
                 <form method="GET" action="{{ route('preventive-maintenance.index') }}#master-schedule" class="flex items-center gap-1.5">
                     <input type="hidden" name="line" value="{{ $lineCode }}">
@@ -291,10 +463,20 @@
                     class="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-[#d1d3e2] rounded-lg text-[11px] font-extrabold flex items-center gap-1.5 whitespace-nowrap">
                     <i data-lucide="file-text" class="w-3.5 h-3.5 text-[#4e73df]"></i> Print Checksheet per Mesin
                 </a>
+                <a href="{{ route('preventive-maintenance.raw') }}"
+                    class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-[11px] font-extrabold flex items-center gap-1.5 whitespace-nowrap">
+                    <i data-lucide="database" class="w-3.5 h-3.5"></i> Tabel Mentah DB
+                </a>
+                @if($canManagePm)
+                    <a href="#master-pm-plans"
+                        class="px-3 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-lg text-[11px] font-extrabold flex items-center gap-1.5 whitespace-nowrap">
+                        <i data-lucide="pencil" class="w-3.5 h-3.5"></i> Kelola / Edit Schedule
+                    </a>
+                @endif
             </div>
         </div>
 
-        <div id="master-schedule-body" class="hidden space-y-3">
+        <div id="master-schedule-body" class="space-y-3">
         <div class="overflow-x-auto max-h-[420px]">
             <table class="w-full text-left border-collapse text-[11px]">
                 <thead class="sticky top-0 bg-[#f8f9fc] z-10">
@@ -303,7 +485,10 @@
                         <th rowspan="2" class="py-2 px-2.5 border-r border-[#e3e6f0] text-center w-16">Line</th>
                         <th rowspan="2" class="py-2 px-2.5 border-r border-[#e3e6f0] min-w-[200px]">Nama Mesin</th>
                         <th colspan="12" class="py-1.5 px-2 border-r border-[#e3e6f0] text-center">Bulan ({{ $masterSchedule['year'] }})</th>
-                        <th rowspan="2" class="py-2 px-2.5 min-w-[160px]">Keterangan</th>
+                        <th rowspan="2" class="py-2 px-2.5 min-w-[160px] {{ $canManagePm ? 'border-r border-[#e3e6f0]' : '' }}">Keterangan</th>
+                        @if($canManagePm)
+                            <th rowspan="2" class="py-2 px-2.5 text-center min-w-[110px]">Edit Schedule</th>
+                        @endif
                     </tr>
                     <tr class="text-slate-600 font-bold border-b border-[#e3e6f0]">
                         @foreach($shortMonths as $mLabel)
@@ -326,10 +511,25 @@
                                     @include('preventive-maintenance.partials.circle-progress', ['pct' => $mInfo['pct'], 'size' => 18])
                                 </td>
                             @endfor
-                            <td class="py-2 px-2.5 text-[10.5px] text-slate-600">{{ $msRow['keterangan'] }}</td>
+                            <td class="py-2 px-2.5 text-[10.5px] text-slate-600 {{ $canManagePm ? 'border-r border-[#e3e6f0]' : '' }}">{{ $msRow['keterangan'] }}</td>
+                            @if($canManagePm)
+                                <td class="py-2 px-2 text-center">
+                                    <div class="flex flex-wrap justify-center gap-1">
+                                        @foreach($plansByMachine->get($msRow['machine_id'], collect()) as $mPlan)
+                                            <button type="button"
+                                                data-plan="{{ $planEditPayload($mPlan) }}"
+                                                onclick="openEditPmPlanModal(JSON.parse(this.dataset.plan))"
+                                                title="Ubah jadwal & item cek: {{ $mPlan->name }}"
+                                                class="px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-bold whitespace-nowrap">
+                                                ✎ {{ $mPlan->frequency }}
+                                            </button>
+                                        @endforeach
+                                    </div>
+                                </td>
+                            @endif
                         </tr>
                     @empty
-                        <tr><td colspan="16" class="py-6 text-center text-slate-400">Tidak ada jadwal mesin untuk filter ini.</td></tr>
+                        <tr><td colspan="{{ $canManagePm ? 17 : 16 }}" class="py-6 text-center text-slate-400">Tidak ada jadwal mesin untuk filter ini.</td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -526,6 +726,13 @@
                             <span class="text-[10px] text-slate-400">{{ $machineGroup['category'] }}@if($machineGroup['location']) • {{ $machineGroup['location'] }}@endif</span>
                         </div>
                         <div class="flex items-center gap-1.5 text-[10px]">
+                            @if($machineGroup['done_total'] > 0 && !empty($machineGroup['items'][0]['machine_id']))
+                                <a href="{{ route('preventive-maintenance.print', ['status' => 'done', 'machine_id' => $machineGroup['items'][0]['machine_id'], 'line' => $machineGroup['line_code'], 'month' => $month, 'year' => $year]) }}"
+                                    target="_blank"
+                                    class="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1">
+                                    🖨 Cetak Checksheet Terisi
+                                </a>
+                            @endif
                             <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold">Selesai {{ $machineGroup['done_total'] }}</span>
                             <span class="px-2 py-0.5 rounded bg-rose-50 text-rose-700 font-bold">Terlambat {{ $machineGroup['late_total'] }}</span>
                             <span class="px-2 py-0.5 rounded bg-blue-50 text-[#4e73df] font-bold">Terjadwal {{ $machineGroup['pending_total'] }}</span>
@@ -550,7 +757,56 @@
                                     <tr class="{{ $row['status'] === 'terlambat' ? 'bg-rose-50/40' : '' }} hover:bg-blue-25">
                                         <td class="py-1.5 px-3 font-mono font-bold">{{ $row['scheduled_date'] }}</td>
                                         <td class="py-1.5 px-3">
-                                            <div class="font-semibold text-slate-800">{{ $row['plan_name'] }}</div>
+                                            <div class="flex items-center gap-1.5 flex-wrap">
+                                                <span class="font-semibold text-slate-800">{{ $row['plan_name'] }}</span>
+                                                @if(!empty($row['schedule_id']))
+                                                    <span class="px-1.5 py-0.5 rounded text-[9px] font-bold {{ ($row['schedule_source'] ?? '') === 'manual' ? 'bg-violet-100 text-violet-800' : 'bg-indigo-50 text-indigo-700' }}">
+                                                        {{ ($row['schedule_source'] ?? '') === 'manual' ? 'Manual' : 'Generated' }}
+                                                    </span>
+                                                @endif
+                                                @if(!empty($row['requires_running']))
+                                                    <span class="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 text-[9px] font-bold" title="Pengukuran saat mesin hidup: Senin–Jumat">
+                                                        Sen–Jum
+                                                    </span>
+                                                @endif
+                                                @if($canManagePm && !empty($row['schedule_id']))
+                                                    <button type="button"
+                                                        data-schedule="{{ json_encode([
+                                                            'action' => route('preventive-maintenance.schedules.update', $row['schedule_id']),
+                                                            'delete_action' => route('preventive-maintenance.schedules.destroy', $row['schedule_id']),
+                                                            'title' => $row['machine_name'].' — '.$row['plan_name'],
+                                                            'scheduled_date' => $row['scheduled_date_iso'],
+                                                            'estimated_hours' => $row['estimated_hours'],
+                                                            'pic_name' => $row['pic_name'],
+                                                            'notes' => $row['schedule_notes'] ?? '',
+                                                            'requires_running' => !empty($row['requires_running']),
+                                                            'has_execution' => !empty($row['execution_id']),
+                                                        ]) }}"
+                                                        onclick="openEditPmScheduleModal(JSON.parse(this.dataset.schedule))"
+                                                        class="px-1.5 py-0.5 rounded bg-indigo-100 hover:bg-indigo-200 text-indigo-900 text-[9.5px] font-bold" title="Edit manual jadwal hasil generate">
+                                                        ✎ Edit Jadwal
+                                                    </button>
+                                                @endif
+                                                @if($canManagePm && isset($plansById[$row['plan_id']]))
+                                                    <button type="button"
+                                                        data-reschedule="{{ json_encode([
+                                                            'action' => route('preventive-maintenance.plans.reschedule', $row['plan_id']),
+                                                            'title' => $row['machine_name'].' — '.$row['plan_name'],
+                                                            'from_date' => $row['scheduled_date_iso'],
+                                                            'from_label' => $row['scheduled_date'],
+                                                        ]) }}"
+                                                        onclick="openReschedulePmModal(JSON.parse(this.dataset.reschedule))"
+                                                        class="px-1.5 py-0.5 rounded bg-sky-100 hover:bg-sky-200 text-sky-900 text-[9.5px] font-bold" title="Pindahkan ke hari lain">
+                                                        📅 Pindah Hari
+                                                    </button>
+                                                    <button type="button"
+                                                        data-plan="{{ $planEditPayload($plansById[$row['plan_id']]) }}"
+                                                        onclick="openEditPmPlanModal(JSON.parse(this.dataset.plan))"
+                                                        class="px-1.5 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 text-[9.5px] font-bold">
+                                                        ✎ Edit Plan
+                                                    </button>
+                                                @endif
+                                            </div>
                                             @if(!empty($row['checklist']))
                                                 <details class="mt-1">
                                                     <summary class="cursor-pointer text-[10px] font-bold text-[#4e73df] hover:underline">
@@ -569,9 +825,19 @@
                                         <td class="py-1.5 px-3 font-mono">{{ $row['execution_date'] ?? '-' }}</td>
                                         <td class="py-1.5 px-3 font-mono text-right">{{ number_format($row['actual_hours'], 1) }}</td>
                                         <td class="py-1.5 px-3">
-                                            <span class="px-2 py-0.5 rounded text-[10px] font-bold {{ $statusBadge[$row['status']] ?? 'bg-slate-100 text-slate-700' }}">
-                                                {{ $statusLabel[$row['status']] ?? $row['status'] }}
-                                            </span>
+                                            <div class="flex items-center gap-1.5 flex-wrap">
+                                                <span class="px-2 py-0.5 rounded text-[10px] font-bold {{ $statusBadge[$row['status']] ?? 'bg-slate-100 text-slate-700' }}">
+                                                    {{ $statusLabel[$row['status']] ?? $row['status'] }}
+                                                </span>
+                                                @if(!empty($row['execution_id']) && !empty($row['machine_id']))
+                                                    <a href="{{ route('preventive-maintenance.print', ['status' => 'done', 'machine_id' => $row['machine_id'], 'line' => $row['line_code'], 'month' => $month, 'year' => $year]) }}"
+                                                        target="_blank"
+                                                        title="Print Checksheet Mesin Ini"
+                                                        class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-emerald-100 text-slate-700 hover:text-emerald-800 border border-slate-200 text-[9.5px] font-bold">
+                                                        🖨 Print
+                                                    </a>
+                                                @endif
+                                            </div>
                                         </td>
                                         <td class="py-1.5 px-3 text-slate-600">{{ \Illuminate\Support\Str::limit($row['findings'] ?? '-', 45) }}</td>
                                     </tr>
@@ -718,11 +984,17 @@
             </div>
 
             {{-- Master Mesin & Rencana PM --}}
-            <div class="bg-white rounded-xl border border-[#e3e6f0] p-4 space-y-3">
-                <h2 class="text-sm font-extrabold text-[#4e73df] flex items-center gap-1.5">
-                    <i data-lucide="settings" class="w-4 h-4"></i> Master Mesin & Rencana PM
-                </h2>
+            <div id="master-pm-plans" class="bg-white rounded-xl border border-[#e3e6f0] p-4 space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                    <h2 class="text-sm font-extrabold text-[#4e73df] flex items-center gap-1.5">
+                        <i data-lucide="settings" class="w-4 h-4"></i> Master Mesin & Rencana PM
+                    </h2>
+                    @if(! $canManagePm)
+                        <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">Read-Only</span>
+                    @endif
+                </div>
 
+                @if($canManagePm)
                 <details class="border border-[#e3e6f0] rounded-lg">
                     <summary class="px-3 py-2 cursor-pointer text-xs font-bold text-slate-700 bg-[#f8f9fc]">+ Tambah Master Mesin</summary>
                     <form method="POST" action="{{ route('preventive-maintenance.machines.store') }}" class="p-3 space-y-2 text-xs">
@@ -791,7 +1063,7 @@
                         <div class="grid grid-cols-2 gap-2">
                             <div>
                                 <label class="block font-bold text-slate-600 mb-1">PIC</label>
-                                <input type="text" name="pic_name" class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg">
+                                <input type="text" name="pic_name" value="Operator & Leader Maintenance Mesin" class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg">
                             </div>
                             <div>
                                 <label class="block font-bold text-slate-600 mb-1">Estimasi Jam</label>
@@ -807,8 +1079,9 @@
                         </div>
                     </form>
                 </details>
+                @endif
 
-                <div class="overflow-x-auto">
+                <div class="overflow-x-auto max-h-[420px] overflow-y-auto">
                     <table class="w-full text-left border-collapse text-[11px]">
                         <thead>
                             <tr class="text-slate-500 font-bold bg-[#f8f9fc] border-b border-[#e3e6f0]">
@@ -816,7 +1089,9 @@
                                 <th class="py-1.5 px-2">Mesin</th>
                                 <th class="py-1.5 px-2">Rencana PM</th>
                                 <th class="py-1.5 px-2">Freq</th>
-                                <th class="py-1.5 px-2 text-right">Aksi</th>
+                                @if($canManagePm)
+                                    <th class="py-1.5 px-2 text-right">Aksi</th>
+                                @endif
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-[#eef0f6]">
@@ -824,18 +1099,35 @@
                                 <tr class="hover:bg-blue-25">
                                     <td class="py-1.5 px-2 font-mono font-bold text-[#4e73df]">{{ $plan->machine?->line_code }}</td>
                                     <td class="py-1.5 px-2">{{ $plan->machine?->name }}</td>
-                                    <td class="py-1.5 px-2">{{ $plan->name }}</td>
-                                    <td class="py-1.5 px-2">{{ $plan->frequency }}</td>
-                                    <td class="py-1.5 px-2 text-right">
-                                        <form method="POST" action="{{ route('preventive-maintenance.plans.destroy', $plan) }}" onsubmit="return confirm('Nonaktifkan rencana PM ini?')">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="text-rose-600 font-bold hover:underline" title="Nonaktifkan">✕</button>
-                                        </form>
+                                    <td class="py-1.5 px-2">
+                                        <div>{{ $plan->name }}</div>
+                                        <div class="text-[10px] text-slate-400">PIC: {{ $plan->pic_name ?: '-' }}</div>
                                     </td>
+                                    <td class="py-1.5 px-2 whitespace-nowrap">{{ $plan->frequency }}</td>
+                                    @if($canManagePm)
+                                        <td class="py-1.5 px-2 text-right whitespace-nowrap">
+                                            <button type="button"
+                                                data-plan="{{ json_encode([
+                                                    'action' => route('preventive-maintenance.plans.update', $plan),
+                                                    'name' => $plan->name,
+                                                    'frequency' => $plan->frequency,
+                                                    'frequency_days' => $plan->frequency_days,
+                                                    'pic_name' => $plan->pic_name ?? 'Operator & Leader Maintenance Mesin',
+                                                    'estimated_hours' => $plan->estimated_hours,
+                                                    'checklist' => is_array($plan->checklist) ? implode("\n", $plan->checklist) : '',
+                                                ]) }}"
+                                                onclick="openEditPmPlanModal(JSON.parse(this.dataset.plan))"
+                                                class="text-[#4e73df] font-bold hover:underline mr-2" title="Ubah Rencana PM">Edit</button>
+                                            <form method="POST" action="{{ route('preventive-maintenance.plans.destroy', $plan) }}" class="inline" onsubmit="return confirm('Nonaktifkan rencana PM ini?')">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit" class="text-rose-600 font-bold hover:underline" title="Nonaktifkan">✕</button>
+                                            </form>
+                                        </td>
+                                    @endif
                                 </tr>
                             @empty
-                                <tr><td colspan="5" class="py-4 text-center text-slate-400">Belum ada rencana PM.</td></tr>
+                                <tr><td colspan="{{ $canManagePm ? 5 : 4 }}" class="py-4 text-center text-slate-400">Belum ada rencana PM.</td></tr>
                             @endforelse
                         </tbody>
                     </table>
@@ -844,4 +1136,211 @@
         </div>
     </div>
 </div>
+
+@if($canManagePm)
+<div id="edit-pm-plan-modal" class="fixed inset-0 bg-slate-900/60 z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-lg w-full p-5 shadow-2xl border border-[#e3e6f0] space-y-3">
+        <div class="flex items-center justify-between border-b border-[#e3e6f0] pb-2.5">
+            <h3 class="text-sm font-extrabold text-[#4e73df]">Ubah Rencana Preventive Maintenance</h3>
+            <button type="button" onclick="closeEditPmPlanModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>
+        </div>
+        <form id="edit-pm-plan-form" method="POST" action="" class="space-y-2.5 text-xs">
+            @csrf
+            @method('PUT')
+            <div>
+                <label class="block font-bold text-slate-600 mb-1">Nama Kegiatan PM *</label>
+                <input type="text" name="name" required class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg">
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+                <div>
+                    <label class="block font-bold text-slate-600 mb-1">Frekuensi *</label>
+                    <select name="frequency" required class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg">
+                        @foreach(\App\Models\MaintenancePmPlan::FREQUENCIES as $f)<option value="{{ $f }}">{{ $f }}</option>@endforeach
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-600 mb-1">Interval (Hari) *</label>
+                    <input type="number" name="frequency_days" min="1" max="365" required class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg font-mono">
+                </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+                <div>
+                    <label class="block font-bold text-slate-600 mb-1">PIC</label>
+                    <input type="text" name="pic_name" class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-600 mb-1">Estimasi Jam</label>
+                    <input type="number" step="0.5" min="0" name="estimated_hours" class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg font-mono">
+                </div>
+            </div>
+            <div>
+                <label class="block font-bold text-slate-600 mb-1">Checklist (1 item per baris)</label>
+                <textarea name="checklist" rows="6" class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg font-mono text-[11px]"></textarea>
+            </div>
+            <div class="flex justify-end gap-2 pt-1">
+                <button type="button" onclick="closeEditPmPlanModal()" class="px-3.5 py-1.5 rounded-lg border border-[#d1d3e2] text-slate-600 font-bold">Batal</button>
+                <button type="submit" class="px-4 py-1.5 btn-epindo-blue rounded-lg font-extrabold">Simpan Perubahan</button>
+            </div>
+        </form>
+    </div>
+</div>
+<div id="edit-pm-schedule-modal" class="fixed inset-0 bg-slate-900/60 z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-md w-full p-5 shadow-2xl border border-[#e3e6f0] space-y-3">
+        <div class="flex items-center justify-between border-b border-[#e3e6f0] pb-2.5">
+            <h3 class="text-sm font-extrabold text-[#4e73df]">✎ Edit Manual Jadwal PM</h3>
+            <button type="button" onclick="closeEditPmScheduleModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>
+        </div>
+        <div id="edit-pm-schedule-title" class="text-xs font-bold text-slate-700 bg-[#f8f9fc] border border-[#e3e6f0] rounded-lg px-3 py-2"></div>
+        <form id="edit-pm-schedule-form" method="POST" action="" class="space-y-2.5 text-xs">
+            @csrf
+            @method('PUT')
+            <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                    <label class="block font-bold text-slate-600 mb-1">Tanggal Jadwal *</label>
+                    <input type="date" name="scheduled_date" required class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg font-mono">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-600 mb-1">Estimasi Jam (Maks 0.5) *</label>
+                    <input type="number" step="0.05" min="0.1" max="0.5" name="estimated_hours" required class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg font-mono">
+                </div>
+            </div>
+            <div>
+                <label class="block font-bold text-slate-600 mb-1">PIC</label>
+                <input type="text" name="pic_name" class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg">
+            </div>
+            <div>
+                <label class="block font-bold text-slate-600 mb-1">Catatan Edit Manual</label>
+                <input type="text" name="notes" placeholder="Opsional: alasan penyesuaian jadwal" class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg">
+            </div>
+            <p id="edit-pm-schedule-hint" class="text-[10.5px] text-slate-500"></p>
+            <div class="flex items-center justify-between gap-2 pt-1">
+                <button type="button" id="edit-pm-schedule-delete-btn" onclick="submitDeletePmSchedule()" class="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px]">Hapus Jadwal</button>
+                <div class="flex gap-2">
+                    <button type="button" onclick="closeEditPmScheduleModal()" class="px-3.5 py-1.5 rounded-lg border border-[#d1d3e2] text-slate-600 font-bold">Batal</button>
+                    <button type="submit" class="px-4 py-1.5 btn-epindo-blue rounded-lg font-extrabold">Simpan Jadwal</button>
+                </div>
+            </div>
+        </form>
+        <form id="delete-pm-schedule-form" method="POST" action="" class="hidden">
+            @csrf
+            @method('DELETE')
+        </form>
+    </div>
+</div>
+<div id="reschedule-pm-modal" class="fixed inset-0 bg-slate-900/60 z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-md w-full p-5 shadow-2xl border border-[#e3e6f0] space-y-3">
+        <div class="flex items-center justify-between border-b border-[#e3e6f0] pb-2.5">
+            <h3 class="text-sm font-extrabold text-[#4e73df]">📅 Pindahkan Hari Jadwal PM</h3>
+            <button type="button" onclick="closeReschedulePmModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>
+        </div>
+        <div id="reschedule-pm-title" class="text-xs font-bold text-slate-700 bg-[#f8f9fc] border border-[#e3e6f0] rounded-lg px-3 py-2"></div>
+        <form id="reschedule-pm-form" method="POST" action="" class="space-y-2.5 text-xs">
+            @csrf
+            <input type="hidden" name="from_date" value="">
+            <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                    <label class="block font-bold text-slate-600 mb-1">Tanggal Semula</label>
+                    <input type="text" id="reschedule-from-label" readonly class="w-full px-2.5 py-1.5 border border-[#d1d3e2] bg-slate-100 rounded-lg font-mono text-slate-600">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-600 mb-1">Pindah ke Tanggal *</label>
+                    <input type="date" name="to_date" min="{{ $pmStartDate }}" max="{{ $pmEndDate }}" required class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg font-mono">
+                </div>
+            </div>
+            <div>
+                <label class="block font-bold text-slate-600 mb-1">Alasan Pemindahan (Opsional)</label>
+                <input type="text" name="reason" placeholder="mis. Line produksi penuh / mesin sedang overhaul" class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg">
+            </div>
+            <p class="text-[10.5px] text-slate-500">Pilih hari kerja (Senin–Sabtu, bukan libur nasional) dalam periode {{ $pmStartDate }} s/d {{ $pmEndDate }}.</p>
+            <div class="flex justify-end gap-2 pt-1">
+                <button type="button" onclick="closeReschedulePmModal()" class="px-3.5 py-1.5 rounded-lg border border-[#d1d3e2] text-slate-600 font-bold">Batal</button>
+                <button type="submit" class="px-4 py-1.5 btn-epindo-blue rounded-lg font-extrabold">Pindahkan Jadwal</button>
+            </div>
+        </form>
+    </div>
+</div>
+<script>
+    function openEditPmScheduleModal(data) {
+        const modal = document.getElementById('edit-pm-schedule-modal');
+        const form = document.getElementById('edit-pm-schedule-form');
+        const delForm = document.getElementById('delete-pm-schedule-form');
+        const delBtn = document.getElementById('edit-pm-schedule-delete-btn');
+        const hint = document.getElementById('edit-pm-schedule-hint');
+        if (!modal || !form) return;
+        form.action = data.action;
+        if (delForm) delForm.action = data.delete_action || '';
+        document.getElementById('edit-pm-schedule-title').textContent = data.title || '';
+        const dateInput = form.querySelector('[name=scheduled_date]');
+        dateInput.value = data.scheduled_date || '';
+        dateInput.readOnly = !!data.has_execution;
+        form.querySelector('[name=estimated_hours]').value = Math.min(0.5, Number(data.estimated_hours || 0.5));
+        form.querySelector('[name=pic_name]').value = data.pic_name || '';
+        form.querySelector('[name=notes]').value = data.notes || '';
+        if (delBtn) delBtn.style.display = data.has_execution ? 'none' : '';
+        if (hint) {
+            let msg = data.requires_running
+                ? 'PM ini memerlukan pengukuran saat mesin hidup: jadwal wajib Senin–Jumat (bukan libur nasional/cuti bersama HRD).'
+                : 'Pilih hari kerja Senin–Sabtu (bukan libur nasional/cuti bersama HRD).';
+            if (data.has_execution) {
+                msg += ' Jadwal ini sudah memiliki realisasi PM sehingga tanggal tidak dapat diubah.';
+            }
+            hint.textContent = msg;
+        }
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+    }
+    function closeEditPmScheduleModal() {
+        const modal = document.getElementById('edit-pm-schedule-modal');
+        if (!modal) return;
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+    function submitDeletePmSchedule() {
+        const delForm = document.getElementById('delete-pm-schedule-form');
+        if (!delForm || !delForm.action) return;
+        if (confirm('Hapus jadwal PM ini?')) {
+            delForm.submit();
+        }
+    }
+    function openReschedulePmModal(data) {
+        const modal = document.getElementById('reschedule-pm-modal');
+        const form = document.getElementById('reschedule-pm-form');
+        if (!modal || !form) return;
+        form.action = data.action;
+        document.getElementById('reschedule-pm-title').textContent = data.title || '';
+        form.querySelector('[name=from_date]').value = data.from_date || '';
+        document.getElementById('reschedule-from-label').value = data.from_label || data.from_date || '';
+        form.querySelector('[name=to_date]').value = data.from_date || '';
+        form.querySelector('[name=reason]').value = '';
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+    }
+    function closeReschedulePmModal() {
+        const modal = document.getElementById('reschedule-pm-modal');
+        if (!modal) return;
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+    function openEditPmPlanModal(data) {
+        const modal = document.getElementById('edit-pm-plan-modal');
+        const form = document.getElementById('edit-pm-plan-form');
+        if (!modal || !form) return;
+        form.action = data.action;
+        form.querySelector('[name=name]').value = data.name || '';
+        form.querySelector('[name=frequency]').value = data.frequency || 'Bulanan';
+        form.querySelector('[name=frequency_days]').value = data.frequency_days || 30;
+        form.querySelector('[name=pic_name]').value = data.pic_name || '';
+        form.querySelector('[name=estimated_hours]').value = data.estimated_hours ?? 1;
+        form.querySelector('[name=checklist]').value = data.checklist || '';
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+    }
+    function closeEditPmPlanModal() {
+        const modal = document.getElementById('edit-pm-plan-modal');
+        if (!modal) return;
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    }
+</script>
+@endif
 @endsection

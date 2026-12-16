@@ -23,6 +23,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'pic_name',
     'estimated_hours',
     'notes',
+    'schedule_overrides',
     'is_active',
 ])]
 class MaintenancePmPlan extends Model
@@ -33,6 +34,7 @@ class MaintenancePmPlan extends Model
     {
         return [
             'checklist' => 'array',
+            'schedule_overrides' => 'array',
             'frequency_days' => 'integer',
             'estimated_hours' => 'float',
             'is_active' => 'boolean',
@@ -57,13 +59,17 @@ class MaintenancePmPlan extends Model
     public function scheduledDates(string $monthStart, string $monthEnd): array
     {
         $holidays = array_flip((array) config('epindo.national_holidays', []));
-        $pmStart = Carbon::parse((string) config('epindo.pm_start_date', '2026-12-15'))->startOfDay();
+        $pmStart = Carbon::parse((string) config('epindo.pm_start_date', '2027-01-01'))->startOfDay();
+        $pmEnd = Carbon::parse((string) config('epindo.pm_end_date', '2027-12-31'))->endOfDay();
         $dates = [];
         $cursor = Carbon::parse($monthStart)->startOfDay();
         if ($cursor->lt($pmStart)) {
             $cursor = $pmStart->copy();
         }
         $end = Carbon::parse($monthEnd)->endOfDay();
+        if ($end->gt($pmEnd)) {
+            $end = $pmEnd->copy();
+        }
         $step = max(1, $this->frequency_days);
 
         while ($cursor->lessThanOrEqualTo($end)) {

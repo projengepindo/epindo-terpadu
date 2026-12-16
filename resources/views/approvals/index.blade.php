@@ -64,6 +64,25 @@
                                         pada {{ $actual->submitted_at?->locale('id')->translatedFormat('d M Y H:i') ?? '—' }}
                                         @if ($actual->reviewer) · direview {{ $actual->reviewer->name }} @endif
                                     </p>
+                                    @if ($actual->hasEvidence())
+                                        <div class="mt-1.5">
+                                            <a href="{{ route('actuals.evidence', $actual) }}" target="_blank" rel="noopener"
+                                               class="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 hover:bg-sky-100">
+                                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/>
+                                                </svg>
+                                                <span>Lampiran: {{ $actual->evidence_name ?: 'Lihat File' }}</span>
+                                            </a>
+                                        </div>
+                                    @endif
+                                    @if ($actual->hasEvidence())
+                                        <p class="mt-1">
+                                            <a href="{{ route('actuals.evidence', $actual) }}" target="_blank" rel="noopener"
+                                               class="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 ring-1 ring-sky-200 hover:bg-sky-100">
+                                                Lampiran: {{ $actual->evidence_name ?: 'Lihat File' }}
+                                            </a>
+                                        </p>
+                                    @endif
                                     @if ($actual->review_note)
                                         <p class="mt-1 text-xs text-rose-600">Catatan: {{ $actual->review_note }}</p>
                                     @endif

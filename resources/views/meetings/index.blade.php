@@ -14,10 +14,24 @@
                 Kelola risalah rapat, temuan audit, rencana tindak lanjut, closing aktivitas dengan bukti, serta notifikasi due date ke bagian terkait.
             </p>
         </div>
-        <a href="{{ route('meetings.create') }}" class="px-4 py-2 rounded-md bg-[#4e73df] hover:bg-[#3658c7] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs">
-            <i data-lucide="plus" class="w-4 h-4"></i> Buat MoM / Audit Baru
-        </a>
+        <div class="flex flex-wrap items-center gap-2">
+            <button type="button" onclick="openMomFileModal()" class="px-4 py-2 rounded-md bg-[#1cc88a] hover:bg-[#17a673] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs">
+                <i data-lucide="paperclip" class="w-4 h-4"></i> Buat MoM dari File
+            </button>
+            <a href="{{ route('meetings.create') }}" class="px-4 py-2 rounded-md bg-[#4e73df] hover:bg-[#3658c7] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs">
+                <i data-lucide="plus" class="w-4 h-4"></i> Buat MoM / Audit Baru
+            </a>
+        </div>
     </div>
+
+    @if(session('error'))
+        <div class="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">{{ session('error') }}</div>
+    @endif
+    @if($errors->has('mom_file') || $errors->has('type'))
+        <div class="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">
+            {{ $errors->first('mom_file') ?: $errors->first('type') }}
+        </div>
+    @endif
 
     {{-- Summary KPI Cards --}}
     <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
@@ -142,4 +156,70 @@
         {{ $items->links() }}
     </div>
 </section>
+
+{{-- Modal Upload File Minute of Meeting -> Preview & Konfirmasi Pembuat --}}
+<div id="mom-file-upload-modal" class="fixed inset-0 bg-slate-900/60 z-50 {{ $errors->has('mom_file') ? 'flex' : 'hidden' }} items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-lg w-full p-5 shadow-2xl border border-[#e3e6f0] space-y-4">
+        <div class="flex items-start justify-between gap-2 border-b border-[#e3e6f0] pb-3">
+            <div>
+                <h2 class="text-sm font-extrabold text-[#4e73df] flex items-center gap-1.5">
+                    <i data-lucide="file-up" class="w-4 h-4 text-[#1cc88a]"></i>
+                    Buat Minute of Meeting dari File Lampiran
+                </h2>
+                <p class="text-[11px] text-slate-500 mt-0.5">
+                    Unggah file MoM, sistem akan membaca isinya lalu menampilkan halaman konfirmasi untuk diperiksa pembuat sebelum disimpan.
+                </p>
+            </div>
+            <button type="button" onclick="closeMomFileModal()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
+        </div>
+
+        <form method="POST" action="{{ route('meetings.import-file.preview') }}" enctype="multipart/form-data" class="space-y-3 text-xs" data-no-dsig>
+            @csrf
+            <div>
+                <label class="block font-bold text-slate-700 mb-1">Jenis Dokumen *</label>
+                <select name="type" required class="w-full px-3 py-2 border border-[#d1d3e2] rounded-lg bg-white font-semibold text-slate-700 focus:outline-none focus:border-[#4e73df]">
+                    @foreach($types as $k => $lbl)
+                        <option value="{{ $k }}" @selected(old('type', 'meeting') === $k)>{{ $lbl }}</option>
+                    @endforeach
+                </select>
+            </div>
+
+            <div>
+                <label class="block font-bold text-slate-700 mb-1">Lampiran File MoM *</label>
+                <input type="file" name="mom_file" required
+                    accept=".pdf,.docx,.xlsx,.xls,.csv,.txt,.md,.jpg,.jpeg,.png"
+                    class="w-full px-3 py-2 border border-dashed border-[#4e73df]/60 rounded-lg bg-blue-50/40 text-xs file:mr-3 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-bold file:bg-[#4e73df] file:text-white hover:file:bg-[#3658c7]">
+                <p class="text-[10.5px] text-slate-500 mt-1">
+                    Format didukung: <b>PDF, DOCX, XLSX/XLS, CSV, TXT, JPG/PNG</b> (maks. 15 MB).
+                </p>
+            </div>
+
+            <div class="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900">
+                <b>Alur 2 Tahap:</b> File belum langsung masuk database. Setelah klik lanjut, Anda akan melihat preview hasil ekstraksi untuk diedit &amp; dikonfirmasi terlebih dahulu.
+            </div>
+
+            <div class="flex justify-end gap-2 pt-1">
+                <button type="button" onclick="closeMomFileModal()" class="px-3.5 py-2 rounded-lg border border-[#d1d3e2] text-slate-600 font-bold hover:bg-slate-50">Batal</button>
+                <button type="submit" class="px-4 py-2 rounded-lg bg-[#1cc88a] hover:bg-[#17a673] text-white font-extrabold flex items-center gap-1.5">
+                    <i data-lucide="scan-text" class="w-3.5 h-3.5"></i> Baca &amp; Konfirmasi Isi File →
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+    function openMomFileModal() {
+        const m = document.getElementById('mom-file-upload-modal');
+        if (!m) return;
+        m.classList.remove('hidden');
+        m.classList.add('flex');
+    }
+    function closeMomFileModal() {
+        const m = document.getElementById('mom-file-upload-modal');
+        if (!m) return;
+        m.classList.add('hidden');
+        m.classList.remove('flex');
+    }
+</script>
 @endsection

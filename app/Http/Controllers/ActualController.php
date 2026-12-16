@@ -11,6 +11,7 @@ use App\Services\AuditLogger;
 use App\Services\KpiScoringService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 class ActualController extends Controller
 {
@@ -68,7 +69,12 @@ class ActualController extends Controller
             'rows.*.kpi_id' => ['required', 'integer', 'exists:kpis,id'],
             'rows.*.actual_value' => ['nullable', 'numeric'],
             'rows.*.note' => ['nullable', 'string', 'max:1000'],
+            'rows.*.evidence' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,gif,pdf', 'max:5120'],
+            'rows.*.remove_evidence' => ['nullable', 'boolean'],
             'submit' => ['nullable', 'boolean'],
+        ], [
+            'rows.*.evidence.mimes' => 'Lampiran harus berupa gambar (JPG, PNG, WEBP, GIF) atau PDF.',
+            'rows.*.evidence.max' => 'Ukuran lampiran maksimal 5 MB.',
         ]);
 
         $period = KpiPeriod::findOrFail($data['period_id']);
@@ -82,17 +88,20 @@ class ActualController extends Controller
 
         $rows = collect($data['rows'] ?? []);
         $validKpiIds = $department->kpis()->whereIn('id', $rows->pluck('kpi_id')->all())->pluck('id')->all();
+        $evidenceDir = 'kpi-evidence/'.$period->year.'-'.str_pad((string) $period->month, 2, '0', STR_PAD_LEFT);
 
         $saved = 0;
 
-        DB::transaction(function () use ($rows, $validKpiIds, $period, &$saved) {
-            foreach ($rows as $row) {
+        DB::transaction(function () use ($request, $rows, $validKpiIds, $period, $evidenceDir, &$saved) {
+            foreach ($rows as $index => $row) {
                 if (! in_array((int) $row['kpi_id'], $validKpiIds, true)) {
                     continue;
                 }
 
                 $value = $row['actual_value'] ?? null;
                 $value = ($value === '' || $value === null) ? null : (float) $value;
+                $uploadedFile = $request->file("rows.{$index}.evidence");
+                $removeEvidence = ! empty($row['remove_evidence']);
 
                 $actual = KpiActual::firstOrNew([
                     'kpi_id' => $row['kpi_id'],
@@ -103,13 +112,32 @@ class ActualController extends Controller
                     continue;
                 }
 
-                if ($value === null && ! $actual->exists) {
+                if ($value === null && ! $uploadedFile && ! $actual->exists) {
                     continue;
+                }
+
+                $evidencePath = $actual->evidence_path;
+                $evidenceName = $actual->evidence_name;
+
+                if ($uploadedFile) {
+                    if ($evidencePath && Storage::disk('local')->exists($evidencePath)) {
+                        Storage::disk('local')->delete($evidencePath);
+                    }
+                    $evidencePath = $uploadedFile->store($evidenceDir, 'local');
+                    $evidenceName = $uploadedFile->getClientOriginalName();
+                } elseif ($removeEvidence && $evidencePath) {
+                    if (Storage::disk('local')->exists($evidencePath)) {
+                        Storage::disk('local')->delete($evidencePath);
+                    }
+                    $evidencePath = null;
+                    $evidenceName = null;
                 }
 
                 $actual->fill([
                     'actual_value' => $value,
                     'note' => $row['note'] ?? null,
+                    'evidence_path' => $evidencePath,
+                    'evidence_name' => $evidenceName,
                     'source' => 'manual',
                     'status' => ActualStatus::Draft,
                     'submitted_by' => null,
@@ -163,6 +191,21 @@ class ActualController extends Controller
         }
 
         return back()->with('status', "{$count} realisasi diajukan untuk persetujuan.");
+    }
+
+    public function evidence(Request $request, KpiActual $actual)
+    {
+        $user = $request->user();
+        $actual->loadMissing('kpi');
+
+        $visibleIds = $user->visibleDepartmentIds();
+        if ($visibleIds !== null && ! in_array($actual->kpi->department_id, $visibleIds, true)) {
+            abort(403, 'Anda tidak berhak melihat lampiran departemen ini.');
+        }
+
+        abort_unless($actual->hasEvidence() && Storage::disk('local')->exists($actual->evidence_path), 404, 'Lampiran tidak ditemukan.');
+
+        return Storage::disk('local')->response($actual->evidence_path, $actual->evidence_name ?: basename($actual->evidence_path));
     }
 
     public function template(Request $request)

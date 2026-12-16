@@ -299,9 +299,52 @@ class DocumentTextExtractor
             throw new RuntimeException('Perintah OCR tidak ditemukan: '.($this->firstToken($command) ?: '(kosong)'));
         }
 
-        $output = $this->run(str_replace('{input}', escapeshellarg($path), $command));
+        // Jika meminta -l ind+eng tetapi file bahasa ind.traineddata belum terpasang, langsung pakai -l eng
+        if (str_contains($command, '-l ind+eng') && ! $this->hasTesseractLanguage($binary, 'ind')) {
+            $command = str_replace('-l ind+eng', '-l eng', $command);
+        }
+
+        $cmd = str_replace('{input}', escapeshellarg($path), $command);
+        $output = $this->runStdout($cmd);
+
+        if (($output === null || trim($output) === '') && str_contains($cmd, '-l ind+eng')) {
+            $output = $this->runStdout(str_replace('-l ind+eng', '-l eng', $cmd));
+        }
 
         return trim((string) $output);
+    }
+
+    protected function hasTesseractLanguage(string $binary, string $lang): bool
+    {
+        $dir = dirname($binary);
+        $tessdata = $dir.DIRECTORY_SEPARATOR.'tessdata'.DIRECTORY_SEPARATOR.$lang.'.traineddata';
+        if (is_file($tessdata)) {
+            return true;
+        }
+
+        $envPrefix = getenv('TESSDATA_PREFIX');
+        if (is_string($envPrefix) && $envPrefix !== '') {
+            $p = rtrim($envPrefix, "\\/").DIRECTORY_SEPARATOR.$lang.'.traineddata';
+            if (is_file($p)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    protected function runStdout(string $command): ?string
+    {
+        if (! function_exists('exec')) {
+            return null;
+        }
+
+        $nullSink = DIRECTORY_SEPARATOR === '\\' ? '2>nul' : '2>/dev/null';
+        $output = [];
+        $exit = 0;
+        @exec($command.' '.$nullSink, $output, $exit);
+
+        return $exit === 0 ? implode("\n", $output) : null;
     }
 
     protected function ocrPdf(string $path): string
@@ -379,7 +422,20 @@ class DocumentTextExtractor
 
     protected function firstToken(string $command): string
     {
-        $token = strtok(trim($command), ' ');
+        $trimmed = trim($command);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        if ($trimmed[0] === '"' || $trimmed[0] === "'") {
+            $quote = $trimmed[0];
+            $end = strpos($trimmed, $quote, 1);
+            if ($end !== false) {
+                return substr($trimmed, 1, $end - 1);
+            }
+        }
+
+        $token = strtok($trimmed, ' ');
 
         return $token === false ? '' : trim($token, '"\'');
     }

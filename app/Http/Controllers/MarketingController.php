@@ -497,7 +497,7 @@ class MarketingController extends Controller
     {
         $rows = $this->erp()->table('karyawan_all')
             ->select('id', 'nik', 'nama', 'divisi', 'status', 'waktu_bergabung')
-            ->whereIn('status', ['TETAP', 'KONTRAK'])
+            ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
             ->whereNotNull('divisi')
             ->where('divisi', '!=', '')
             ->orderBy('divisi')

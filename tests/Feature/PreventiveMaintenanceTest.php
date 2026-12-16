@@ -3,283 +3,349 @@
 namespace Tests\Feature;
 
 use App\Enums\Role;
-use App\Models\Department;
-use App\Models\Division;
-use App\Models\OperatorEntry;
-use App\Models\Part;
-use App\Models\ProductionLine;
+use App\Enums\UserLevel;
+use App\Models\MaintenanceMachine;
+use App\Models\MaintenancePmExecution;
+use App\Models\MaintenancePmPlan;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-class OperatorEntryTest extends TestCase
+class PreventiveMaintenanceTest extends TestCase
 {
     use RefreshDatabase;
 
-    private User $superAdmin;
-
-    private User $operatorIfd;
-
-    private User $headIfd;
-
-    private User $headFin;
-
-    private Department $deptIfd;
-
-    private Part $part;
+    private User $admin;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        $divisionMnt = Division::create(['code' => 'MNT', 'name' => 'Divisi Maintenance', 'sort_order' => 1]);
-        $divisionAdm = Division::create(['code' => 'ADM', 'name' => 'Divisi Administrasi', 'sort_order' => 2]);
-
-        $this->deptIfd = Department::create([
-            'division_id' => $divisionMnt->id,
-            'code' => 'IFD',
-            'name' => 'Incoming, FG & Delivery',
-            'sort_order' => 1,
-        ]);
-
-        $deptFin = Department::create([
-            'division_id' => $divisionAdm->id,
-            'code' => 'FIN',
-            'name' => 'Finance & Accounting',
-            'sort_order' => 1,
-        ]);
-
-        $this->superAdmin = $this->makeUser('Super Admin', 'super@test.local', Role::SuperAdmin);
-        $this->operatorIfd = $this->makeUser('Operator IFD', 'operator.ifd@test.local', Role::Staff, $this->deptIfd->id);
-        $this->headIfd = $this->makeUser('Kepala IFD', 'head.ifd@test.local', Role::DepartmentHead, $this->deptIfd->id);
-        $this->headFin = $this->makeUser('Kepala FIN', 'head.fin@test.local', Role::DepartmentHead, $deptFin->id);
-
-        $this->part = Part::create([
-            'code' => 'DUMMY-P001',
-            'name' => 'Part Uji',
-            'dm2_per_unit' => 2.5,
-            'status' => 'continue',
-            'is_active' => true,
-        ]);
-
-        ProductionLine::create([
-            'code' => 'PZ6',
-            'name' => 'Line PZ6',
-            'erp_code' => 'PZ6',
-            'sort_order' => 1,
-            'is_active' => true,
-        ]);
-    }
-
-    private function makeUser(string $name, string $email, Role $role, ?int $departmentId = null): User
-    {
-        return User::create([
-            'name' => $name,
-            'email' => $email,
+        $this->admin = User::create([
+            'name' => 'Super Admin',
+            'email' => 'super@test.local',
             'password' => 'password',
-            'role' => $role,
-            'department_id' => $departmentId,
+            'role' => Role::SuperAdmin,
+            'level' => UserLevel::AdminIso,
             'is_active' => true,
         ]);
     }
 
-    /** @return array<string, mixed> */
-    private function incomingPayload(array $overrides = []): array
+    private function makeMachine(string $code = 'PZ6-001'): MaintenanceMachine
     {
-        return array_merge([
-            'entry_date' => now()->toDateString(),
-            'customer_name' => 'PT Customer Uji',
-            'customer_sj_number' => 'SJ-CUST-001',
-            'part_code' => $this->part->code,
+        return MaintenanceMachine::create([
             'line_code' => 'PZ6',
-            'quantity_units' => 10,
-            'dm2_per_unit' => 2.5,
-            'total_dm2' => 25,
-            'material_condition' => 'Baik',
-            'notes' => 'Material diterima lengkap.',
-        ], $overrides);
-    }
-
-    public function test_operator_input_is_saved_and_locked(): void
-    {
-        $response = $this->actingAs($this->operatorIfd)
-            ->post(route('operator.store', 'incoming'), $this->incomingPayload());
-
-        $entry = OperatorEntry::firstOrFail();
-
-        $response->assertRedirect(route('operator.show', ['incoming', $entry]));
-
-        $this->assertSame('incoming', $entry->section);
-        $this->assertSame($this->operatorIfd->id, $entry->created_by);
-        $this->assertSame($this->deptIfd->id, $entry->department_id);
-        $this->assertNotNull($entry->locked_at);
-        $this->assertNotNull($entry->locked_by);
-        $this->assertTrue($entry->isLocked());
-        $this->assertSame('PT Customer Uji', $entry->data['customer_name']);
-        $this->assertStringStartsWith('OP-INC-', $entry->reference);
-    }
-
-    public function test_operator_cannot_edit_own_locked_entry(): void
-    {
-        $this->actingAs($this->operatorIfd)
-            ->post(route('operator.store', 'incoming'), $this->incomingPayload());
-
-        $entry = OperatorEntry::firstOrFail();
-
-        $this->actingAs($this->operatorIfd)
-            ->get(route('operator.edit', ['incoming', $entry]))
-            ->assertForbidden();
-
-        $this->actingAs($this->operatorIfd)
-            ->put(route('operator.update', ['incoming', $entry]), $this->incomingPayload([
-                'customer_name' => 'Diubah Operator',
-                'edit_reason' => 'Mencoba mengubah data sendiri tanpa izin.',
-            ]))
-            ->assertForbidden();
-
-        $this->assertSame('PT Customer Uji', $entry->fresh()->data['customer_name']);
-        $this->assertSame(0, $entry->fresh()->edit_count);
-    }
-
-    public function test_department_head_can_edit_with_reason_and_revision_is_recorded(): void
-    {
-        $this->actingAs($this->operatorIfd)
-            ->post(route('operator.store', 'incoming'), $this->incomingPayload());
-
-        $entry = OperatorEntry::firstOrFail();
-        $reason = 'Koreksi jumlah unit karena salah input pada surat jalan customer.';
-
-        $this->actingAs($this->headIfd)
-            ->put(route('operator.update', ['incoming', $entry]), $this->incomingPayload([
-                'quantity_units' => 12,
-                'total_dm2' => 30,
-                'edit_reason' => $reason,
-            ]))
-            ->assertRedirect(route('operator.show', ['incoming', $entry]));
-
-        $entry->refresh();
-
-        $this->assertSame('12', (string) $entry->data['quantity_units']);
-        $this->assertSame($this->headIfd->id, $entry->last_edited_by);
-        $this->assertSame($reason, $entry->last_edit_reason);
-        $this->assertSame(1, $entry->edit_count);
-
-        $this->assertDatabaseHas('operator_entry_revisions', [
-            'operator_entry_id' => $entry->id,
-            'edited_by' => $this->headIfd->id,
-            'reason' => $reason,
+            'code' => $code,
+            'name' => 'Rectifier '.$code,
+            'category' => 'Produksi',
+            'is_active' => true,
         ]);
-
-        $revision = $entry->revisions()->first();
-        $this->assertSame('10', (string) $revision->old_data['quantity_units']);
-        $this->assertSame('12', (string) $revision->new_data['quantity_units']);
     }
 
-    public function test_edit_reason_is_required(): void
+    private function makePlan(MaintenanceMachine $machine): MaintenancePmPlan
     {
-        $this->actingAs($this->operatorIfd)
-            ->post(route('operator.store', 'incoming'), $this->incomingPayload());
-
-        $entry = OperatorEntry::firstOrFail();
-
-        $this->actingAs($this->headIfd)
-            ->put(route('operator.update', ['incoming', $entry]), $this->incomingPayload([
-                'edit_reason' => '',
-            ]))
-            ->assertSessionHasErrors('edit_reason');
-
-        $this->assertSame(0, $entry->fresh()->edit_count);
-        $this->assertDatabaseCount('operator_entry_revisions', 0);
+        return MaintenancePmPlan::create([
+            'maintenance_machine_id' => $machine->id,
+            'name' => 'Cek rectifier',
+            'frequency' => 'Mingguan',
+            'frequency_days' => 7,
+            'checklist' => ['Kabel', 'Kipas'],
+            'is_active' => true,
+        ]);
     }
 
-    public function test_department_head_of_other_department_cannot_edit(): void
+    public function test_guest_is_redirected_to_login(): void
     {
-        $this->actingAs($this->operatorIfd)
-            ->post(route('operator.store', 'incoming'), $this->incomingPayload());
-
-        $entry = OperatorEntry::firstOrFail();
-
-        $this->actingAs($this->headFin)
-            ->get(route('operator.edit', ['incoming', $entry]))
-            ->assertForbidden();
-
-        $this->actingAs($this->headFin)
-            ->put(route('operator.update', ['incoming', $entry]), $this->incomingPayload([
-                'edit_reason' => 'Mencoba mengubah data departemen lain.',
-            ]))
-            ->assertForbidden();
+        $this->get(route('preventive-maintenance.index'))
+            ->assertRedirect(route('login'));
     }
 
-    public function test_super_admin_can_edit_with_reason(): void
+    public function test_index_page_renders_for_authenticated_user(): void
     {
-        $this->actingAs($this->operatorIfd)
-            ->post(route('operator.store', 'incoming'), $this->incomingPayload());
+        $this->actingAs($this->admin)
+            ->get(route('preventive-maintenance.index', ['year' => 2026, 'month' => 12]))
+            ->assertOk();
+    }
 
-        $entry = OperatorEntry::firstOrFail();
+    public function test_machine_can_be_created_and_code_must_be_unique(): void
+    {
+        $payload = [
+            'line_code' => 'pz6',
+            'code' => 'PZ6-100',
+            'name' => 'Pompa Filter',
+        ];
 
-        $this->actingAs($this->superAdmin)
-            ->put(route('operator.update', ['incoming', $entry]), $this->incomingPayload([
-                'customer_name' => 'PT Customer Revisi',
-                'edit_reason' => 'Penyesuaian nama customer sesuai dokumen asli.',
-            ]))
+        $this->actingAs($this->admin)
+            ->post(route('preventive-maintenance.machines.store'), $payload)
             ->assertRedirect();
 
-        $this->assertSame('PT Customer Revisi', $entry->fresh()->data['customer_name']);
-        $this->assertSame(1, $entry->fresh()->edit_count);
+        $this->assertDatabaseHas('maintenance_machines', [
+            'code' => 'PZ6-100',
+            'line_code' => 'PZ6',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->post(route('preventive-maintenance.machines.store'), $payload)
+            ->assertSessionHasErrors('code');
+
+        $this->assertSame(1, MaintenanceMachine::where('code', 'PZ6-100')->count());
     }
 
-    public function test_operator_cannot_create_outside_own_department_section(): void
+    public function test_only_privileged_roles_can_manage_machines_and_plans(): void
     {
-        $this->actingAs($this->operatorIfd)
-            ->post(route('operator.store', 'invoice'), [
-                'entry_date' => now()->toDateString(),
-                'invoice_number' => 'INV-001',
-                'customer_name' => 'PT Customer Uji',
-                'sj_number' => 'SJ-001',
-                'dpp' => 1000,
-                'ppn' => 110,
-                'total_amount' => 1110,
-                'due_date' => now()->addDays(14)->toDateString(),
-                'notes' => 'Tes akses.',
+        $machine = $this->makeMachine();
+        $plan = $this->makePlan($machine);
+
+        $staff = User::create([
+            'name' => 'Staf',
+            'email' => 'staf@test.local',
+            'password' => 'password',
+            'role' => Role::Staff,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($staff)
+            ->post(route('preventive-maintenance.machines.store'), [
+                'line_code' => 'PZ6', 'code' => 'PZ6-999', 'name' => 'Mesin Staf',
             ])
             ->assertForbidden();
 
-        $this->assertDatabaseCount('operator_entries', 0);
-    }
-
-    public function test_operator_can_only_see_own_entries(): void
-    {
-        $otherOperator = $this->makeUser('Operator Lain', 'operator.lain@test.local', Role::Staff, $this->deptIfd->id);
-
-        $this->actingAs($this->operatorIfd)
-            ->post(route('operator.store', 'incoming'), $this->incomingPayload());
-
-        $entry = OperatorEntry::firstOrFail();
-
-        $this->actingAs($otherOperator)
-            ->get(route('operator.show', ['incoming', $entry]))
+        $this->actingAs($staff)
+            ->delete(route('preventive-maintenance.plans.destroy', $plan))
             ->assertForbidden();
 
-        $this->actingAs($this->headIfd)
-            ->get(route('operator.show', ['incoming', $entry]))
-            ->assertOk()
-            ->assertSee($entry->reference)
-            ->assertSee('Terkunci');
+        $this->actingAs($staff)
+            ->put(route('preventive-maintenance.plans.update', $plan), [
+                'name' => 'Diubah Staf',
+                'frequency' => 'Bulanan',
+                'frequency_days' => 30,
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($this->admin)
+            ->put(route('preventive-maintenance.plans.update', $plan), [
+                'name' => 'Cek rectifier revisi',
+                'frequency' => 'Bulanan',
+                'frequency_days' => 30,
+                'pic_name' => 'Operator & Leader Maintenance Mesin',
+                'estimated_hours' => 2,
+                'checklist' => "Cek kabel\nCek kipas",
+            ])
+            ->assertRedirect();
+
+        $plan->refresh();
+        $this->assertSame('Cek rectifier revisi', $plan->name);
+        $this->assertSame('Bulanan', $plan->frequency);
+        $this->assertSame('Operator & Leader Maintenance Mesin', $plan->pic_name);
+        $this->assertSame(['Cek kabel', 'Cek kipas'], $plan->checklist);
+
+        $this->actingAs($staff)
+            ->post(route('preventive-maintenance.sync-erp'))
+            ->assertForbidden();
+
+        $this->assertDatabaseMissing('maintenance_machines', ['code' => 'PZ6-999']);
+        $this->assertTrue($plan->fresh()->is_active);
+
+        // Staf tetap boleh menginput hasil eksekusi PM.
+        $this->actingAs($staff)
+            ->post(route('preventive-maintenance.executions.store'), [
+                'maintenance_pm_plan_id' => $plan->id,
+                'scheduled_date' => '2026-12-15',
+                'status' => 'selesai',
+            ])
+            ->assertRedirect();
     }
 
-    public function test_operator_index_lists_all_sections_and_forms_render(): void
+    public function test_plan_can_be_created_with_checklist_and_validates_frequency(): void
     {
-        $this->actingAs($this->superAdmin)
-            ->get(route('operator.index'))
-            ->assertOk()
-            ->assertSee('Form Operator')
-            ->assertSee('Incoming')
-            ->assertSee('Invoice');
+        $machine = $this->makeMachine();
 
-        $this->actingAs($this->superAdmin)
-            ->get(route('operator.create', 'incoming'))
-            ->assertOk()
-            ->assertSee('Simpan &amp; Kunci Data', false)
-            ->assertSee('name="customer_name"', false);
+        $this->actingAs($this->admin)
+            ->post(route('preventive-maintenance.plans.store'), [
+                'maintenance_machine_id' => $machine->id,
+                'name' => 'Cek rectifier',
+                'frequency' => 'Mingguan',
+                'frequency_days' => 7,
+                'checklist' => "Kabel\n\nKipas\r\nOli",
+            ])
+            ->assertRedirect();
+
+        $plan = MaintenancePmPlan::firstOrFail();
+        $this->assertSame(['Kabel', 'Kipas', 'Oli'], $plan->checklist);
+        $this->assertTrue($plan->is_active);
+
+        $this->actingAs($this->admin)
+            ->post(route('preventive-maintenance.plans.store'), [
+                'maintenance_machine_id' => $machine->id,
+                'name' => 'Frekuensi salah',
+                'frequency' => 'Setiap Jam',
+                'frequency_days' => 7,
+            ])
+            ->assertSessionHasErrors('frequency');
+    }
+
+    public function test_plan_is_deactivated_not_deleted(): void
+    {
+        $plan = $this->makePlan($this->makeMachine());
+
+        $this->actingAs($this->admin)
+            ->delete(route('preventive-maintenance.plans.destroy', $plan))
+            ->assertRedirect();
+
+        $this->assertFalse($plan->fresh()->is_active);
+        $this->assertDatabaseHas('maintenance_pm_plans', ['id' => $plan->id]);
+    }
+
+    public function test_execution_is_saved_and_resubmission_updates_same_row(): void
+    {
+        $plan = $this->makePlan($this->makeMachine());
+
+        $payload = [
+            'maintenance_pm_plan_id' => $plan->id,
+            'scheduled_date' => '2026-12-15',
+            'execution_date' => '2026-12-15',
+            'status' => 'selesai',
+            'executor_name' => 'Teknisi A',
+            'actual_hours' => 1.5,
+        ];
+
+        $this->actingAs($this->admin)
+            ->post(route('preventive-maintenance.executions.store'), $payload)
+            ->assertRedirect();
+
+        $this->assertDatabaseCount('maintenance_pm_executions', 1);
+
+        $execution = MaintenancePmExecution::firstOrFail();
+        $this->assertSame('PZ6', $execution->line_code);
+        $this->assertSame('selesai', $execution->status);
+        $this->assertTrue($execution->isCompleted());
+
+        $this->actingAs($this->admin)
+            ->post(route('preventive-maintenance.executions.store'), array_merge($payload, [
+                'status' => 'tidak_dilakukan',
+            ]))
+            ->assertRedirect();
+
+        $this->assertDatabaseCount('maintenance_pm_executions', 1);
+        $this->assertSame('tidak_dilakukan', $execution->fresh()->status);
+        $this->assertFalse($execution->fresh()->isCompleted());
+    }
+
+    public function test_execution_rejects_invalid_status(): void
+    {
+        $plan = $this->makePlan($this->makeMachine());
+
+        $this->actingAs($this->admin)
+            ->post(route('preventive-maintenance.executions.store'), [
+                'maintenance_pm_plan_id' => $plan->id,
+                'scheduled_date' => '2026-12-15',
+                'status' => 'asal-asalan',
+            ])
+            ->assertSessionHasErrors('status');
+
+        $this->assertDatabaseCount('maintenance_pm_executions', 0);
+    }
+
+    public function test_scheduled_dates_skip_sundays_and_respect_pm_start_date(): void
+    {
+        config([
+            'epindo.pm_start_date' => '2026-12-15',
+            'epindo.national_holidays' => [],
+        ]);
+
+        $plan = $this->makePlan($this->makeMachine());
+
+        $dates = $plan->scheduledDates('2026-12-01', '2026-12-31');
+
+        $this->assertNotEmpty($dates);
+        $this->assertSame('2026-12-15', $dates[0]);
+
+        foreach ($dates as $date) {
+            $this->assertGreaterThanOrEqual('2026-12-15', $date);
+            $this->assertNotSame('0', date('w', strtotime($date)), "{$date} jatuh pada hari Minggu.");
+        }
+    }
+
+    public function test_schedule_is_active_strictly_for_2027_and_populates_all_twelve_months(): void
+    {
+        $this->makePlan($this->makeMachine());
+
+        /** @var \App\Services\PreventiveMaintenanceService $service */
+        $service = app(\App\Services\PreventiveMaintenanceService::class);
+
+        $this->assertSame('2027-01-01', $service->pmStartDate()->format('Y-m-d'));
+        $this->assertSame('2027-12-31', $service->pmEndDate()->format('Y-m-d'));
+
+        // Di luar periode 2027 tidak ada jadwal.
+        $this->assertSame(0, $service->summary(null, 2026, 12)['scheduled_total']);
+        $this->assertSame(0, $service->summary(null, 2028, 1)['scheduled_total']);
+
+        // Januari & Desember 2027 aktif dan melewati libur nasional (1 Jan & 25 Des 2027).
+        $jan2027 = $service->summary(null, 2027, 1);
+        $dec2027 = $service->summary(null, 2027, 12);
+
+        $this->assertGreaterThan(0, $jan2027['scheduled_total']);
+        $this->assertGreaterThan(0, $dec2027['scheduled_total']);
+
+        $janDates = array_column($jan2027['rows'], 'scheduled_date_iso');
+        $decDates = array_column($dec2027['rows'], 'scheduled_date_iso');
+        $this->assertNotContains('2027-01-01', $janDates);
+        $this->assertNotContains('2027-12-25', $decDates);
+
+        // Master Schedule 2027 terisi penuh untuk 12 bulan (Jan–Des).
+        $master = $service->masterSchedule(2027);
+        $this->assertCount(1, $master['rows']);
+        for ($m = 1; $m <= 12; $m++) {
+            $this->assertGreaterThan(0, $master['rows'][0]['months'][$m]['scheduled'], "Bulan {$m}/2027 harus terjadwal.");
+        }
+    }
+
+    public function test_privileged_role_can_reschedule_pm_day_and_staff_cannot(): void
+    {
+        $plan = $this->makePlan($this->makeMachine());
+
+        /** @var \App\Services\PreventiveMaintenanceService $service */
+        $service = app(\App\Services\PreventiveMaintenanceService::class);
+        $janDates = array_column($service->summary(null, 2027, 1)['rows'], 'scheduled_date_iso');
+        $origDate = $janDates[0];
+        $targetDate = '2027-01-12'; // Selasa, bukan libur nasional
+
+        $staff = User::create([
+            'name' => 'Staf PM',
+            'email' => 'staf.pm@test.local',
+            'password' => 'password',
+            'role' => Role::Staff,
+            'is_active' => true,
+        ]);
+
+        // Staf ditolak.
+        $this->actingAs($staff)
+            ->post(route('preventive-maintenance.plans.reschedule', $plan), [
+                'from_date' => $origDate,
+                'to_date' => $targetDate,
+            ])
+            ->assertForbidden();
+
+        // Hari Minggu ditolak (2027-01-10 adalah Minggu).
+        $this->actingAs($this->admin)
+            ->post(route('preventive-maintenance.plans.reschedule', $plan), [
+                'from_date' => $origDate,
+                'to_date' => '2027-01-10',
+            ])
+            ->assertSessionHasErrors('to_date');
+
+        // Super Admin berhasil memindahkan hari.
+        $this->actingAs($this->admin)
+            ->post(route('preventive-maintenance.plans.reschedule', $plan), [
+                'from_date' => $origDate,
+                'to_date' => $targetDate,
+                'reason' => 'Penyesuaian jadwal produksi',
+            ])
+            ->assertRedirect();
+
+        $updatedJanDates = array_column($service->summary(null, 2027, 1)['rows'], 'scheduled_date_iso');
+        $this->assertNotContains($origDate, $updatedJanDates);
+        $this->assertContains($targetDate, $updatedJanDates);
     }
 }

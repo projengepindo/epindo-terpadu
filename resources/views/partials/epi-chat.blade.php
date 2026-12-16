@@ -1,9 +1,22 @@
 @php
+    $epiUserName = trim((string) (auth()->user()?->name ?? 'Bapak/Ibu'));
+    $epiFirstName = $epiUserName !== '' ? explode(' ', $epiUserName)[0] : 'Bapak/Ibu';
+    $epiHour = (int) now('Asia/Jakarta')->format('G');
+    $epiSalam = match (true) {
+        $epiHour >= 4 && $epiHour < 11 => 'Selamat pagi',
+        $epiHour >= 11 && $epiHour < 15 => 'Selamat siang',
+        $epiHour >= 15 && $epiHour < 18 => 'Selamat sore',
+        default => 'Selamat malam',
+    };
+    $epiWelcomeSpeech = "{$epiSalam} {$epiFirstName}! Saya Epi, asisten cerdas dan ramah di P T Elektroplating Superindo. Senang sekali bisa menemani {$epiFirstName} hari ini. Ada yang bisa Epi bantu?";
     $epiChatConfig = [
         'askUrl' => route('api.v1.epindo.epi-chat.ask'),
         'ttsUrl' => route('api.v1.epindo.epi-chat.tts'),
+        'feedbackUrl' => route('api.v1.epindo.epi-chat.feedback'),
         'csrf' => csrf_token(),
-        'userName' => auth()->user()?->name ?? 'User',
+        'userName' => $epiUserName,
+        'firstName' => $epiFirstName,
+        'welcomeSpeech' => $epiWelcomeSpeech,
     ];
 @endphp
 
@@ -46,9 +59,9 @@
                 <div class="min-w-0">
                     <div class="flex items-center gap-1.5">
                         <span class="font-extrabold text-sm tracking-wide">EPI chat</span>
-                        <span class="px-1.5 py-0.5 rounded bg-white/20 text-[9px] font-bold">ID Perempuan</span>
+                        <span class="px-1.5 py-0.5 rounded bg-white/20 text-[9px] font-bold">Perempuan · 25 Th</span>
                     </div>
-                    <div id="epi-context-label" class="text-[10px] text-blue-100 truncate">Asisten Cerdas ERP, OEE, QCPC, PM &amp; KPI EPINDO</div>
+                    <div id="epi-context-label" class="text-[10px] text-blue-100 truncate">Asisten Cerdas, Ramah &amp; Supel — EPINDO</div>
                 </div>
             </div>
 
@@ -107,9 +120,15 @@
                 <div class="w-7 h-7 rounded-full bg-[#4e73df] text-white text-[10px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">EPI</div>
                 <div class="max-w-[88%] bg-white border border-[#e3e6f0] rounded-2xl rounded-tl-sm px-3.5 py-2.5 shadow-2xs space-y-2">
                     <p class="text-xs text-slate-700 leading-relaxed">
-                        Halo <b>{{ explode(' ', auth()->user()?->name ?? 'Bapak/Ibu')[0] }}</b>! Saya <b>EPI</b>, asisten suara perempuan PT. Elektroplating Superindo.
-                        Silakan ketik atau tekan tombol <b>Mikrofon 🎤</b> (bisa di Laptop maupun HP) untuk menanyakan jadwal Preventive Maintenance, KPI sistem/OPAC, OEE, kedatangan material customer, kepatuhan QCPC, jig, manpower, atau SPP.
+                        {{ $epiSalam }}, <b>{{ $epiFirstName }}</b>! 😊 Saya <b>EPI</b>, asisten perempuan (25 th) yang cerdas, ramah, dan siap menemani aktivitas <b>{{ $epiFirstName }}</b> di PT. Elektroplating Superindo.
+                        Silakan ketik atau tekan tombol <b>Mikrofon 🎤</b> untuk menanyakan OEE, Preventive Maintenance, KPI/OPAC, incoming material, kepatuhan QCPC, jig, manpower, atau SPP ya!
                     </p>
+                    <div class="flex items-center justify-end">
+                        <button type="button" onclick="window.speakEpiText(window.__epiWelcomeSpeech)"
+                            class="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold transition">
+                            🔊 Dengar Sapaan EPI
+                        </button>
+                    </div>
                     <div class="flex flex-wrap gap-1.5 pt-1">
                         <button type="button" onclick="askEpiQuick('Bagaimana OEE semua line bulan ini?')" class="px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-[#4e73df] border border-blue-200 text-[10.5px] font-bold transition">OEE semua line?</button>
                         <button type="button" onclick="askEpiQuick('Jadwal Preventive Maintenance tanggal 15 Desember?')" class="px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10.5px] font-bold transition">Jadwal PM 15 Des?</button>
@@ -161,7 +180,9 @@
 <script>
 (function () {
     const cfg = {{ \Illuminate\Support\Js::from($epiChatConfig) }};
+    window.__epiWelcomeSpeech = cfg.welcomeSpeech || '';
     let autoSpeak = true;
+    let hasGreetedOnOpen = false;
     let recognition = null;
     let isListening = false;
     let isBusy = false;
@@ -285,13 +306,19 @@
     window.stopEpiSpeaking = function () {
         speakToken++;
         try { ttsAbort?.abort(); } catch (_e) {}
+        ttsAbort = null;
         if ('speechSynthesis' in window) {
-            window.speechSynthesis.cancel();
+            try { window.speechSynthesis.cancel(); } catch (_e) {}
         }
         const player = document.getElementById('epi-audio-player');
         if (player) {
-            player.pause();
-            player.currentTime = 0;
+            // Lepas seluruh handler sebelum menghentikan audio agar onerror tidak memicu suara ganda
+            player.onplay = null;
+            player.onended = null;
+            player.onerror = null;
+            try { player.pause(); } catch (_e) {}
+            player.removeAttribute('src');
+            try { player.load(); } catch (_e) {}
         }
         if (currentAudioUrl) {
             URL.revokeObjectURL(currentAudioUrl);
@@ -300,27 +327,51 @@
         setSpeakingUi(false);
     };
 
-    function speakWithBrowserFemale(text) {
+    function normalizeEnglishForBrowserTts(text) {
+        const rules = [
+            [/\bchromating\b/gi, 'kromeiting'], [/\bchromate\b/gi, 'kromeit'],
+            [/\byellow\b/gi, 'yelou'], [/\bblack\b/gi, 'blek'], [/\bblue\b/gi, 'blu'], [/\bclear\b/gi, 'klir'],
+            [/\bsealing\b/gi, 'siling'], [/\bsealer\b/gi, 'siler'],
+            [/\bpassivation\b/gi, 'pasiveisyen'], [/\bbrightener\b/gi, 'braitener'],
+            [/\bdegreasing\b/gi, 'digrising'], [/\bpickling\b/gi, 'pikling'], [/\bplating\b/gi, 'pleting'],
+            [/\brack\b/gi, 'rek'], [/\bbarrel\b/gi, 'berel'], [/\bchrome\b/gi, 'krom'], [/\bzinc\b/gi, 'zing'], [/\bnickel\b/gi, 'nikel'],
+            [/\bpreventive\b/gi, 'priventif'], [/\bcorrective\b/gi, 'korektif'], [/\bmaintenance\b/gi, 'meintenens'],
+            [/\bcheck\s*sheet\b/gi, 'cek sit'], [/\bschedule\b/gi, 'skejul'], [/\bdowntime\b/gi, 'daun taim'],
+            [/\bfinish\s+good\b/gi, 'finis gud'], [/\bincoming\b/gi, 'inkaming'], [/\bquality\b/gi, 'kwaliti'],
+        ];
+        let out = String(text || '');
+        for (const [rx, rep] of rules) out = out.replace(rx, rep);
+        return out;
+    }
+
+    function speakWithBrowserFemale(text, token) {
+        if (token !== undefined && token !== speakToken) return;
         if (!('speechSynthesis' in window)) {
             setSpeakingUi(false);
             return;
         }
+        // Pastikan audio server benar-benar berhenti agar tidak pernah bertumpuk (double voice)
+        const player = document.getElementById('epi-audio-player');
+        if (player) {
+            player.onplay = null;
+            player.onended = null;
+            player.onerror = null;
+            try { player.pause(); } catch (_e) {}
+        }
         const voice = pickIndonesianFemaleVoice();
         if (!voice) {
-            // Tidak ada suara Indonesia — tampilkan panduan pasang suara
             showVoiceInstallGuide();
-            // Fallback: pakai suara default dengan bahasa id-ID
         }
         window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
+        const utter = new SpeechSynthesisUtterance(normalizeEnglishForBrowserTts(text));
         utter.lang = 'id-ID';
         if (voice) utter.voice = voice;
         utter.rate = 1.0;
-        utter.pitch = 1.06; // Warm natural Indonesian female intonation
+        utter.pitch = 1.02;
         utter.volume = 1.0;
-        utter.onstart = () => setSpeakingUi(true);
-        utter.onend = () => setSpeakingUi(false);
-        utter.onerror = () => setSpeakingUi(false);
+        utter.onstart = () => { if (token === undefined || token === speakToken) setSpeakingUi(true); };
+        utter.onend = () => { if (token === undefined || token === speakToken) setSpeakingUi(false); };
+        utter.onerror = () => { if (token === undefined || token === speakToken) setSpeakingUi(false); };
         window.speechSynthesis.speak(utter);
     }
 
@@ -336,23 +387,54 @@
             body: JSON.stringify({ text }),
             signal: ttsAbort?.signal,
         });
+        if (token !== speakToken) return;
         if (!resp.ok || !(resp.headers.get('content-type') || '').includes('audio')) {
-            throw new Error('Server TTS fallback');
+            throw new Error('Server TTS unavailable');
         }
         const blob = await resp.blob();
         if (token !== speakToken) return; // sudah disela / dibatalkan
+
+        // Pastikan speechSynthesis browser mati total sebelum memutar MP3 server
+        if ('speechSynthesis' in window) {
+            try { window.speechSynthesis.cancel(); } catch (_e) {}
+        }
+
         const player = document.getElementById('epi-audio-player');
         if (!player) throw new Error('Audio element missing');
-        if (currentAudioUrl) URL.revokeObjectURL(currentAudioUrl);
+
+        player.onplay = null;
+        player.onended = null;
+        player.onerror = null;
+        try { player.pause(); } catch (_e) {}
+
+        if (currentAudioUrl) {
+            URL.revokeObjectURL(currentAudioUrl);
+            currentAudioUrl = null;
+        }
         currentAudioUrl = URL.createObjectURL(blob);
         player.src = currentAudioUrl;
-        player.onplay = () => setSpeakingUi(true);
-        player.onended = () => setSpeakingUi(false);
-        player.onerror = () => {
-            setSpeakingUi(false);
-            speakWithBrowserFemale(text);
-        };
-        await player.play();
+
+        await new Promise((resolve, reject) => {
+            player.onplay = () => {
+                if (token === speakToken) setSpeakingUi(true);
+            };
+            player.onended = () => {
+                if (token === speakToken) setSpeakingUi(false);
+                resolve();
+            };
+            player.onerror = () => {
+                if (token === speakToken) {
+                    setSpeakingUi(false);
+                    reject(new Error('Audio playback failed'));
+                } else {
+                    resolve();
+                }
+            };
+            const playPromise = player.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+                playPromise.catch((err) => reject(err));
+            }
+        });
     }
 
     window.speakEpiText = async function (text) {
@@ -365,18 +447,19 @@
         const mode = document.getElementById('epi-voice-mode')?.value || 'server';
 
         if (mode === 'browser') {
-            speakWithBrowserFemale(text);
+            speakWithBrowserFemale(text, token);
             return;
         }
 
-        // Auto & Server mode: prioritasi suara Indonesia native dari Edge TTS (server)
-        // Fallback ke browser speechSynthesis jika server gagal.
+        // Mode Server / Auto: putar suara neural id-ID-GadisNeural dari server.
+        // Fallback ke browser hanya terjadi 1 kali jika server benar-benar gagal & token masih aktif.
         try {
             setSpeakingUi(true);
             await speakWithServerFemale(text, token);
-        } catch (_err) {
+        } catch (err) {
             if (token !== speakToken) return;
-            speakWithBrowserFemale(text);
+            if (err && err.name === 'AbortError') return;
+            speakWithBrowserFemale(text, token);
         }
     };
 
@@ -406,8 +489,13 @@
         if (shouldOpen) {
             updateContextBanner();
             document.getElementById('epi-chat-input')?.focus();
+            if (autoSpeak && !hasGreetedOnOpen && cfg.welcomeSpeech) {
+                hasGreetedOnOpen = true;
+                window.speakEpiText(cfg.welcomeSpeech);
+            }
         } else {
             window.stopEpiMic(false);
+            window.stopEpiSpeaking();
         }
     };
 
@@ -469,7 +557,12 @@
                 <div class="text-xs text-slate-700 leading-relaxed">${renderMiniMarkdown(data.reply || '')}</div>
                 ${highlightsHtml}
                 <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-100">
-                    <div class="flex flex-wrap gap-1">${apisHtml}</div>
+                    <div class="flex flex-wrap items-center gap-1">${apisHtml}
+                        ${data.interaction_id ? `
+                            <button type="button" data-vote="1" class="epi-fb-btn px-1.5 py-0.5 rounded bg-slate-50 hover:bg-emerald-50 text-slate-500 hover:text-emerald-700 border border-slate-200 text-[10px]" title="Jawaban membantu">👍</button>
+                            <button type="button" data-vote="-1" class="epi-fb-btn px-1.5 py-0.5 rounded bg-slate-50 hover:bg-amber-50 text-slate-500 hover:text-amber-700 border border-slate-200 text-[10px]" title="Koreksi / Ajari EPI">👎 Ajari</button>
+                        ` : ''}
+                    </div>
                     <button type="button" class="epi-replay-btn px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold transition">
                         🔊 Dengar Suara EPI
                     </button>
@@ -479,6 +572,23 @@
         `;
 
         div.querySelector('.epi-replay-btn')?.addEventListener('click', () => window.speakEpiText(data.speech_text || data.reply));
+        div.querySelectorAll('.epi-fb-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const vote = Number(btn.dataset.vote);
+                let correction = null;
+                if (vote < 0) {
+                    correction = prompt('Ajari EPI jawaban atau info yang benar (opsional):');
+                    if (correction === null) return;
+                }
+                await fetch(cfg.feedbackUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': cfg.csrf, 'X-Requested-With': 'XMLHttpRequest' },
+                    body: JSON.stringify({ interaction_id: data.interaction_id, vote, correction }),
+                }).catch(() => {});
+                btn.textContent = vote > 0 ? '👍 Tercatat' : '✓ Dipelajari';
+                btn.disabled = true;
+            });
+        });
         div.querySelectorAll('.epi-suggest-btn').forEach(btn => {
             btn.addEventListener('click', () => window.askEpiQuick(btn.dataset.epiSuggest));
         });
@@ -501,7 +611,7 @@
 
         const ctx = typeof window.getEpindoActiveContext === 'function'
             ? window.getEpindoActiveContext()
-            : { year: 2026, month: 11, line: 'ALL', date_from: '', date_to: '' };
+            : { year: {{ (int) now('Asia/Jakarta')->year }}, month: {{ (int) now('Asia/Jakarta')->month }}, line: 'ALL', date_from: '', date_to: '' };
 
         try {
             const resp = await fetch(cfg.askUrl, {

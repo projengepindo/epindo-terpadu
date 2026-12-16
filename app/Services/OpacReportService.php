@@ -16,6 +16,8 @@ use App\Models\OpacSuggestion;
 use App\Models\PartReturn;
 use App\Models\SuratJalan;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * Membangun matriks Laporan OPAC berdasarkan Target KPI masing-masing bagian
@@ -79,6 +81,14 @@ class OpacReportService
                 $p = $currPeriods->get($m);
                 $tVal = $p ? $tByP->get($p->id)?->target_value : null;
                 $targetNum = $tVal !== null ? (float) $tVal : ($kpi->default_target !== null ? (float) $kpi->default_target : null);
+
+                // Untuk Internal Reject Rate dalam dm² (PRD-03 atau {LINE}-03), fallback ke target NG internal OPAC (dm²) jika target masih skala % lama
+                if (preg_match('/^(PRD|PZ6|PZIR|PN1|PBR|PHC|PEN)-03$/', strtoupper($kpi->code)) === 1) {
+                    $ngTargetDm2 = $erpIndex['ngHeaderTargetsDm2'][$m] ?? null;
+                    if ($ngTargetDm2 !== null && ($targetNum === null || $targetNum <= 100)) {
+                        $targetNum = $ngTargetDm2;
+                    }
+                }
 
                 // Prioritas: data ERP dulu, baru manual sebagai fallback
                 $erpVal = $this->resolveErpMonthValue($kpi, $m, $erpIndex);
@@ -178,8 +188,26 @@ class OpacReportService
 
         $ngByLineMonth = [];
         $prodByLineMonth = [];
+        $ngHeaderTargetsDm2 = [];
+        $ngHeaderActualsDm2 = [];
         if ($plan) {
-            foreach (OpacItem::where('opac_plan_id', $plan->id)->whereIn('section_code', ['ng_internal', 'productivity'])->whereNotNull('production_line')->get() as $item) {
+            foreach (OpacItem::where('opac_plan_id', $plan->id)->whereIn('section_code', ['ng_internal', 'productivity'])->get() as $item) {
+                if ($item->section_code === 'ng_internal' && $item->is_header_row) {
+                    foreach (($item->monthly_targets ?? []) as $mKey => $val) {
+                        if ($val !== null) {
+                            $ngHeaderTargetsDm2[(int) $mKey] = round((float) $val * 1000, 0);
+                        }
+                    }
+                    foreach (($item->monthly_actuals ?? []) as $mKey => $val) {
+                        if ($val !== null) {
+                            $ngHeaderActualsDm2[(int) $mKey] = round((float) $val * 1000, 0);
+                        }
+                    }
+                    continue;
+                }
+                if (! $item->production_line) {
+                    continue;
+                }
                 $ln = strtoupper((string) $item->production_line);
                 if ($item->section_code === 'ng_internal') {
                     $ngByLineMonth[$ln] = $item->monthly_actuals ?? [];
@@ -189,12 +217,82 @@ class OpacReportService
             }
         }
 
+        // Ambil data live NG Internal (dm²) dan Customer Claim (item_laporan_qc) dari project_epindo
+        $customerClaimByMonth = [];
+        if (config('epindo_master.enabled', false) && ! empty(config('database.connections.epindo_master.username'))) {
+            try {
+                $master = DB::connection('epindo_master');
+                $master->getPdo();
+
+                // Total NG Internal aktual (dm²) & NG Rate (%) per line dari seluruh tabel inspeksi per line
+                $liveNgByMonth = [];
+                $liveNgDm2ByLineMonth = [];
+                $liveNgPctByLineMonth = [];
+                foreach (config('epindo.lines', []) as $lnCode => $lineCfg) {
+                    $tbl = $lineCfg['tables']['inspeksi'] ?? null;
+                    if (! $tbl) {
+                        continue;
+                    }
+                    $lnKey = strtoupper((string) $lnCode);
+                    try {
+                        $rows = $master->table($tbl)
+                            ->selectRaw('MONTH(created_at) AS bulan, SUM(COALESCE(dm_ng, 0)) AS dm_ng, SUM(COALESCE(dm_ok, 0)) AS dm_ok')
+                            ->whereYear('created_at', $year)
+                            ->groupBy('bulan')
+                            ->get();
+                        foreach ($rows as $r) {
+                            $m = (int) $r->bulan;
+                            if ($m >= 1 && $m <= 12) {
+                                $dmNg = (float) ($r->dm_ng ?? 0);
+                                $dmOk = (float) ($r->dm_ok ?? 0);
+                                $liveNgByMonth[$m] = ($liveNgByMonth[$m] ?? 0.0) + $dmNg;
+                                $liveNgDm2ByLineMonth[$lnKey][$m] = round($dmNg, 0);
+                                $totDm = $dmOk + $dmNg;
+                                if ($totDm > 0) {
+                                    $liveNgPctByLineMonth[$lnKey][$m] = round(($dmNg / $totDm) * 100, 2);
+                                }
+                            }
+                        }
+                    } catch (Throwable) {
+                        // Lewati tabel line yang tidak tersedia
+                    }
+                }
+                foreach ($liveNgByMonth as $m => $dmNg) {
+                    $ngHeaderActualsDm2[$m] = round($dmNg, 0);
+                }
+
+                // Customer Claim bulanan dari item_laporan_qc (akumulasi akhir bulan per bulan)
+                $claimRows = $master->table('item_laporan_qc as i')
+                    ->join('laporan_qc as l', 'l.id', '=', 'i.id_laporan')
+                    ->selectRaw('MONTH(l.tgl_selesai) AS bulan')
+                    ->selectRaw("SUBSTRING_INDEX(GROUP_CONCAT(i.akumulasi_claim_dm ORDER BY l.tgl_selesai DESC, i.id DESC), ',', 1) AS claim_dm")
+                    ->selectRaw("SUBSTRING_INDEX(GROUP_CONCAT(i.akumulasi_delivery_dm ORDER BY l.tgl_selesai DESC, i.id DESC), ',', 1) AS delivery_dm")
+                    ->selectRaw("SUBSTRING_INDEX(GROUP_CONCAT(i.akumulasi_ppm ORDER BY l.tgl_selesai DESC, i.id DESC), ',', 1) AS claim_ppm")
+                    ->whereYear('l.tgl_selesai', $year)
+                    ->groupBy('bulan')
+                    ->get();
+
+                foreach ($claimRows as $cr) {
+                    $m = (int) $cr->bulan;
+                    if ($m >= 1 && $m <= 12) {
+                        $customerClaimByMonth[$m] = [
+                            'claim_dm' => round((float) $cr->claim_dm, 2),
+                            'delivery_dm' => round((float) $cr->delivery_dm, 2),
+                            'claim_ppm' => round((float) $cr->claim_ppm, 2),
+                        ];
+                    }
+                }
+            } catch (Throwable) {
+                // Fallback ke data lokal bila koneksi epindo_master tidak tersedia
+            }
+        }
+
         $fiveS = OpacFiveSAudit::when($plan, fn ($q) => $q->where('opac_plan_id', $plan->id))->get()->groupBy('month');
         $safety = OpacSafetyRecord::when($plan, fn ($q) => $q->where('opac_plan_id', $plan->id))->get()->groupBy('month');
         $suggestions = OpacSuggestion::when($plan, fn ($q) => $q->where('opac_plan_id', $plan->id))->get()->groupBy('month');
         $costDowns = OpacCostDown::when($plan, fn ($q) => $q->where('opac_plan_id', $plan->id))->get()->groupBy('month');
 
-        // ERP Return Part (Rework Rate) per bulan
+        // Fallback lokal Return Part per bulan
         $returnsByMonth = PartReturn::whereYear('return_date', $year)
             ->get()
             ->groupBy(fn ($r) => (int) date('n', strtotime((string) $r->return_date)));
@@ -202,7 +300,10 @@ class OpacReportService
             ->get()
             ->groupBy(fn ($s) => (int) date('n', strtotime((string) $s->date)));
 
-        return compact('metrics', 'ngByLineMonth', 'prodByLineMonth', 'fiveS', 'safety', 'suggestions', 'costDowns', 'returnsByMonth', 'sjByMonth');
+        $liveNgDm2ByLineMonth ??= [];
+        $liveNgPctByLineMonth ??= [];
+
+        return compact('metrics', 'ngByLineMonth', 'prodByLineMonth', 'ngHeaderTargetsDm2', 'ngHeaderActualsDm2', 'liveNgDm2ByLineMonth', 'liveNgPctByLineMonth', 'customerClaimByMonth', 'fiveS', 'safety', 'suggestions', 'costDowns', 'returnsByMonth', 'sjByMonth');
     }
 
     private function resolveErpMonthValue(Kpi $kpi, int $month, array $idx): ?float
@@ -225,6 +326,12 @@ class OpacReportService
                 return $ov !== null ? round((float) $ov, 0) : null;
             }
             if (str_starts_with($code, 'NG-')) {
+                $livePct = $idx['liveNgPctByLineMonth'][$lineCode][$month] ?? null;
+                if ($livePct !== null) {
+                    return strtolower((string) $kpi->unit) === 'ppm'
+                        ? round($livePct * 10000, 0)
+                        : $livePct;
+                }
                 $ov = $idx['ngByLineMonth'][$lineCode][(string) $month] ?? null;
                 if ($ov === null) {
                     return null;
@@ -233,6 +340,48 @@ class OpacReportService
                 return strtolower((string) $kpi->unit) === 'ppm'
                     ? round((float) $ov * 10000, 0)
                     : (float) $ov;
+            }
+            // KPI per-line hasil turunan Produksi ({LINE}-01 s/d {LINE}-10)
+            if (preg_match('/^(PZ6|PZIR|PN1|PBR|PHC|PEN)-(0[1-9]|10)$/', $code, $lm) === 1) {
+                $suffix = $lm[2];
+
+                return match ($suffix) {
+                    '01' => $lineMetric ? (function () use ($lineMetric, $idx, $lineCode, $month) {
+                        $jk = max(1.0, (float) $lineMetric->jam_kerja_hours);
+                        $avail = max(0.0, min(100.0, (($jk - (float) $lineMetric->mtc_downtime_hours) / $jk) * 100.0));
+                        $perf = $lineMetric->forecast_dmh > 0
+                            ? min(100.0, ((float) $lineMetric->realisasi_dmh / (float) $lineMetric->forecast_dmh) * 100.0)
+                            : 85.0;
+                        $ng = (float) ($idx['liveNgPctByLineMonth'][$lineCode][$month] ?? $idx['ngByLineMonth'][$lineCode][(string) $month] ?? 1.0);
+                        $qual = max(0.0, 100.0 - $ng);
+
+                        return round(($avail / 100) * ($perf / 100) * ($qual / 100) * 100, 1);
+                    })() : null,
+                    '02' => $lineMetric && $lineMetric->jam_kerja_hours > 0
+                        ? round(max(0.0, min(100.0, (((float) $lineMetric->jam_kerja_hours - (float) $lineMetric->mtc_downtime_hours) / (float) $lineMetric->jam_kerja_hours) * 100.0)), 1)
+                        : null,
+                    '03' => $idx['liveNgDm2ByLineMonth'][$lineCode][$month] ?? null,
+                    '04' => isset($idx['customerClaimByMonth'][$month])
+                        ? round((float) $idx['customerClaimByMonth'][$month]['claim_ppm'], 2)
+                        : null,
+                    '05' => $lineMetric?->qcpc_overall_pct !== null ? round((float) $lineMetric->qcpc_overall_pct, 1) : null,
+                    '06' => $lineMetric && (float) $lineMetric->qcpc_chem_pct > 0
+                        ? round(((float) ($kpi->default_target ?: 0.85)) * (100.0 / max(50.0, (float) $lineMetric->qcpc_chem_pct)), 2)
+                        : null,
+                    '07' => $lineMetric && (float) $lineMetric->forecast_dmh > 0
+                        ? round(((float) $lineMetric->realisasi_dmh / (float) $lineMetric->forecast_dmh) * 100, 1)
+                        : null,
+                    '08' => ($rows5s = ($idx['fiveS']->get($month) ?? collect())->where('line', $lineCode))->isNotEmpty()
+                        ? round((float) $rows5s->avg('score'), 1)
+                        : null,
+                    '09' => ($idx['safety']->get($month) ?? collect())->isNotEmpty()
+                        ? round((float) $idx['safety']->get($month)->avg('compliance_pct'), 1)
+                        : null,
+                    '10' => ($rowsQcc = ($idx['suggestions']->get($month) ?? collect())->where('line', $lineCode))->isNotEmpty()
+                        ? (float) $rowsQcc->count()
+                        : null,
+                    default => null,
+                };
             }
             if (str_starts_with($code, 'QCPC-')) {
                 return $lineMetric?->qcpc_overall_pct !== null ? round((float) $lineMetric->qcpc_overall_pct, 2) : null;
@@ -269,7 +418,25 @@ class OpacReportService
 
                 return ($a / 100) * ($p / 100) * 0.98 * 100;
             }), 1) : null,
-            'PRD-04' => (function () use ($idx, $month) {
+            'PRD-03' => isset($idx['ngHeaderActualsDm2'][$month])
+                ? round((float) $idx['ngHeaderActualsDm2'][$month], 0)
+                : null,
+            'PRD-04' => (function () use ($idx, $month, $kpi) {
+                $claim = $idx['customerClaimByMonth'][$month] ?? null;
+                if ($claim !== null) {
+                    $unit = strtolower(trim((string) $kpi->unit));
+                    if (str_contains($unit, 'dm')) {
+                        return round((float) $claim['claim_dm'], 2);
+                    }
+                    if ($unit === '%') {
+                        return $claim['delivery_dm'] > 0
+                            ? round(($claim['claim_dm'] / $claim['delivery_dm']) * 100, 2)
+                            : null;
+                    }
+
+                    return round((float) $claim['claim_ppm'], 2);
+                }
+
                 $retDm2 = (float) ($idx['returnsByMonth']->get($month) ?? collect())->sum('quantity_dm2');
                 $sjDm2 = (float) ($idx['sjByMonth']->get($month) ?? collect())->sum('quantity_dm2');
 

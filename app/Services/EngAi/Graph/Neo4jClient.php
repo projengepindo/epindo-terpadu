@@ -2,6 +2,7 @@
 
 namespace App\Services\EngAi\Graph;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 use Throwable;
@@ -54,15 +55,18 @@ class Neo4jClient
 
     public function isAvailable(): bool
     {
-        try {
-            $response = Http::timeout(5)
-                ->withBasicAuth($this->username, $this->password)
-                ->get($this->baseUrl.'/db/'.$this->database.'/tx');
+        return Cache::remember('eng_ai:neo4j:available', 120, function (): bool {
+            try {
+                $response = Http::connectTimeout(1)
+                    ->timeout(2)
+                    ->withBasicAuth($this->username, $this->password)
+                    ->get($this->baseUrl.'/db/'.$this->database.'/tx');
 
-            return $response->successful();
-        } catch (Throwable) {
-            return false;
-        }
+                return $response->successful();
+            } catch (Throwable) {
+                return false;
+            }
+        });
     }
 
     /**

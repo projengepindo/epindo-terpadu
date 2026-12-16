@@ -154,9 +154,9 @@
             <div class="text-[10px] text-slate-400 mt-0.5">Stop Line &amp; Repair</div>
         </div>
         <div class="epindo-card border-l-4 border-l-[#f6c23e] p-3.5 transition hover:-translate-y-0.5 hover:shadow-md">
-            <div class="text-[10px] font-bold uppercase text-amber-600">Total Downtime</div>
+            <div class="text-[10px] font-bold uppercase text-amber-600">Total Downtime (Stop)</div>
             <div class="text-xl font-extrabold font-mono text-slate-700 mt-1">{{ number_format($mpSummary['total_downtime_hours'], 2) }} Jam</div>
-            <div class="text-[10px] text-slate-400 mt-0.5">Akumulasi waktu perbaikan</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">Hanya status Stop · Repair: {{ number_format($mpSummary['total_repair_hours'] ?? 0, 2) }} Jam</div>
         </div>
         <div class="epindo-card border-l-4 border-l-[#1cc88a] p-3.5 transition hover:-translate-y-0.5 hover:shadow-md">
             <div class="text-[10px] font-bold uppercase text-[#1cc88a]">Rata-rata MTBF</div>
@@ -413,7 +413,8 @@ document.addEventListener('DOMContentLoaded', () => {
                                 const m = worstMachines[idx];
                                 if (!m) return [];
                                 return [
-                                    `Downtime: ${Number(m.total_repair_hours).toLocaleString('id-ID')} Jam`,
+                                    `Downtime (Stop): ${Number(m.total_downtime_hours).toLocaleString('id-ID')} Jam`,
+                                    `Repair (Non-Stop): ${Number(m.total_repair_hours).toLocaleString('id-ID')} Jam`,
                                     `Availability: ${m.availability_pct}%`
                                 ];
                             }

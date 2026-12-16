@@ -15,6 +15,8 @@ class DatabaseSeeder extends Seeder
             ErpMetricMappingSeeder::class,
             // Data demo ERP: SPP/ISO 9001, OPAC, loading shift, user ERP.
             ErpDemoSeeder::class,
+            // Master mesin & rencana Preventive Maintenance 6 line produksi.
+            PreventiveMaintenanceSeeder::class,
             // Periode KPI + realisasi demo (diperbarui oleh erp:sync).
             DemoDataSeeder::class,
             // Form operator Incoming s.d. Invoice (data dummy).

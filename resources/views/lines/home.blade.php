@@ -2551,42 +2551,36 @@
                 </div>
 
             @elseif($mod === 'checksheet')
-                <div class="bg-white rounded-xl border border-[#e3e6f0] p-4 space-y-4">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <h2 class="text-sm font-extrabold text-[#4e73df]">Monitoring Check Sheet (Temperature, pH &amp; Ampere) — Line {{ $prof['display'] }}</h2>
-                        <a href="{{ route('line.home', ['line' => $prof['slug'], 'month' => $ws['month'], 'year' => $ws['year'], 'module' => 'upload-checksheet']) }}" class="px-3 py-1.5 btn-epindo-green rounded-lg text-xs font-bold">+ Input / Upload Check Sheet</a>
-                    </div>
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                        <div class="p-3 rounded-lg bg-[#f8f9fc] border border-[#e3e6f0]"><div class="text-[10px] text-slate-500 font-bold">Kepatuhan pH</div><div class="text-xl font-extrabold font-mono">{{ number_format((float) ($apis['qcpc_parameters']['ph_pct'] ?? 0), 1) }}%</div><div class="text-[10px] text-rose-600">{{ $apis['qcpc_parameters']['ph_oos'] ?? 0 }} OOS</div></div>
-                        <div class="p-3 rounded-lg bg-[#f8f9fc] border border-[#e3e6f0]"><div class="text-[10px] text-slate-500 font-bold">Kepatuhan Temperature</div><div class="text-xl font-extrabold font-mono">{{ number_format((float) ($apis['qcpc_parameters']['temp_pct'] ?? 0), 1) }}%</div><div class="text-[10px] text-rose-600">{{ $apis['qcpc_parameters']['temp_oos'] ?? 0 }} OOS</div></div>
-                        <div class="p-3 rounded-lg bg-[#f8f9fc] border border-[#e3e6f0]"><div class="text-[10px] text-slate-500 font-bold">Kepatuhan Ampere</div><div class="text-xl font-extrabold font-mono">{{ number_format((float) ($apis['qcpc_parameters']['amp_pct'] ?? 0), 1) }}%</div><div class="text-[10px] text-rose-600">{{ $apis['qcpc_parameters']['amp_oos'] ?? 0 }} OOS</div></div>
-                        <div class="p-3 rounded-lg bg-blue-50 border border-blue-200"><div class="text-[10px] text-[#4e73df] font-bold">Total Kepatuhan QCPC</div><div class="text-xl font-extrabold font-mono text-[#4e73df]">{{ number_format((float) ($apis['qcpc_parameters']['overall_qcpc_pct'] ?? 0), 1) }}%</div></div>
-                    </div>
+                <div class="space-y-4">
+                    @include('lines._checksheet_live')
 
-                    <div class="space-y-2">
-                        <h3 class="text-xs font-bold text-slate-700">Riwayat Input Check Sheet Terbaru ({{ $ws['checksheet_entries']->count() }} entri)</h3>
+                    <div class="bg-white rounded-xl border border-[#e3e6f0] p-4 space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <h3 class="text-xs font-bold text-slate-700">Riwayat Input Check Sheet Lokal ({{ $ws['checksheet_entries']->count() }} entri)</h3>
+                            <a href="{{ route('line.home', ['line' => $prof['slug'], 'month' => $ws['month'], 'year' => $ws['year'], 'module' => 'upload-checksheet']) }}" class="text-xs font-bold text-[#4e73df] hover:underline">+ Input / Upload Check Sheet</a>
+                        </div>
                         <div class="overflow-x-auto">
-                            <table class="w-full text-left border-collapse text-xs border border-[#e3e6f0]">
-                                <thead><tr class="bg-[#f8f9fc] text-slate-600 font-bold border-b border-[#e3e6f0]"><th class="py-2 px-2.5">Tanggal / Shift</th><th class="py-2 px-2.5">Kategori</th><th class="py-2 px-2.5">Proses &amp; Parameter</th><th class="py-2 px-2.5">Standar</th><th class="py-2 px-2.5">Aktual</th><th class="py-2 px-2.5">Status</th><th class="py-2 px-2.5">PIC</th></tr></thead>
-                                <tbody class="divide-y divide-[#e3e6f0]">
-                                    @forelse($ws['checksheet_entries'] as $ce)
-                                        <tr>
-                                            <td class="py-1.5 px-2.5 font-mono">{{ $ce->check_date->format('d-m-Y') }} ({{ $ce->shift }})</td>
-                                            <td class="py-1.5 px-2.5 font-bold">{{ $ce->category }}</td>
-                                            <td class="py-1.5 px-2.5"><b>{{ $ce->parameter_name }}</b> — {{ $ce->process_name }}</td>
-                                            <td class="py-1.5 px-2.5 font-mono">{{ $ce->std_min ?? '-' }} – {{ $ce->std_max ?? '-' }} {{ $ce->unit }}</td>
-                                            <td class="py-1.5 px-2.5 font-mono font-bold">{{ $ce->actual_value }} {{ $ce->unit }}</td>
-                                            <td class="py-1.5 px-2.5"><span class="px-2 py-0.5 rounded text-[10px] font-bold {{ $ce->status === 'OK' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800' }}">{{ $ce->status }}</span></td>
-                                            <td class="py-1.5 px-2.5">{{ $ce->inspector_name }}</td>
-                                        </tr>
-                                    @empty
-                                        <tr><td colspan="7" class="py-4 text-center text-slate-400">Belum ada input Check Sheet baru di bulan ini. Klik "+ Input / Upload Check Sheet" di atas untuk menambahkan.</td></tr>
-                                    @endforelse
-                                </tbody>
-                            </table>
+                                <table class="w-full text-left border-collapse text-xs border border-[#e3e6f0]">
+                                    <thead><tr class="bg-[#f8f9fc] text-slate-600 font-bold border-b border-[#e3e6f0]"><th class="py-2 px-2.5">Tanggal / Shift</th><th class="py-2 px-2.5">Kategori</th><th class="py-2 px-2.5">Proses &amp; Parameter</th><th class="py-2 px-2.5">Standar</th><th class="py-2 px-2.5">Aktual</th><th class="py-2 px-2.5">Status</th><th class="py-2 px-2.5">PIC</th></tr></thead>
+                                    <tbody class="divide-y divide-[#e3e6f0]">
+                                        @forelse($ws['checksheet_entries'] as $ce)
+                                            <tr>
+                                                <td class="py-1.5 px-2.5 font-mono">{{ $ce->check_date->format('d-m-Y') }} ({{ $ce->shift }})</td>
+                                                <td class="py-1.5 px-2.5 font-bold">{{ $ce->category }}</td>
+                                                <td class="py-1.5 px-2.5"><b>{{ $ce->parameter_name }}</b> — {{ $ce->process_name }}</td>
+                                                <td class="py-1.5 px-2.5 font-mono">{{ $ce->std_min ?? '-' }} – {{ $ce->std_max ?? '-' }} {{ $ce->unit }}</td>
+                                                <td class="py-1.5 px-2.5 font-mono font-bold">{{ $ce->actual_value }} {{ $ce->unit }}</td>
+                                                <td class="py-1.5 px-2.5"><span class="px-2 py-0.5 rounded text-[10px] font-bold {{ $ce->status === 'OK' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800' }}">{{ $ce->status }}</span></td>
+                                                <td class="py-1.5 px-2.5">{{ $ce->inspector_name }}</td>
+                                            </tr>
+                                        @empty
+                                            <tr><td colspan="7" class="py-4 text-center text-slate-400">Belum ada input Check Sheet baru di bulan ini. Klik "+ Input / Upload Check Sheet" di atas untuk menambahkan.</td></tr>
+                                        @endforelse
+                                    </tbody>
+                                </table>
+                            </div>
                         </div>
                     </div>
-                </div>
 
             @elseif($mod === 'persentase')
                 <div class="bg-white rounded-xl border border-[#e3e6f0] p-4 space-y-4">

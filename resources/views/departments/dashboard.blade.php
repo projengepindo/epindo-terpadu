@@ -66,6 +66,10 @@
         </div>
     </div>
 
+    @if(!empty($gaDashboard))
+        @include('departments._ga-hse-dashboard', ['gaDashboard' => $gaDashboard])
+    @endif
+
     {{-- Tabel KPI Departemen --}}
     <div class="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">

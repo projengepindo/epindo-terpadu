@@ -8,6 +8,7 @@ use App\Models\Division;
 use App\Models\Kpi;
 use App\Models\ProductionLine;
 use App\Services\AuditLogger;
+use App\Services\KpiExcelImportService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -104,6 +105,47 @@ class KpiController extends Controller
 
         return redirect()->route('kpis.index', ['department' => $departmentId])
             ->with('status', 'KPI berhasil dihapus.');
+    }
+
+    public function downloadImportTemplate(Request $request, KpiExcelImportService $importer)
+    {
+        return $importer->downloadTemplate($request->filled('department') ? $request->integer('department') : null);
+    }
+
+    public function importExcel(Request $request, KpiExcelImportService $importer)
+    {
+        $request->validate([
+            'file' => ['required', 'file', 'mimes:xlsx,xls', 'max:5120'],
+            'dry_run' => ['nullable', 'boolean'],
+        ], [
+            'file.required' => 'Pilih file Excel (.xlsx / .xls) terlebih dahulu.',
+            'file.mimes' => 'Format file harus Excel (.xlsx atau .xls).',
+        ]);
+
+        $dryRun = $request->boolean('dry_run');
+        $report = $importer->import($request->file('file'), $dryRun);
+
+        if (! $report['ok']) {
+            return back()
+                ->with('kpi_import_errors', $report['errors'])
+                ->withErrors(['file' => 'Pemeriksaan format/data gagal. Tidak ada data yang dimasukkan ke database.']);
+        }
+
+        if (! $dryRun) {
+            AuditLogger::log(
+                'import',
+                null,
+                sprintf('Import Excel KPI: %d baru, %d diperbarui (total %d baris).', $report['created'], $report['updated'], $report['total_rows'])
+            );
+        }
+
+        $msg = $dryRun
+            ? sprintf('Validasi format & data LOLOS (%d baris): %d KPI baru, %d KPI akan diperbarui. Belum disimpan ke database.', $report['total_rows'], $report['created'], $report['updated'])
+            : sprintf('Import Excel KPI berhasil (%d baris): %d KPI baru ditambahkan, %d KPI diperbarui.', $report['total_rows'], $report['created'], $report['updated']);
+
+        return redirect()->route('kpis.index', $request->only(['division', 'department', 'q']))
+            ->with('status', $msg)
+            ->with('kpi_import_warnings', $report['warnings']);
     }
 
     private function validated(Request $request, ?Kpi $kpi = null): array

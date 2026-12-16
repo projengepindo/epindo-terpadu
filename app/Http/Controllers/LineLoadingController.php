@@ -210,13 +210,13 @@ class LineLoadingController extends Controller
 
                 if ($curTarget > 0 && $act < $curTarget) {
                     $dayOrders = $monthOrdersByDay->get($d) ?? collect();
-                    $downHours = round((float) $dayOrders->sum('downtime_hours'), 2);
+                    $downHours = round((float) $dayOrders->sum(fn ($o) => $o->effectiveOeeDowntimeHours()), 2);
                     $notesText = $dayShifts->pluck('catatan_loading')->filter()->implode('; ');
                     $causes = [];
                     $suggestions = [];
 
                     if ($downHours > 0) {
-                        $topOrd = $dayOrders->sortByDesc('downtime_hours')->first();
+                        $topOrd = $dayOrders->sortByDesc(fn ($o) => $o->effectiveOeeDowntimeHours())->first();
                         $causes[] = "Downtime mesin {$downHours} jam ({$topOrd?->nama_alat}: {$topOrd?->detail})";
                         $suggestions[] = 'Lakukan preventive check mesin & percepat respon perbaikan SPP agar jam jalan efektif terjaga.';
                     }
@@ -259,11 +259,23 @@ class LineLoadingController extends Controller
             ];
         }
 
+        $uninspectedParts = $uninspected
+            ? $this->fetchUninspectedLoadingParts($lineCode, $year, $month, $search)
+            : collect();
+
+        $uninspectedChart = $uninspected
+            ? $this->fetchUninspectedChartSeries($lineCode, $year, $month, $search)
+            : ['months' => [], 'daily' => [], 'days_over_target' => 0];
+
         return view('lines.loading-shifts', [
             'profile' => $profile,
             'allLines' => LineWorkspaceService::LINE_PROFILES,
             'modules' => LineWorkspaceService::SIDEBAR_MODULES,
             'shifts' => $shifts,
+            'uninspectedParts' => $uninspectedParts,
+            'uninspected12Months' => $uninspectedChart['months'],
+            'uninspectedDaily' => $uninspectedChart['daily'],
+            'uninspectedDaysOverTarget' => $uninspectedChart['days_over_target'],
             'year' => $year,
             'month' => $month,
             'uninspected' => $uninspected,
@@ -273,6 +285,281 @@ class LineLoadingController extends Controller
             'prodDaily' => $prodDaily,
             'missedDays' => $missedDays,
         ]);
+    }
+
+    /**
+     * Ambil daftar part yang sudah di-loading namun belum diinspeksi dari `project_epindo`
+     * untuk seluruh 6 line produksi (cepat via whereBetween + chunked whereIn).
+     */
+    private function fetchUninspectedLoadingParts(string $lineCode, int $year, int $month, string $search = ''): \Illuminate\Support\Collection
+    {
+        $map = [
+            'PZ6' => ['loading_pz6', 'inspeksi_pz6', true, null],
+            'PZIR' => ['loading_pzir', 'inspeksi_pzir', false, null],
+            'PBR' => ['loading_barrel', 'inspeksi_barrel', true, 'item_baking_barrel'],
+            'PN1' => ['loading_nikel', 'inspeksi_nikel', true, null],
+            'PHC' => ['loading_phc', 'inspeksi_phc', true, 'item_baking_phc'],
+            'PEN' => ['loading_pen', 'inspeksi_pen', true, 'item_baking_pen'],
+        ];
+        if (! isset($map[$lineCode])) {
+            return collect();
+        }
+
+        [$lt, $it, $hasHanger, $itemBakingTbl] = $map[$lineCode];
+        $start = Carbon::create($year, $month, 1)->format('Y-m-d');
+        $end = Carbon::create($year, $month, 1)->endOfMonth()->format('Y-m-d');
+
+        try {
+            $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
+            $hangerSel = $hasHanger ? 'l.id_hanger' : \Illuminate\Support\Facades\DB::raw('NULL as id_hanger');
+
+            $q = $db->table("{$lt} as l")
+                ->leftJoin('mstcustomer as c', 'c.cus_id', '=', 'l.cus_id')
+                ->leftJoin('part_all as p', 'p.part_id', '=', 'l.part_id')
+                ->whereNull('l.deleted_at')
+                ->whereBetween('l.tgl_input_loading', [$start, $end])
+                ->select([
+                    'l.id',
+                    'c.cus_code',
+                    'p.partname',
+                    $hangerSel,
+                    'l.tgl_input_loading',
+                    'l.jam_input_loading',
+                    'l.qty',
+                    'l.total_luas_permukaan',
+                    'l.color',
+                ])
+                ->orderByDesc('l.tgl_input_loading')
+                ->orderByDesc('l.jam_input_loading');
+
+            if ($search !== '') {
+                $like = '%'.mb_strtolower($search).'%';
+                $q->where(function ($sub) use ($like) {
+                    $sub->whereRaw('LOWER(COALESCE(c.cus_code, "")) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(p.partname, "")) LIKE ?', [$like]);
+                });
+            }
+
+            $rows = $q->get();
+            if ($rows->isEmpty()) {
+                return collect();
+            }
+
+            $minId = (int) $rows->min('id');
+            $maxId = (int) $rows->max('id');
+            $inspectedIds = $this->collectInspectedLoadingIds($db, $it, $itemBakingTbl, $minId, $maxId);
+
+            return $rows->reject(fn ($r) => isset($inspectedIds[(int) $r->id]))->values();
+        } catch (\Throwable) {
+            return collect();
+        }
+    }
+
+    /**
+     * Kumpulkan set ID `loading_*` yang sudah diinspeksi — mencakup:
+     * 1) Non-baking (langsung via `inspeksi_*.id_input_loading`), dan
+     * 2) Baking (via `item_baking_*.id_loading` -> `inspeksi_*.id_baking` untuk PBR, PHC, PEN).
+     * Memakai single-table scan + hash lookup O(1) agar tidak memicu Block Nested Loop.
+     *
+     * @return array<int, true>
+     */
+    private function collectInspectedLoadingIds(
+        \Illuminate\Database\ConnectionInterface $db,
+        string $inspTable,
+        ?string $itemBakingTable,
+        int $minLoadId,
+        int $maxLoadId
+    ): array {
+        $inspectedIds = [];
+
+        // 1. Non-baking: langsung di tabel inspeksi via id_input_loading
+        foreach ($db->table($inspTable)->whereBetween('id_input_loading', [$minLoadId, $maxLoadId])->pluck('id_input_loading') as $idVal) {
+            if ((int) $idVal > 0) {
+                $inspectedIds[(int) $idVal] = true;
+            }
+        }
+
+        // 2. Baking: loading.id -> item_baking_*.id_loading -> item_baking_*.id_baking -> inspeksi_*.id_baking
+        if ($itemBakingTable !== null) {
+            $bakingItems = $db->table($itemBakingTable)
+                ->whereBetween('id_loading', [$minLoadId, $maxLoadId])
+                ->get(['id_loading', 'id_baking']);
+
+            if ($bakingItems->isNotEmpty()) {
+                $minBakeId = (int) $bakingItems->min('id_baking');
+                $maxBakeId = (int) $bakingItems->max('id_baking');
+
+                $inspectedBakeIds = [];
+                foreach ($db->table($inspTable)->whereBetween('id_baking', [$minBakeId, $maxBakeId])->pluck('id_baking') as $bId) {
+                    if ((int) $bId > 0) {
+                        $inspectedBakeIds[(int) $bId] = true;
+                    }
+                }
+
+                foreach ($bakingItems as $bi) {
+                    if (isset($inspectedBakeIds[(int) $bi->id_baking])) {
+                        $inspectedIds[(int) $bi->id_loading] = true;
+                    }
+                }
+            }
+        }
+
+        return $inspectedIds;
+    }
+
+    /**
+     * Hitung seri grafik 12 bulan terakhir & harian untuk Part Belum Diinspeksi (Target = 0).
+     */
+    private function fetchUninspectedChartSeries(string $lineCode, int $year, int $month, string $search = ''): array
+    {
+        $map = [
+            'PZ6' => ['loading_pz6', 'inspeksi_pz6', null],
+            'PZIR' => ['loading_pzir', 'inspeksi_pzir', null],
+            'PBR' => ['loading_barrel', 'inspeksi_barrel', 'item_baking_barrel'],
+            'PN1' => ['loading_nikel', 'inspeksi_nikel', null],
+            'PHC' => ['loading_phc', 'inspeksi_phc', 'item_baking_phc'],
+            'PEN' => ['loading_pen', 'inspeksi_pen', 'item_baking_pen'],
+        ];
+
+        $endMonth = Carbon::create($year, $month, 1);
+        $start12 = $endMonth->copy()->subMonths(11)->startOfMonth()->format('Y-m-d');
+        $end12 = $endMonth->copy()->endOfMonth()->format('Y-m-d');
+        $currentYm = $endMonth->format('Y-m');
+        $daysInMonth = $endMonth->daysInMonth;
+
+        $monthlyAgg = [];
+        $dailyAgg = [];
+        $queriedMaster = false;
+
+        if (isset($map[$lineCode]) && (bool) env('EPINDO_MASTER_ENABLED', true) && ! empty(config('database.connections.epindo_master.database'))) {
+            [$lt, $it, $itemBakingTbl] = $map[$lineCode];
+            try {
+                $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
+                $q = $db->table("{$lt} as l")
+                    ->whereNull('l.deleted_at')
+                    ->whereBetween('l.tgl_input_loading', [$start12, $end12]);
+
+                if ($search !== '') {
+                    $like = '%'.mb_strtolower($search).'%';
+                    $q->leftJoin('mstcustomer as c', 'c.cus_id', '=', 'l.cus_id')
+                        ->leftJoin('part_all as p', 'p.part_id', '=', 'l.part_id')
+                        ->where(function ($sub) use ($like) {
+                            $sub->whereRaw('LOWER(COALESCE(c.cus_code, "")) LIKE ?', [$like])
+                                ->orWhereRaw('LOWER(COALESCE(p.partname, "")) LIKE ?', [$like]);
+                        });
+                }
+
+                // Hindari LEFT JOIN langsung ke tabel inspeksi (id_input_loading tidak terindeks
+                // sehingga memicu Block Nested Loop O(N*M)). Pakai 2 single-table scan + hash lookup O(1).
+                $loadRows = $q->select(['l.id', 'l.tgl_input_loading', 'l.qty', 'l.total_luas_permukaan'])->get();
+
+                if ($loadRows->isNotEmpty()) {
+                    $minId = (int) $loadRows->min('id');
+                    $maxId = (int) $loadRows->max('id');
+                    $inspectedIds = $this->collectInspectedLoadingIds($db, $it, $itemBakingTbl, $minId, $maxId);
+
+                    foreach ($loadRows as $row) {
+                        if (isset($inspectedIds[(int) $row->id])) {
+                            continue;
+                        }
+                        $dateStr = (string) $row->tgl_input_loading;
+                        $ym = substr($dateStr, 0, 7);
+                        $d = (int) substr($dateStr, 8, 2);
+                        $qty = (float) ($row->qty ?? 0);
+                        $dm = (float) ($row->total_luas_permukaan ?? 0);
+
+                        if (! isset($monthlyAgg[$ym])) {
+                            $monthlyAgg[$ym] = ['count' => 0, 'qty' => 0.0, 'dm' => 0.0];
+                        }
+                        $monthlyAgg[$ym]['count'] += 1;
+                        $monthlyAgg[$ym]['qty'] += $qty;
+                        $monthlyAgg[$ym]['dm'] += $dm;
+
+                        if ($ym === $currentYm) {
+                            if (! isset($dailyAgg[$d])) {
+                                $dailyAgg[$d] = ['count' => 0, 'qty' => 0.0, 'dm' => 0.0];
+                            }
+                            $dailyAgg[$d]['count'] += 1;
+                            $dailyAgg[$d]['qty'] += $qty;
+                            $dailyAgg[$d]['dm'] += $dm;
+                        }
+                    }
+
+                    foreach ($monthlyAgg as $k => $v) {
+                        $monthlyAgg[$k]['qty'] = round($v['qty'], 0);
+                        $monthlyAgg[$k]['dm'] = round($v['dm'], 1);
+                    }
+                    foreach ($dailyAgg as $k => $v) {
+                        $dailyAgg[$k]['qty'] = round($v['qty'], 0);
+                        $dailyAgg[$k]['dm'] = round($v['dm'], 1);
+                    }
+                }
+                $queriedMaster = true;
+            } catch (\Throwable) {
+                $queriedMaster = false;
+            }
+        }
+
+        if (! $queriedMaster) {
+            $localShifts = LoadingShift::where('line', $lineCode)
+                ->whereBetween('shift_date', [$start12, $end12])
+                ->get()
+                ->filter(fn (LoadingShift $s) => $s->isUninspected());
+
+            foreach ($localShifts as $s) {
+                $ym = $s->shift_date->format('Y-m');
+                $d = (int) $s->shift_date->day;
+                if (! isset($monthlyAgg[$ym])) {
+                    $monthlyAgg[$ym] = ['count' => 0, 'qty' => 0.0, 'dm' => 0.0];
+                }
+                $monthlyAgg[$ym]['count'] += 1;
+                $monthlyAgg[$ym]['dm'] += (float) $s->hasil_loading_dm;
+
+                if ($ym === $currentYm) {
+                    if (! isset($dailyAgg[$d])) {
+                        $dailyAgg[$d] = ['count' => 0, 'qty' => 0.0, 'dm' => 0.0];
+                    }
+                    $dailyAgg[$d]['count'] += 1;
+                    $dailyAgg[$d]['dm'] += (float) $s->hasil_loading_dm;
+                }
+            }
+        }
+
+        $months = [];
+        for ($i = 11; $i >= 0; $i--) {
+            $dt = $endMonth->copy()->subMonths($i);
+            $ym = $dt->format('Y-m');
+            $agg = $monthlyAgg[$ym] ?? ['count' => 0, 'qty' => 0.0, 'dm' => 0.0];
+            $months[] = [
+                'label' => $dt->translatedFormat('M y'),
+                'target' => 0,
+                'count' => (int) $agg['count'],
+                'qty' => (int) round($agg['qty']),
+                'dm' => round($agg['dm'], 1),
+            ];
+        }
+
+        $daily = [];
+        $daysOverTarget = 0;
+        for ($d = 1; $d <= $daysInMonth; $d++) {
+            $agg = $dailyAgg[$d] ?? ['count' => 0, 'qty' => 0.0, 'dm' => 0.0];
+            if ($agg['count'] > 0) {
+                $daysOverTarget++;
+            }
+            $daily[] = [
+                'day' => str_pad((string) $d, 2, '0', STR_PAD_LEFT),
+                'target' => 0,
+                'count' => (int) $agg['count'],
+                'qty' => (int) round($agg['qty']),
+                'dm' => round($agg['dm'], 1),
+            ];
+        }
+
+        return [
+            'months' => $months,
+            'daily' => $daily,
+            'days_over_target' => $daysOverTarget,
+        ];
     }
 
     /**

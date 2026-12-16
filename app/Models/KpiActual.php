@@ -12,8 +12,8 @@ class KpiActual extends Model
     use HasFactory;
 
     protected $fillable = [
-        'kpi_id', 'kpi_period_id', 'actual_value', 'note', 'source', 'status',
-        'submitted_by', 'submitted_at', 'reviewed_by', 'reviewed_at', 'review_note',
+        'kpi_id', 'kpi_period_id', 'actual_value', 'note', 'evidence_path', 'evidence_name',
+        'source', 'status', 'submitted_by', 'submitted_at', 'reviewed_by', 'reviewed_at', 'review_note',
     ];
 
     protected $casts = [
@@ -46,6 +46,16 @@ class KpiActual extends Model
     public function isEditable(): bool
     {
         return $this->status->isEditable();
+    }
+
+    public function hasEvidence(): bool
+    {
+        return ! empty($this->evidence_path);
+    }
+
+    public function isEvidencePdf(): bool
+    {
+        return $this->hasEvidence() && str_ends_with(strtolower((string) $this->evidence_path), '.pdf');
     }
 
     /**

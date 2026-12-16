@@ -1,0 +1,1 @@
+$add = $needle . PHP_EOL . '        ' . $q . 'driver' . $q . ' = . $q . 'ENG_AI_RETRIEVAL_DRIVER' . $q . ', ' . $q . 'auto' . $q . '),'; 

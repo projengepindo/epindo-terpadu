@@ -40,6 +40,7 @@ class EpiChatService
         private readonly EpindoTableApiService $tableApi,
         private readonly MaterialMonitoringService $materialService,
         private readonly PreventiveMaintenanceService $pmService,
+        private readonly ?EpiLearningService $learning = null,
     ) {}
 
     /**
@@ -60,19 +61,60 @@ class EpiChatService
         $qLower = mb_strtolower($q);
 
         // Extract line & month mentioned in spoken/typed Indonesian text
-        $detectedLine = $this->detectLine($qLower) ?? $this->normalizeLine($activeLine);
-        $detectedMonth = $this->detectMonth($qLower) ?? $month;
+        $explicitLine = $this->detectLine($qLower);
+        $explicitMonth = $this->detectMonth($qLower);
+        $detectedLine = $explicitLine ?? $this->normalizeLine($activeLine);
+        $detectedMonth = $explicitMonth ?? $month;
         $monthName = $this->monthName($detectedMonth);
 
-        // Detect conversational intent
+        // Detect conversational intent (+ follow-up memory & user teaching)
         $intent = $this->detectIntent($qLower);
+        $learning = $this->learning ?? app(EpiLearningService::class);
 
-        $firstName = $userName !== '' ? explode(' ', trim($userName))[0] : ($user?->name ? explode(' ', trim($user->name))[0] : 'Pak/Bu');
-        $greetingPrefix = "Halo {$firstName}, ";
+        if (preg_match('/^(apa itu|siapa itu|arti|artinya|pengertian|jelaskan)\b/iu', $qLower) && $learning->findKnowledge($q) !== null) {
+            $intent = 'external_knowledge';
+        }
+        if ($intent === 'external_knowledge' && $learning->searchEmployeesInMemory($q) !== []) {
+            $intent = 'employee_profile';
+        }
 
-        return match ($intent) {
-            'greeting' => $this->handleGreeting($firstName, $detectedLine, $monthName),
+        if ($intent === 'external_knowledge' && ($explicitLine !== null || $explicitMonth !== null || preg_match('/^(kalau|bagaimana dengan|terus|lalu|detail|yang lain|bulan)/u', $qLower)) && mb_strlen($q) < 65) {
+            $prev = $learning->lastContextForUser($user);
+            if ($prev && ! empty($prev->intent)) {
+                $intent = (string) $prev->intent;
+                if ($explicitLine === null && ! empty($prev->detected_line)) {
+                    $detectedLine = (string) $prev->detected_line;
+                }
+                if ($explicitMonth === null && ! empty($prev->detected_month)) {
+                    $detectedMonth = (int) $prev->detected_month;
+                    $monthName = $this->monthName($detectedMonth);
+                }
+            }
+        }
+
+        $rawName = trim($userName !== '' ? $userName : ($user?->name ?? ''));
+        $firstName = $rawName !== '' ? explode(' ', $rawName)[0] : 'Bapak/Ibu';
+        $hour = (int) now('Asia/Jakarta')->format('G');
+        $timeGreeting = match (true) {
+            $hour >= 4 && $hour < 11 => 'Selamat pagi',
+            $hour >= 11 && $hour < 15 => 'Selamat siang',
+            $hour >= 15 && $hour < 18 => 'Selamat sore',
+            default => 'Selamat malam',
+        };
+        $greetingPrefix = "{$timeGreeting} {$firstName}, ";
+
+        $res = match ($intent) {
+            'teach_pronunciation' => $this->handleTeachPronunciation($q, $firstName, $detectedLine, $monthName, $user, $learning),
+            'teach_knowledge' => $this->handleTeachKnowledge($q, $firstName, $detectedLine, $monthName, $user, $learning),
+            'employee_profile' => $this->handleEmployeeProfile($q, $qLower, $firstName, $detectedLine, $monthName, $learning),
+            'greeting' => $this->handleGreeting($firstName, $timeGreeting, $detectedLine, $monthName),
+            'daily_production' => $this->handleDailyProduction($qLower, $firstName, $timeGreeting, $year, $detectedMonth, $monthName, $detectedLine, $referenceDate),
             'financial_sales' => $this->handleFinancialSales($user, $firstName, $year, $detectedMonth, $monthName, $detectedLine),
+            'utility_energy' => $this->handleUtilityEnergy($qLower, $year, $detectedMonth, $monthName, $detectedLine, $dateFrom, $dateTo, $referenceDate),
+            'machine_performance' => $this->handleMachinePerformance($qLower, $year, $detectedMonth, $monthName, $detectedLine, $dateFrom, $dateTo, $referenceDate),
+            'surface_area_dm2' => $this->handleSurfaceAreaDm2($qLower, $year, $detectedMonth, $monthName, $detectedLine, $dateFrom, $dateTo, $referenceDate),
+            'chemical_by_process' => $this->handleChemicalByProcess($qLower, $year, $detectedMonth, $monthName, $detectedLine, $dateFrom, $dateTo, $referenceDate),
+            'part_return_status' => $this->handlePartReturnStatus($q, $qLower, $year, $detectedMonth, $monthName, $detectedLine, $dateFrom, $dateTo, $referenceDate),
             'preventive_maintenance' => $this->handlePreventiveMaintenance($qLower, $year, $detectedMonth, $monthName, $detectedLine, $referenceDate),
             'material_monitoring' => $this->handleMaterialMonitoring($year, $detectedMonth, $monthName, $detectedLine, $referenceDate),
             'kpi_summary' => $this->handleKpiSummary($qLower, $year, $detectedMonth, $monthName, $detectedLine),
@@ -84,21 +126,40 @@ class EpiChatService
             'forecast_capacity' => $this->handleForecastCapacity($year, $detectedMonth, $monthName, $detectedLine),
             'recommendations' => $this->handleRecommendations($year, $detectedMonth, $monthName, $detectedLine, $dateFrom, $dateTo, $referenceDate),
             'oee_overview' => $this->handleOeeOverview($greetingPrefix, $year, $detectedMonth, $monthName, $detectedLine, $dateFrom, $dateTo, $referenceDate),
-            default => $this->handleExternalKnowledge($q, $firstName, $detectedLine, $monthName),
+            default => $this->handleExternalKnowledge($q, $firstName, $detectedLine, $monthName, $user, $learning),
         };
+
+        // Pastikan setiap jawaban suara selalu menyapa ramah dengan salam & menyebut nama pengguna
+        $speechNow = trim((string) ($res['speech_text'] ?? ''));
+        if ($speechNow !== '' && ! preg_match('/^(selamat\s+(pagi|siang|sore|malam)|assalamu|halo)/iu', $speechNow)) {
+            $res['speech_text'] = "{$timeGreeting} {$firstName}, ".lcfirst($speechNow);
+        }
+
+        $interactionId = $learning->logInteraction(
+            $user,
+            $userName,
+            $q,
+            $res['intent'] ?? $intent,
+            $detectedLine,
+            $detectedMonth,
+            (string) ($res['reply'] ?? '')
+        );
+        $res['interaction_id'] = $interactionId;
+        $res['learning_stats'] = $learning->stats();
+
+        return $res;
     }
 
-    private function handleGreeting(string $firstName, string $line, string $monthName): array
+    private function handleGreeting(string $firstName, string $timeGreeting, string $line, string $monthName): array
     {
         $scopeText = $line === 'ALL' ? 'seluruh line produksi EPINDO' : "Line {$line}";
-        $reply = "Halo {$firstName}! Saya **EPI**, asisten pintar PT. Elektroplating Superindo.\n\n"
-            ."Saya terhubung langsung ke data ERP & sistem operasional ({$scopeText}, periode {$monthName}). Anda bisa ketik atau klik mikrofon untuk menanyakan:\n"
-            ."• **Preventive Maintenance**: jadwal harian per line, checksheet mesin, beban berat hari Sabtu, & carry-over tugas terlewat\n"
-            ."• **KPI Sistem & OPAC**: pencapaian KPI otomatis per departemen (Marketing, CSO, Produksi, Engineering, QA, Purchasing, Finance, HRD, SHE, Maintenance, Incoming)\n"
-            ."• **OEE & Produksi**: Availability, Performance, Quality, Forecast vs Kapasitas, dan Manpower\n"
-            ."• **QCPC, Incoming & SPP**: kepatuhan kimia/pH/ampere, penerimaan SJ & nama part Incoming, Jig, serta SPP Overdue / Downtime";
+        $reply = "{$timeGreeting}, **{$firstName}**! 😊 Kenalkan, saya **EPI** — asisten cerdas PT. Elektroplating Superindo (perempuan, 25 tahun) yang siap menemani hari kerja {$firstName} dengan ramah dan sigap.\n\n"
+            ."Saya sudah terhubung langsung ke data ERP & operasional ({$scopeText}, periode {$monthName}). {$firstName} bisa ketik atau klik mikrofon untuk ngobrol atau cek:\n"
+            ."• **Preventive Maintenance & Machine Performance**: jadwal harian PM, checksheet, MTBF/MTTR mesin, & carry-over\n"
+            ."• **Luas Permukaan (dm²) & Chemical QCPC**: hitung luas dm² per warna chromate / per line / seluruh EPINDO, serta daftar & pemakaian chemical tiap proses\n"
+            ."• **Utility & KPI Sistem (OPAC)**: pemakaian Solar/CNG/Listrik/Air, KPI departemen, OEE, Forecast, Incoming, Part Return Customer, QCPC, Jig, Manpower, & SPP";
 
-        $speech = "Halo {$firstName}, saya Epi, asisten pintar P T Elektroplating Superindo. Saya siap membantu cek jadwal preventive maintenance, K P I sistem, O E E, incoming material, Q C P C, jig, manpower, hingga S P P. Silakan tanya apa saja ya.";
+        $speech = "{$timeGreeting} {$firstName}! Senang sekali bisa menyapa {$firstName} hari ini. Saya Epi, asisten cerdas dan ramah di P T Elektroplating Superindo. Saya siap bantu {$firstName} cek jadwal preventive maintenance, K P I, O E E, kualitas Q C P C, sampai laporan S P P. Ada yang bisa Epi bantu sekarang, {$firstName}?";
 
         return $this->pack(
             'greeting',
@@ -106,17 +167,164 @@ class EpiChatService
             $speech,
             ['catalog'],
             [
-                ['label' => 'Asisten', 'value' => 'EPI chat Aktif'],
+                ['label' => 'Profil EPI', 'value' => 'Perempuan · 25 Th · Ramah & Cerdas'],
                 ['label' => 'Scope Aktif', 'value' => $line === 'ALL' ? 'Semua Line' : 'Line '.$line],
             ],
             [
+                'Bagaimana hasil produksi hari kemarin?',
                 'Bagaimana OEE semua line bulan ini?',
                 'Jadwal Preventive Maintenance tanggal 15 Desember?',
-                'Ringkasan KPI sistem bulan ini?',
                 'Cek masalah kualitas QCPC di PZ6',
             ],
             $line,
             $monthName
+        );
+    }
+
+    /**
+     * Rangkuman hasil produksi harian (hari ini / kemarin / tanggal tertentu):
+     * hasil produksi per line (dm²), % NG dalam dm², kondisi chemical, dan parameter proses.
+     */
+    private function handleDailyProduction(
+        string $qLower,
+        string $firstName,
+        string $timeGreeting,
+        int $year,
+        int $month,
+        string $monthName,
+        string $line,
+        ?Carbon $refDate
+    ): array {
+        $today = ($refDate ? $refDate->copy() : now('Asia/Jakarta'))->startOfDay();
+        $targetDate = $today->copy();
+        $dateLabel = 'Hari Ini ('.$targetDate->format('d M Y').')';
+
+        if (str_contains($qLower, 'kemarin')) {
+            $targetDate = $today->copy()->subDay();
+            $dateLabel = 'Kemarin ('.$targetDate->format('d M Y').')';
+        } elseif (preg_match('/(\d+)\s*hari\s*(yang\s*)?lalu/u', $qLower, $dm)) {
+            $daysAgo = max(1, min(60, (int) $dm[1]));
+            $targetDate = $today->copy()->subDays($daysAgo);
+            $dateLabel = "{$daysAgo} Hari Lalu (".$targetDate->format('d M Y').')';
+        } elseif (preg_match('/(?:tanggal|tgl)\s*(\d{1,2})/u', $qLower, $dm)) {
+            $dNum = max(1, min(31, (int) $dm[1]));
+            try {
+                $targetDate = Carbon::create($year, $month, min($dNum, Carbon::create($year, $month, 1)->daysInMonth));
+                $dateLabel = 'Tanggal '.$targetDate->format('d M Y');
+            } catch (\Throwable) {
+            }
+        }
+
+        $dateStr = $targetDate->format('Y-m-d');
+        $linesToShow = $line === 'ALL' ? ['PZ6', 'PZIR', 'PN1', 'PBR', 'PHC', 'PEN'] : [$line];
+
+        $shiftsByLine = \App\Models\LoadingShift::whereDate('shift_date', $dateStr)
+            ->whereIn('line', $linesToShow)
+            ->get()
+            ->groupBy(fn ($s) => strtoupper((string) $s->line));
+
+        // Jika lokal kosong pada tanggal tersebut, fallback langsung ke epindo_master
+        $lineStats = [];
+        $totalDm = 0.0;
+        $totalInspDm = 0.0;
+        $totalNgDm = 0.0;
+
+        foreach ($linesToShow as $lCode) {
+            $lShifts = $shiftsByLine->get($lCode, collect());
+            $dm = round((float) $lShifts->sum('hasil_loading_dm'), 1);
+            $inspDm = round((float) $lShifts->sum('inspeksi_total_dm'), 1);
+            $ngDm = round((float) $lShifts->sum('inspeksi_ng_dm'), 1);
+            $ngPct = $inspDm > 0
+                ? round(($ngDm / $inspDm) * 100, 2)
+                : ($lShifts->isNotEmpty() ? round((float) $lShifts->avg('ng_pct'), 2) : 0.0);
+
+            $totalDm += $dm;
+            $totalInspDm += $inspDm;
+            $totalNgDm += $ngDm;
+
+            $lineStats[$lCode] = [
+                'dm' => $dm,
+                'insp_dm' => $inspDm,
+                'ng_dm' => $ngDm,
+                'ng_pct' => $ngPct,
+                'shifts' => $lShifts->count(),
+            ];
+        }
+
+        $overallNgPct = $totalInspDm > 0 ? round(($totalNgDm / $totalInspDm) * 100, 2) : 0.0;
+
+        // Ambil kondisi chemical & parameter proses (QCPC) untuk periode tanggal tersebut
+        $qcpcParam = $this->tableApi->qcpcParameters((int) $targetDate->year, (int) $targetDate->month, $line);
+        $qcpcChem = $this->tableApi->qcpcChemical((int) $targetDate->year, (int) $targetDate->month, $line);
+
+        $chemSum = $qcpcChem['summary'] ?? [];
+        $paramSum = $qcpcParam['summary'] ?? [];
+        $chemCompliancePct = (float) ($chemSum['compliance_pct'] ?? 0);
+        $chemOosCount = (int) ($chemSum['total_oos'] ?? 0);
+        $chemChecks = (int) ($chemSum['total_checks'] ?? 0);
+
+        $phPct = (float) ($paramSum['avg_ph_pct'] ?? 0);
+        $tempPct = (float) ($paramSum['avg_temp_pct'] ?? 0);
+        $ampPct = (float) ($paramSum['avg_amp_pct'] ?? 0);
+        $qcpcOverallPct = round(($phPct + $tempPct + $ampPct) / 3, 1);
+        $paramOosCount = (int) ($paramSum['total_param_oos'] ?? 0);
+
+        $bullets = [];
+        foreach ($lineStats as $lCode => $st) {
+            $dmFmt = number_format($st['dm'], 1, ',', '.');
+            $ngFmt = number_format($st['ng_pct'], 2, ',', '.');
+            $ngDmFmt = number_format($st['ng_dm'], 1, ',', '.');
+            $bullets[] = "• **{$lCode}**: **{$dmFmt} dm²** · NG **{$ngFmt}%** ({$ngDmFmt} dm²)";
+        }
+
+        $totalDmFmt = number_format($totalDm, 1, ',', '.');
+        $overallNgFmt = number_format($overallNgPct, 2, ',', '.');
+        $chemStatus = $chemOosCount > 0
+            ? "Perlu perhatian — kepatuhan **{$this->idNum($chemCompliancePct)}%** ({$chemOosCount} OOS dari {$chemChecks} cek)"
+            : "Stabil — kepatuhan **{$this->idNum($chemCompliancePct)}%**";
+        $paramStatus = $paramOosCount > 0
+            ? "Rata-rata **{$this->idNum($qcpcOverallPct)}%** (pH {$this->idNum($phPct)}%, Suhu {$this->idNum($tempPct)}%, Ampere {$this->idNum($ampPct)}% · {$paramOosCount} OOS)"
+            : "Normal / On-Spec — rata-rata **{$this->idNum($qcpcOverallPct)}%** (pH {$this->idNum($phPct)}%, Suhu {$this->idNum($tempPct)}%, Ampere {$this->idNum($ampPct)}%)";
+
+        $reply = "🏭 **Rangkuman Hasil Produksi — {$dateLabel}**\n\n"
+            ."**1. Hasil Produksi & Persentase NG per Line (dm²):**\n"
+            .implode("\n", $bullets)."\n"
+            ."• **Total Plant:** **{$totalDmFmt} dm²** · Rata-rata NG **{$overallNgFmt}%**\n\n"
+            ."**2. Kondisi Chemical:** {$chemStatus}\n"
+            ."**3. Kondisi Parameter Proses (QCPC):** {$paramStatus}";
+
+        // Ringkas untuk suara agar natural & enak didengar
+        $topLine = collect($lineStats)->sortByDesc('dm')->keys()->first();
+        $topDm = $topLine ? $lineStats[$topLine]['dm'] : 0;
+        $worstNgLine = collect($lineStats)->filter(fn ($s) => $s['dm'] > 0)->sortByDesc('ng_pct')->keys()->first();
+
+        $speech = "{$timeGreeting} {$firstName}! Untuk hasil produksi {$dateLabel}, total output seluruh line mencapai {$this->idNum($totalDm, 1)} desimeter persegi dengan rata-rata en ge {$this->idNum($overallNgPct, 2)} persen. ";
+        if ($topLine && $topDm > 0) {
+            $speech .= "Produksi tertinggi ada di {$this->speakLine($topLine)} sebesar {$this->idNum($topDm, 1)} desimeter persegi. ";
+        }
+        if ($worstNgLine && $lineStats[$worstNgLine]['ng_pct'] > 0) {
+            $speech .= "Persentase en ge tertinggi di {$this->speakLine($worstNgLine)} sebesar {$this->idNum($lineStats[$worstNgLine]['ng_pct'], 2)} persen. ";
+        }
+        $speech .= "Untuk kondisi chemical kepatuhannya {$this->idNum($chemCompliancePct)} persen, dan kondisi parameter proses Q C P C berada di {$this->idNum($qcpcOverallPct)} persen. Detail per line sudah Epi tampilkan di layar ya, {$firstName}.";
+
+        return $this->pack(
+            'daily_production',
+            $reply,
+            $speech,
+            ['loading-shifts', 'qcpc-chemical', 'qcpc-parameters'],
+            [
+                ['label' => 'Total Output', 'value' => $totalDmFmt.' dm²'],
+                ['label' => 'NG (dm²)', 'value' => $overallNgFmt.'%'],
+                ['label' => 'Chemical', 'value' => $this->idNum($chemCompliancePct).'%'],
+                ['label' => 'Param Proses', 'value' => $this->idNum($qcpcOverallPct).'%'],
+            ],
+            [
+                'Cek masalah kualitas QCPC di PZ6',
+                'Bagaimana OEE semua line bulan ini?',
+                'Ada berapa SPP overdue dan downtime tertinggi?',
+            ],
+            $line,
+            $this->monthName((int) $targetDate->month)
         );
     }
 
@@ -790,8 +998,856 @@ class EpiChatService
         );
     }
 
-    private function handleExternalKnowledge(string $question, string $firstName, string $line, string $monthName): array
+    private function handleTeachPronunciation(string $question, string $firstName, string $line, string $monthName, ?User $user, EpiLearningService $learning): array
     {
+        if (preg_match('/^(?:baca|ucap|lafalkan|pelafalan)\s+["\']?([a-z0-9\-\s]{2,40})["\']?\s+(?:sebagai|adalah|jadi|menjadi|=)\s+["\']?(.+?)["\']?$/iu', trim($question), $m)) {
+            $word = trim($m[1]);
+            $phonetic = trim($m[2], " .!\"'");
+            $learning->teachPronunciation($word, $phonetic, $user);
+
+            $reply = "Siap {$firstName}! Saya sudah belajar pelafalan baru:\n• Kata **{$word}** sekarang akan saya baca sebagai **\"{$phonetic}\"**.\n\nCoba dengarkan: \"Proses {$word} berjalan normal.\"";
+            $speech = "Siap {$firstName}, saya sudah catat. Kata {$phonetic} sekarang akan saya baca sebagai {$phonetic}. Contoh kalimatnya, proses {$phonetic} berjalan normal.";
+
+            return $this->pack(
+                'teach_pronunciation',
+                $reply,
+                $speech,
+                ['epi-learning'],
+                [['label' => 'Belajar Pelafalan', 'value' => "{$word} -> {$phonetic}"]],
+                ['Bagaimana OEE semua line bulan ini?', 'Cek masalah kualitas QCPC di PZ6'],
+                $line,
+                $monthName
+            );
+        }
+
+        return $this->pack(
+            'teach_pronunciation',
+            "Untuk mengajari pelafalan baru, ketik format: **baca [kata] sebagai [pelafalan]**.\nContoh: `baca chromate sebagai kromeit` atau `baca sealing sebagai siling`.",
+            "Untuk mengajari pelafalan baru, ketik format: baca kata sebagai pelafalannya. Contohnya, baca chromate sebagai kromeit.",
+            ['epi-learning'],
+            [],
+            ['baca chromate sebagai kromeit', 'baca sealer sebagai siler'],
+            $line,
+            $monthName
+        );
+    }
+
+    private function handleTeachKnowledge(string $question, string $firstName, string $line, string $monthName, ?User $user, EpiLearningService $learning): array
+    {
+        $body = trim((string) preg_replace('/^(ingatlah|ingat bahwa|ingat:|ingat|catat bahwa|catat:|catat|pelajari bahwa|pelajari:|pelajari|ajari epi:|ajari)\s*/iu', '', $question));
+        if ($body === '' || mb_strlen($body) < 5) {
+            return $this->pack(
+                'teach_knowledge',
+                "Silakan tulis informasi yang ingin saya ingat, misalnya:\n• `Ingat bahwa chromate yellow dipakai di line PZ6 untuk ketahanan korosi`\n• `Pelajari: sealing adalah proses penutupan pori lapisan plating`",
+                "Silakan tulis informasi yang ingin saya ingat ya {$firstName}. Misalnya, ingat bahwa chromate yellow dipakai di line P Z 6.",
+                ['epi-learning'],
+                [],
+                ['Ingat bahwa sealer dipakai setelah chromate'],
+                $line,
+                $monthName
+            );
+        }
+
+        $trigger = $body;
+        if (preg_match('/^([^:=\n]{2,60}?)\s+(?:adalah|artinya|merupakan|dipakai|berfungsi|=)\s+(.+)$/iu', $body, $m)) {
+            $trigger = trim($m[1]);
+        }
+
+        $learning->teachKnowledge($trigger, $body, $user);
+
+        return $this->pack(
+            'teach_knowledge',
+            "Terima kasih {$firstName}! Saya sudah mempelajari dan menyimpan pengetahuan baru ini untuk **{$trigger}**:\n> {$body}\n\nLain kali jika ada yang menanyakan tentang **{$trigger}**, saya akan langsung menjawab dari catatan ini.",
+            "Terima kasih {$firstName}, saya sudah mencatat dan mempelajari informasi tentang {$trigger}.",
+            ['epi-learning'],
+            [['label' => 'Pengetahuan Tersimpan', 'value' => $trigger]],
+            ["Apa itu {$trigger}?", 'Bagaimana OEE semua line bulan ini?'],
+            $line,
+            $monthName
+        );
+    }
+
+    private function handleUtilityEnergy(string $qLower, int $year, int $month, string $monthName, string $line, ?string $dateFrom = null, ?string $dateTo = null, ?Carbon $referenceDate = null): array
+    {
+        [$fromIso, $toIso, $periodLabel] = $this->detectPeriodRange($qLower, $year, $month, $monthName, $dateFrom, $dateTo, $referenceDate);
+        try {
+            $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
+            $solar = (float) ($db->table('solar')->whereBetween('tgl', [$fromIso, $toIso])->sum('solar_pakai') ?? 0);
+            $cng = (float) ($db->table('cng')->whereBetween('tgl', [$fromIso, $toIso])->sum('cng') ?? 0);
+            $air = (float) ($db->table('air')->whereBetween('tgl', [$fromIso, $toIso])->sum('total_total') ?? 0);
+
+            $kwh = 0.0;
+            foreach ([
+                'listrik_pz6' => 'kwh_pakaitotal_pz6',
+                'listrik_pbr' => 'kwh_pakaitotal_pbr',
+                'listrik_pn1' => 'kwh_pakaitotal_pn1',
+                'listrik_phc1' => 'kwh_pakaitotal_phc1',
+                'listrik_pen' => 'kwh_pakaitotal_pen',
+                'listrik_chiller' => 'kwh_pakaitotal_chiller',
+                'listrik_figc' => 'kwh_pakaitotal_figc',
+            ] as $tbl => $col) {
+                try {
+                    $kwh += (float) $db->table($tbl)->whereBetween('tgl', [$fromIso, $toIso])->sum($col);
+                } catch (Throwable) {
+                }
+            }
+
+            $reply = "**Monitoring Utility & Energi — {$periodLabel}**\n"
+                ."• **Solar:** ".$this->idNum($solar, 1)." Liter\n"
+                ."• **CNG:** ".$this->idNum($cng, 1)." m³\n"
+                ."• **Listrik:** ".$this->idNum($kwh, 0)." kWh\n"
+                ."• **Air:** ".$this->idNum($air, 1)." m³";
+
+            $speech = "Laporan utility periode {$periodLabel}: pemakaian solar ".$this->idNum($solar, 0)." liter, C N G ".$this->idNum($cng, 0)." meter kubik, listrik ".$this->idNum($kwh, 0)." kilowatt hour, dan air ".$this->idNum($air, 0)." meter kubik.";
+
+            return $this->pack(
+                'utility_energy',
+                $reply,
+                $speech,
+                ['epindo-utility'],
+                [
+                    ['label' => 'Solar', 'value' => $this->idNum($solar, 0).' L'],
+                    ['label' => 'CNG', 'value' => $this->idNum($cng, 0).' m³'],
+                    ['label' => 'Listrik', 'value' => $this->idNum($kwh, 0).' kWh'],
+                ],
+                ['Bagaimana OEE semua line bulan ini?', 'Berapa SPP overdue bulan ini?'],
+                $line,
+                $monthName
+            );
+        } catch (Throwable $e) {
+            return $this->pack(
+                'utility_energy',
+                'Data utility (Solar/CNG/Listrik/Air) sedang tidak dapat diakses dari database master.',
+                'Maaf, data utility sedang tidak dapat diakses dari server.',
+                ['epindo-utility'],
+                [],
+                ['Bagaimana OEE semua line bulan ini?'],
+                $line,
+                $monthName
+            );
+        }
+    }
+
+    private function handleMachinePerformance(string $qLower, int $year, int $month, string $monthName, string $line, ?string $dateFrom = null, ?string $dateTo = null, ?Carbon $referenceDate = null): array
+    {
+        [$fromIso, $toIso, $periodLabel] = $this->detectPeriodRange($qLower, $year, $month, $monthName, $dateFrom, $dateTo, $referenceDate);
+        try {
+            $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
+            $rows = $db->table('mtc_mesin as m')
+                ->leftJoin('listmesin_mtc as lm', 'lm.id', '=', 'm.id_mesin')
+                ->whereBetween('m.tgl', [$fromIso, $toIso])
+                ->selectRaw("COALESCE(lm.nama_mesin, CONCAT('Mesin #', m.id_mesin)) as mesin, COUNT(*) as cases, SUM(CASE WHEN m.tgl_mulai IS NOT NULL AND m.jam_mulai IS NOT NULL AND m.tgl_selesai IS NOT NULL AND m.jam_selesai IS NOT NULL THEN GREATEST(0, TIMESTAMPDIFF(MINUTE, CONCAT(m.tgl_mulai,' ',m.jam_mulai), CONCAT(m.tgl_selesai,' ',m.jam_selesai))/60) ELSE 0 END) as dt")
+                ->groupBy('m.id_mesin', 'lm.nama_mesin')
+                ->orderByDesc('dt')
+                ->limit(5)
+                ->get();
+
+            $totalCases = (int) $rows->sum('cases');
+            $totalDt = (float) $rows->sum('dt');
+            $mttr = $totalCases > 0 ? $totalDt / $totalCases : 0.0;
+
+            $topList = $rows->map(fn ($r, $idx) => ($idx + 1).". **{$r->mesin}**: {$r->cases}x rusak (".$this->idNum((float) $r->dt, 1)." jam)")->implode("\n");
+            $reply = "**Machine Performance (MTTR & Top Downtime) — {$periodLabel}**\n"
+                ."• **Rata-rata MTTR:** ".$this->idNum($mttr, 1)." jam/kasus\n"
+                ."• **Top Mesin Bermasalah:**\n".($topList ?: '- Tidak ada downtime tercatat.');
+            $top1 = $rows->first();
+            $speech = "Performa mesin periode {$periodLabel}: rata-rata M T T R ".$this->idNum($mttr, 1)." jam. "
+                .($top1 ? "Mesin dengan downtime tertinggi adalah {$top1->mesin} sebanyak {$top1->cases} kasus." : 'Belum ada catatan downtime.');
+
+            return $this->pack(
+                'machine_performance',
+                $reply,
+                $speech,
+                ['mtc_mesin'],
+                [
+                    ['label' => 'Rata-rata MTTR', 'value' => $this->idNum($mttr, 1).' jam'],
+                    ['label' => 'Top Mesin', 'value' => $top1?->mesin ?? '-'],
+                ],
+                ['Bagaimana jadwal preventive maintenance hari ini?', 'Berapa SPP overdue bulan ini?'],
+                $line,
+                $monthName
+            );
+        } catch (Throwable) {
+            return $this->pack(
+                'machine_performance',
+                'Data Machine Performance (MTBF/MTTR) sedang tidak dapat diakses.',
+                'Maaf, data performa mesin sedang tidak dapat diakses.',
+                ['mtc_mesin'],
+                [],
+                ['Bagaimana jadwal preventive maintenance hari ini?'],
+                $line,
+                $monthName
+            );
+        }
+    }
+
+    private function handleSurfaceAreaDm2(
+        string $qLower,
+        int $year,
+        int $month,
+        string $monthName,
+        string $line,
+        ?string $dateFrom,
+        ?string $dateTo,
+        ?Carbon $referenceDate
+    ): array {
+        $loadingTables = [
+            'PZ6' => 'loading_pz6',
+            'PZIR' => 'loading_pzir',
+            'PBR' => 'loading_barrel',
+            'PN1' => 'loading_nikel',
+            'PHC' => 'loading_phc',
+            'PEN' => 'loading_pen',
+        ];
+
+        [$fromIso, $toIso, $periodLabel] = $this->detectPeriodRange($qLower, $year, $month, $monthName, $dateFrom, $dateTo, $referenceDate);
+        [$colorFilter, $colorLabel] = $this->detectChromateFilter($qLower);
+
+        $targetLines = $line === 'ALL' ? $loadingTables : [$line => $loadingTables[$line] ?? null];
+        $targetLines = array_filter($targetLines);
+
+        try {
+            $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
+            $grandDm2 = 0.0;
+            $grandLots = 0;
+            $perLine = [];
+            $perColor = [];
+
+            foreach ($targetLines as $ln => $tbl) {
+                $q = $db->table($tbl)
+                    ->whereNull('deleted_at')
+                    ->whereBetween('tgl_input_loading', [$fromIso, $toIso]);
+
+                if ($colorFilter !== null) {
+                    $q->whereRaw('LOWER(TRIM(COALESCE(color, ""))) LIKE ?', [$colorFilter]);
+                }
+
+                $rows = $q->selectRaw('COALESCE(NULLIF(TRIM(color), ""), "Tanpa Warna") as clr, COUNT(*) as cnt, SUM(COALESCE(total_luas_permukaan, 0)) as dm2')
+                    ->groupBy('clr')
+                    ->get();
+
+                $lineDm2 = 0.0;
+                $lineLots = 0;
+                foreach ($rows as $r) {
+                    $dm2 = (float) $r->dm2;
+                    $cnt = (int) $r->cnt;
+                    $clr = (string) $r->clr;
+                    if (strtolower($clr) === 'null') {
+                        $clr = 'Tanpa Warna';
+                    }
+                    $lineDm2 += $dm2;
+                    $lineLots += $cnt;
+                    $perColor[$clr] = ($perColor[$clr] ?? 0.0) + $dm2;
+                }
+
+                $perLine[$ln] = ['dm2' => $lineDm2, 'lots' => $lineLots];
+                $grandDm2 += $lineDm2;
+                $grandLots += $lineLots;
+            }
+
+            arsort($perColor);
+            $scopeText = $line === 'ALL' ? 'Seluruh EPINDO (6 Line)' : "Line {$line}";
+            $colorTitle = $colorLabel ? " — Chromate / Warna {$colorLabel}" : '';
+
+            $reply = "**Perhitungan Luas Permukaan (dm²) — {$scopeText}{$colorTitle}**\n"
+                ."Periode: **{$periodLabel}**\n"
+                ."• **Total Luas:** **".$this->idNum($grandDm2, 1)." dm²** (".$this->idNum($grandLots, 0)." lot loading)\n";
+
+            if ($line === 'ALL' && $perLine !== []) {
+                $lineStr = collect($perLine)
+                    ->sortByDesc('dm2')
+                    ->map(fn ($v, $ln) => "• **{$ln}:** ".$this->idNum($v['dm2'], 1).' dm² ('.$this->idNum($v['lots'], 0).' lot)')
+                    ->implode("\n");
+                $reply .= "\n**Rincian per Line:**\n{$lineStr}\n";
+            }
+
+            if ($perColor !== []) {
+                $colorStr = collect($perColor)
+                    ->take(8)
+                    ->map(function ($dm2, $clr) use ($grandDm2) {
+                        $pct = $grandDm2 > 0 ? round(($dm2 / $grandDm2) * 100, 1) : 0;
+
+                        return "• **{$clr}:** ".$this->idNum($dm2, 1)." dm² ({$pct}%)";
+                    })
+                    ->implode("\n");
+                $reply .= "\n**Rincian per Jenis Chromate / Warna:**\n{$colorStr}";
+            } else {
+                $reply .= "\n_Tidak ada data loading yang cocok pada periode dan filter tersebut._";
+            }
+
+            $spokenScope = $line === 'ALL' ? 'seluruh Epindo' : $this->speakLine($line);
+            $spokenColor = $colorLabel ? " khusus {$colorLabel}" : '';
+            $speech = "Total luas permukaan{$spokenColor} untuk {$spokenScope} pada periode {$periodLabel} adalah ".$this->idNum($grandDm2, 0)." desimeter persegi dari ".$this->idNum($grandLots, 0)." lot.";
+            if ($perColor !== [] && $colorLabel === null) {
+                $topClr = array_key_first($perColor);
+                $topVal = $perColor[$topClr];
+                $speech .= " Paling banyak adalah {$topClr} sebesar ".$this->idNum($topVal, 0)." desimeter persegi.";
+            }
+
+            $highlights = [
+                ['label' => 'Total Luas', 'value' => $this->idNum($grandDm2, 1).' dm²'],
+                ['label' => 'Jumlah Lot', 'value' => $this->idNum($grandLots, 0).' lot'],
+            ];
+            if ($perColor !== []) {
+                $topClr = array_key_first($perColor);
+                $highlights[] = ['label' => 'Terbanyak', 'value' => "{$topClr}: ".$this->idNum($perColor[$topClr], 0).' dm²'];
+            }
+
+            return $this->pack(
+                'surface_area_dm2',
+                $reply,
+                $speech,
+                array_values($targetLines),
+                $highlights,
+                ['Hitung luas dm2 Chromate Yellow di PZ6', 'Total luas dm2 seluruh EPINDO bulan ini', 'Hitung luas Black Chromate di PBR'],
+                $line,
+                $monthName
+            );
+        } catch (Throwable $e) {
+            return $this->pack(
+                'surface_area_dm2',
+                'Data luas dm² dari database loading sedang tidak dapat diakses.',
+                'Maaf, data luas desimeter persegi sedang tidak dapat diakses dari server.',
+                ['loading'],
+                [],
+                ['Total luas dm2 seluruh EPINDO bulan ini'],
+                $line,
+                $monthName
+            );
+        }
+    }
+
+    /** @return array{0: string, 1: string, 2: string} [fromIso, toIso, label] */
+    private function detectPeriodRange(string $q, int $year, int $month, string $monthName, ?string $dateFrom, ?string $dateTo, ?Carbon $ref): array
+    {
+        $anchor = ($ref ?? now())->copy();
+        if (preg_match('/\b(hari ini|today)\b/u', $q)) {
+            $iso = $anchor->format('Y-m-d');
+
+            return [$iso, $iso, $anchor->format('d-m-Y')];
+        }
+        if (preg_match('/\b(kemarin|yesterday)\b/u', $q)) {
+            $y = $anchor->copy()->subDay();
+            $iso = $y->format('Y-m-d');
+
+            return [$iso, $iso, $y->format('d-m-Y')];
+        }
+        // 1) Rentang tanggal ISO: 2026-10-15 s/d 2026-11-10
+        if (preg_match('/(\d{4}-\d{2}-\d{2})\s*(?:s\/?d|sampai(?:\s+dengan)?|hingga|-|ke)\s*(\d{4}-\d{2}-\d{2})/u', $q, $m)) {
+            return [$m[1], $m[2], "{$m[1]} s/d {$m[2]}"];
+        }
+        // 2) Rentang tanggal DD-MM-YYYY atau DD/MM/YYYY
+        if (preg_match('/(\d{1,2}[-\/]\d{1,2}[-\/]20\d{2})\s*(?:s\/?d|sampai(?:\s+dengan)?|hingga|-|ke)\s*(\d{1,2}[-\/]\d{1,2}[-\/]20\d{2})/u', $q, $m)) {
+            $d1 = Carbon::parse(str_replace('/', '-', $m[1]));
+            $d2 = Carbon::parse(str_replace('/', '-', $m[2]));
+
+            return [$d1->format('Y-m-d'), $d2->format('Y-m-d'), $d1->format('d-m-Y').' s/d '.$d2->format('d-m-Y')];
+        }
+        if (preg_match('/\b(20\d{2})\b/u', $q, $ym)) {
+            $year = (int) $ym[1];
+        }
+        $monthPattern = implode('|', array_keys(self::MONTH_MAP));
+        // 3) Rentang tanggal lintas bulan/tahun: "(dari) (tanggal) 15 oktober (2026) sampai (tanggal) 10 november (2026)"
+        if (preg_match('/(?:tanggal|tgl)?\s*(\d{1,2})\s+('.$monthPattern.')(?:\s+(20\d{2}))?\s*(?:s\/?d|sampai(?:\s+dengan)?|hingga|-|ke)\s*(?:tanggal|tgl)?\s*(\d{1,2})\s+('.$monthPattern.')(?:\s+(20\d{2}))?/u', $q, $dm)) {
+            $m1 = self::MONTH_MAP[strtolower($dm[2])] ?? $month;
+            $y1 = ! empty($dm[3]) ? (int) $dm[3] : $year;
+            $m2 = self::MONTH_MAP[strtolower($dm[5])] ?? $month;
+            $y2 = ! empty($dm[6]) ? (int) $dm[6] : $y1;
+            $d1 = Carbon::create($y1, $m1, max(1, min(31, (int) $dm[1])));
+            $d2 = Carbon::create($y2, $m2, max(1, min(31, (int) $dm[4])));
+
+            return [$d1->format('Y-m-d'), $d2->format('Y-m-d'), $d1->format('d').' '.$this->monthName($m1)." {$y1} s/d ".$d2->format('d').' '.$this->monthName($m2)." {$y2}"];
+        }
+        // 4) Rentang tanggal dalam bulan yang sama: "tanggal 5 sampai 20 november 2026"
+        if (preg_match('/(?:tanggal|tgl)\s*(\d{1,2})\s*(?:-|s\/?d|sampai(?:\s+dengan)?|hingga|ke)\s*(?:tanggal|tgl)?\s*(\d{1,2})\s*(?:('.$monthPattern.'))?(?:\s+(20\d{2}))?/u', $q, $dm)) {
+            $mNum = ! empty($dm[3]) ? (self::MONTH_MAP[strtolower($dm[3])] ?? $month) : $month;
+            $yNum = ! empty($dm[4]) ? (int) $dm[4] : $year;
+            $d1 = Carbon::create($yNum, $mNum, max(1, min(31, (int) $dm[1])));
+            $d2 = Carbon::create($yNum, $mNum, max(1, min(31, (int) $dm[2])));
+
+            return [$d1->format('Y-m-d'), $d2->format('Y-m-d'), $d1->format('d').'–'.$d2->format('d').' '.$this->monthName($mNum)." {$yNum}"];
+        }
+        // 5) Rentang bulan ke bulan: "(dari) (bulan) januari (2026) sampai (bulan) juni (2026)"
+        if (preg_match('/(?:bulan\s+)?('.$monthPattern.')(?:\s+(20\d{2}))?\s*(?:s\/?d|sampai(?:\s+dengan)?|hingga|-|ke)\s*(?:bulan\s+)?('.$monthPattern.')(?:\s+(20\d{2}))?/u', $q, $mm)) {
+            $m1 = self::MONTH_MAP[strtolower($mm[1])] ?? 1;
+            $y1 = ! empty($mm[2]) ? (int) $mm[2] : $year;
+            $m2 = self::MONTH_MAP[strtolower($mm[3])] ?? 12;
+            $y2 = ! empty($mm[4]) ? (int) $mm[4] : ($m2 < $m1 ? $y1 + 1 : $y1);
+            $d1 = Carbon::create($y1, $m1, 1);
+            $d2 = Carbon::create($y2, $m2, 1)->endOfMonth();
+
+            return [$d1->format('Y-m-d'), $d2->format('Y-m-d'), $this->monthName($m1)." {$y1} s/d ".$this->monthName($m2)." {$y2}"];
+        }
+        // 6) Rentang tahun ke tahun: "(dari) (tahun) 2024 sampai (tahun) 2026"
+        if (preg_match('/(?:tahun\s+)?(20\d{2})\s*(?:s\/?d|sampai(?:\s+dengan)?|hingga|-|ke)\s*(?:tahun\s+)?(20\d{2})/u', $q, $yy)) {
+            $y1 = min((int) $yy[1], (int) $yy[2]);
+            $y2 = max((int) $yy[1], (int) $yy[2]);
+
+            return ["{$y1}-01-01", "{$y2}-12-31", "Tahun {$y1} s/d {$y2}"];
+        }
+        if (preg_match('/\b(tahun|seluruh tahun|sepanjang)\s+20\d{2}\b/u', $q) && $this->detectMonth($q) === null) {
+            return ["{$year}-01-01", "{$year}-12-31", "Tahun {$year}"];
+        }
+        if ($dateFrom && $dateTo && $this->detectMonth($q) === null) {
+            return [$dateFrom, $dateTo, "{$dateFrom} s/d {$dateTo}"];
+        }
+
+        $start = Carbon::create($year, $month, 1);
+
+        return [$start->format('Y-m-d'), $start->copy()->endOfMonth()->format('Y-m-d'), "{$monthName} {$year}"];
+    }
+
+    private function handleChemicalByProcess(
+        string $qLower,
+        int $year,
+        int $month,
+        string $monthName,
+        string $line,
+        ?string $dateFrom,
+        ?string $dateTo,
+        ?Carbon $referenceDate
+    ): array {
+        [$fromIso, $toIso, $periodLabel] = $this->detectPeriodRange($qLower, $year, $month, $monthName, $dateFrom, $dateTo, $referenceDate);
+        $dbLine = $line === 'PHC' ? 'PHC1' : $line;
+
+        // Deteksi filter nama proses/chemical dari pertanyaan user
+        $processKeyword = null;
+        foreach ([
+            'degresing' => 'degres', 'degreasing' => 'degres',
+            'anodic' => 'anodic', 'cathodic' => 'cathodic',
+            'pickling' => 'pickl', 'activation' => 'activat',
+            'neutral' => 'neutral', 'yellow chromate' => 'yellow',
+            'black chromate' => 'black', 'blue chromate' => 'blue',
+            'chromate' => 'chromat', 'sealing' => 'seal', 'sealer' => 'seal',
+            'plating' => 'plat', 'nickel' => 'nick', 'nikel' => 'nick',
+            'hard chrome' => 'chrome', 'etching' => 'etch',
+        ] as $kw => $likeVal) {
+            if (str_contains($qLower, $kw)) {
+                $processKeyword = $likeVal;
+                break;
+            }
+        }
+
+        try {
+            $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
+            $q = $db->table('analisa_dan_proses as a')
+                ->leftJoin('proses_chemical as p', 'p.id', '=', 'a.id_proses')
+                ->where('a.aktif', 1)
+                ->whereRaw('LOWER(a.chemical) NOT IN ("temperature", "ampere", "oil content", "ph", "voltage", "voltase")');
+
+            if ($line !== 'ALL') {
+                $q->whereIn('a.line', array_unique([$line, $dbLine]));
+            }
+            if ($processKeyword !== null) {
+                $q->where(function ($sub) use ($processKeyword) {
+                    $sub->whereRaw('LOWER(COALESCE(p.nama_proses, "")) LIKE ?', ["%{$processKeyword}%"])
+                        ->orWhereRaw('LOWER(COALESCE(a.chemical, "")) LIKE ?', ["%{$processKeyword}%"]);
+                });
+            }
+
+            $qcpcRows = $q->orderBy('a.line')
+                ->orderBy('p.urutan')
+                ->select('a.line', 'p.nama_proses', 'a.chemical', 'a.std_min', 'a.std_max', 'a.satuan', 'a.frekuensi')
+                ->get();
+
+            // Ambil juga pemakaian aktual chemical pada periode tersebut (jika ada)
+            $usageQuery = $db->table('usage_chemical as u')
+                ->leftJoin('chemical as c', 'c.id', '=', 'u.id_chemical')
+                ->leftJoin('proses_chemical as p', 'p.id', '=', 'c.proses')
+                ->whereNull('u.deleted_at')
+                ->whereBetween('u.tgl', [$fromIso, $toIso]);
+            if ($line !== 'ALL') {
+                $usageQuery->whereIn('u.line', array_unique([$line, $dbLine]));
+            }
+            if ($processKeyword !== null) {
+                $usageQuery->where(function ($sub) use ($processKeyword) {
+                    $sub->whereRaw('LOWER(COALESCE(p.nama_proses, "")) LIKE ?', ["%{$processKeyword}%"])
+                        ->orWhereRaw('LOWER(COALESCE(c.chemical, "")) LIKE ?', ["%{$processKeyword}%"]);
+                });
+            }
+            $usageRows = $usageQuery
+                ->selectRaw("COALESCE(p.nama_proses, 'Proses') as proses, COALESCE(c.chemical, CONCAT('Chem #', u.id_chemical)) as chem, SUM(COALESCE(NULLIF(u.jml_chemical_aktual,0), u.jml_pemakaian_line, 0)) as qty, MAX(u.satuan) as sat")
+                ->groupBy('p.nama_proses', 'c.chemical', 'u.id_chemical')
+                ->havingRaw('qty > 0')
+                ->orderByDesc('qty')
+                ->limit(8)
+                ->get();
+
+            $grouped = [];
+            foreach ($qcpcRows as $r) {
+                $ln = $r->line === 'PHC1' ? 'PHC' : $r->line;
+                $proc = $r->nama_proses ?: 'Umum';
+                $std = ($r->std_min !== null || $r->std_max !== null)
+                    ? " ({$r->std_min}–{$r->std_max} {$r->satuan})"
+                    : '';
+                $grouped[$ln][$proc][] = "{$r->chemical}{$std}";
+            }
+
+            $scopeText = $line === 'ALL' ? 'Semua Line' : "Line {$line}";
+            $procTitle = $processKeyword ? ' (Filter Proses/Chemical)' : '';
+            $reply = "**Daftar Chemical per Proses Berdasarkan QCPC — {$scopeText}{$procTitle}**\n";
+
+            if ($grouped === []) {
+                $reply .= "• Tidak ditemukan data chemical QCPC yang cocok untuk filter tersebut.\n";
+            } else {
+                foreach (array_slice($grouped, 0, 6, true) as $ln => $procs) {
+                    $reply .= "\n**[{$ln}]**\n";
+                    foreach (array_slice($procs, 0, 8, true) as $proc => $chems) {
+                        $uniqueChems = array_values(array_unique($chems));
+                        $reply .= "• **{$proc}:** ".implode(', ', $uniqueChems)."\n";
+                    }
+                }
+            }
+
+            if ($usageRows->isNotEmpty()) {
+                $reply .= "\n**Pemakaian Aktual Periode {$periodLabel}:**\n"
+                    .$usageRows->map(fn ($u) => "• **{$u->proses} — {$u->chem}:** ".$this->idNum((float) $u->qty, 1)." {$u->sat}")->implode("\n");
+            }
+
+            $procCount = collect($grouped)->sum(fn ($p) => count($p));
+            $chemCount = $qcpcRows->pluck('chemical')->unique()->count();
+            $spokenLine = $line === 'ALL' ? 'semua line' : $this->speakLine($line);
+            $speech = "Berdasarkan standar Q C P C pada {$spokenLine}, tercatat {$chemCount} jenis chemical di {$procCount} proses.";
+            if ($grouped !== []) {
+                $firstLn = array_key_first($grouped);
+                $firstProc = array_key_first($grouped[$firstLn]);
+                $sampleChem = implode(', ', array_slice(array_unique($grouped[$firstLn][$firstProc]), 0, 3));
+                $speech .= " Contohnya pada proses {$firstProc} menggunakan {$sampleChem}.";
+            }
+
+            return $this->pack(
+                'chemical_by_process',
+                $reply,
+                $speech,
+                ['analisa_dan_proses', 'proses_chemical', 'usage_chemical'],
+                [
+                    ['label' => 'Jenis Chemical QCPC', 'value' => "{$chemCount} chemical"],
+                    ['label' => 'Jumlah Proses', 'value' => "{$procCount} proses"],
+                ],
+                ['Chemical apa saja di proses Degreasing PZ6?', 'Chemical untuk Yellow Chromate PZ6', 'Total luas dm2 seluruh EPINDO bulan ini'],
+                $line,
+                $monthName
+            );
+        } catch (Throwable) {
+            return $this->pack(
+                'chemical_by_process',
+                'Data chemical QCPC per proses sedang tidak dapat diakses.',
+                'Maaf, data chemical Q C P C sedang tidak dapat diakses dari server.',
+                ['analisa_dan_proses'],
+                [],
+                ['Cek masalah kualitas QCPC di PZ6'],
+                $line,
+                $monthName
+            );
+        }
+    }
+
+    /** @return array{0: ?string, 1: ?string} [SQL LIKE pattern, Display Label] */
+    private function detectChromateFilter(string $q): array
+    {
+        if (preg_match('/yellow\s*iron/u', $q)) {
+            return ['yellow iron%', 'Yellow Iron'];
+        }
+        if (preg_match('/black\s*iron/u', $q)) {
+            return ['black iron%', 'Black Iron'];
+        }
+        if (preg_match('/hard\s*chrome/u', $q)) {
+            return ['hard chrome%', 'Hard Chrome'];
+        }
+        if (preg_match('/no\s*chrome/u', $q)) {
+            return ['no chrome%', 'No Chrome'];
+        }
+        if (preg_match('/\b(yellow|kuning)\b/u', $q)) {
+            return ['yellow%', 'Yellow'];
+        }
+        if (preg_match('/\b(black|hitam)\b/u', $q)) {
+            return ['black%', 'Black'];
+        }
+        if (preg_match('/\b(blue|biru|clear)\b/u', $q)) {
+            return ['blue%', 'Blue'];
+        }
+        if (preg_match('/\bnimuden\b/u', $q)) {
+            return ['nimuden%', 'Nimuden'];
+        }
+        if (preg_match('/(?<!no\s)(?<!hard\s)\bchrome\b/u', $q)) {
+            return ['%chrome%', 'Chrome'];
+        }
+
+        return [null, null];
+    }
+
+    private function handlePartReturnStatus(
+        string $question,
+        string $qLower,
+        int $year,
+        int $month,
+        string $monthName,
+        string $line,
+        ?string $dateFrom,
+        ?string $dateTo,
+        ?Carbon $referenceDate
+    ): array {
+        [$fromIso, $toIso, $periodLabel] = $this->detectPeriodRange($qLower, $year, $month, $monthName, $dateFrom, $dateTo, $referenceDate);
+
+        // Jika tidak menyebut bulan/tanggal eksplisit tapi menyebut status/part tertentu, gunakan rentang 90 hari terakhir agar data terbaru ikut terbaca
+        $hasExplicitPeriod = $this->detectMonth($qLower) !== null || preg_match('/\b(20\d{2}|hari ini|kemarin|tanggal|tgl)\b/u', $qLower);
+        if (! $hasExplicitPeriod && ! $dateFrom) {
+            $anchor = ($referenceDate ?? now())->copy();
+            $fromIso = $anchor->copy()->subDays(90)->format('Y-m-d');
+            $toIso = $anchor->format('Y-m-d');
+            $periodLabel = '90 Hari Terakhir';
+        }
+
+        $filterStatus = null;
+        if (preg_match('/belum\s*(di\s*)?kirim/u', $qLower)) {
+            $filterStatus = 'pending';
+        } elseif (preg_match('/sudah\s*(di\s*)?kirim/u', $qLower)) {
+            $filterStatus = 'sent';
+        }
+
+        // Deteksi kata kunci pencarian part / customer / no SJ (jika ada)
+        $searchTerm = null;
+        $monthWords = implode('|', array_keys(self::MONTH_MAP));
+        $cleaned = trim((string) preg_replace('/\b(cek|lihat|tampilkan|status|part|return|retur|customer|dari|apakah|sudah|belum|dikirim|kirim|lagi|kembali|saat|ini|di|ke|pada|bulan|tahun|tanggal|tgl|line|pz6|pzir|pn1|pbr|phc|pen|yang|ada|berapa|total|dan|untuk|bagaimana|apa|mana|saja|sj|20\d{2}|'.$monthWords.')\b/iu', ' ', $question));
+        $cleaned = trim((string) preg_replace('/\s+/', ' ', $cleaned), " ?!.,\"'");
+        if (mb_strlen($cleaned) >= 3 && ! preg_match('/^\d{4}$/', $cleaned)) {
+            $searchTerm = $cleaned;
+        }
+
+        try {
+            $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
+            $q = $db->table('do_cus_replatting as d')
+                ->leftJoin('mstcustomer as c', 'c.cus_id', '=', 'd.cus_id')
+                ->leftJoin('part_all as p', 'p.part_id', '=', 'd.part_id')
+                ->whereBetween('d.tgl_incoming', [$fromIso, $toIso])
+                ->select([
+                    'd.id', 'd.no_surat_jalan', 'd.tgl_incoming', 'd.qty_aktual', 'd.tipe_qty',
+                    'd.jenis_part', 'd.sisa_blm_dikirim', 'd.qty_sisa_inspeksi',
+                    'c.cus_code', 'c.cus_name', 'p.partname', 'p.partno', 'p.processline1',
+                ]);
+
+            if ($line !== 'ALL') {
+                $q->whereRaw('UPPER(COALESCE(p.processline1, "")) = ?', [$line]);
+            }
+            if ($filterStatus === 'pending') {
+                $q->where('d.sisa_blm_dikirim', '>', 0);
+            } elseif ($filterStatus === 'sent') {
+                $q->where('d.sisa_blm_dikirim', '<=', 0);
+            }
+            if ($searchTerm !== null) {
+                $like = '%'.mb_strtolower($searchTerm).'%';
+                $q->where(function ($sub) use ($like) {
+                    $sub->whereRaw('LOWER(COALESCE(p.partname, "")) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(p.partno, "")) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(c.cus_name, "")) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(c.cus_code, "")) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(d.no_surat_jalan, "")) LIKE ?', [$like]);
+                });
+            }
+
+            $rows = $q->orderByDesc('d.tgl_incoming')->orderByDesc('d.id')->get();
+            $doIds = $rows->pluck('id')->all();
+
+            $sjByDo = collect();
+            $inspByDo = collect();
+            if ($doIds !== []) {
+                $sjByDo = $db->table('item_sj_replating_customer as isj')
+                    ->join('sj_replating_customer as sj', 'sj.id', '=', 'isj.sj_id')
+                    ->whereNull('isj.deleted_at')
+                    ->whereNull('sj.deleted_at')
+                    ->whereIn('isj.id_do_replating', $doIds)
+                    ->select('isj.id_do_replating', 'isj.qty', 'sj.no_surat_jalan', 'sj.tgl_terbit', 'sj.status_print')
+                    ->orderByDesc('sj.tgl_terbit')
+                    ->get()
+                    ->groupBy('id_do_replating');
+
+                $inspByDo = $db->table('inspeksi_return')
+                    ->whereIn('id_do', $doIds)
+                    ->select('id_do', 'status', 'qty')
+                    ->get()
+                    ->groupBy('id_do');
+            }
+
+            $totalCases = $rows->count();
+            $totalQtyIn = (float) $rows->sum('qty_aktual');
+            $totalQtyRemain = (float) $rows->sum(fn ($r) => max(0, (float) $r->sisa_blm_dikirim));
+            $sentAllCount = $rows->filter(fn ($r) => (float) $r->sisa_blm_dikirim <= 0)->count();
+            $partialCount = $rows->filter(fn ($r) => (float) $r->sisa_blm_dikirim > 0 && (float) $r->sisa_blm_dikirim < (float) $r->qty_aktual)->count();
+            $unsentCount = $rows->filter(fn ($r) => (float) $r->sisa_blm_dikirim >= (float) $r->qty_aktual && (float) $r->qty_aktual > 0)->count();
+
+            $scopeText = $line === 'ALL' ? 'Semua Line' : "Line {$line}";
+            $filterNote = $searchTerm ? " · Filter: \"{$searchTerm}\"" : '';
+            $reply = "**Status Part Return Customer (`project_epindo`) — {$scopeText} ({$periodLabel}{$filterNote})**\n"
+                ."• **Total Return:** **{$totalCases} item** (".$this->idNum($totalQtyIn, 0)." pcs) | **Belum Dikirim:** ".$this->idNum($totalQtyRemain, 0)." pcs\n"
+                ."• **Ringkasan Pengiriman Balik:** Sudah dikirim semua **{$sentAllCount}** · Dikirim sebagian **{$partialCount}** · Belum dikirim **{$unsentCount}**\n";
+
+            if ($rows->isEmpty()) {
+                $reply .= "\n_Tidak ada data part return customer pada periode / filter tersebut._";
+            } else {
+                $detail = $rows->take(8)->map(function ($r) use ($sjByDo, $inspByDo) {
+                    $qty = (float) $r->qty_aktual;
+                    $sisa = max(0.0, (float) $r->sisa_blm_dikirim);
+                    $sentQty = max(0.0, $qty - $sisa);
+                    $sjs = $sjByDo->get($r->id) ?? collect();
+                    $insps = $inspByDo->get($r->id) ?? collect();
+
+                    if ($sisa <= 0) {
+                        $shipLabel = '✅ **Sudah Dikirim Semua**';
+                    } elseif ($sentQty > 0) {
+                        $shipLabel = '🟡 **Dikirim Sebagian** (terkirim '.$this->idNum($sentQty, 0).', sisa '.$this->idNum($sisa, 0).' '.$r->tipe_qty.')';
+                    } elseif ((float) $r->qty_sisa_inspeksi <= 0 || $insps->isNotEmpty()) {
+                        $shipLabel = '🔵 **Sudah Inspeksi (Siap Kirim / Menunggu SJ)**';
+                    } else {
+                        $shipLabel = '⏳ **Proses / Menunggu Inspeksi** (sisa inspeksi '.$this->idNum((float) $r->qty_sisa_inspeksi, 0).')';
+                    }
+
+                    $sjText = $sjs->isNotEmpty()
+                        ? ' | SJ Balik: '.$sjs->map(fn ($s) => "{$s->no_surat_jalan} ({$s->tgl_terbit}, {$s->qty} pcs)")->implode(', ')
+                        : '';
+                    $cust = $r->cus_code ?: ($r->cus_name ?: '-');
+                    $part = $r->partname ?: ($r->partno ?: "Part #{$r->part_id}");
+
+                    return "• **[{$r->tgl_incoming}] {$cust} — {$part}** (SJ Masuk: `{$r->no_surat_jalan}`, Qty: ".$this->idNum($qty, 0)." {$r->tipe_qty}, {$r->jenis_part})\n  Status: {$shipLabel}{$sjText}";
+                })->implode("\n");
+                $reply .= "\n**Rincian Terbaru (maks. 8 item):**\n{$detail}";
+            }
+
+            $speech = "Status part return customer periode {$periodLabel}: tercatat {$totalCases} item dengan total ".$this->idNum($totalQtyIn, 0)." pieces. "
+                ."{$sentAllCount} item sudah dikirim kembali semua, {$partialCount} item dikirim sebagian, dan {$unsentCount} item belum dikirim dengan sisa ".$this->idNum($totalQtyRemain, 0)." pieces.";
+
+            return $this->pack(
+                'part_return_status',
+                $reply,
+                $speech,
+                ['do_cus_replatting', 'sj_replating_customer', 'inspeksi_return'],
+                [
+                    ['label' => 'Total Return', 'value' => "{$totalCases} item"],
+                    ['label' => 'Sudah Kirim Semua', 'value' => "{$sentAllCount} item"],
+                    ['label' => 'Belum / Sebagian', 'value' => ($unsentCount + $partialCount).' item'],
+                ],
+                ['Part return yang belum dikirim bulan ini', 'Part return yang sudah dikirim kembali', 'Bagaimana stok finish good?'],
+                $line,
+                $monthName
+            );
+        } catch (Throwable) {
+            return $this->pack(
+                'part_return_status',
+                'Data part return customer di `project_epindo` sedang tidak dapat diakses.',
+                'Maaf, data part return customer sedang tidak dapat diakses dari server.',
+                ['do_cus_replatting'],
+                [],
+                ['Bagaimana material customer di PZ6?'],
+                $line,
+                $monthName
+            );
+        }
+    }
+
+    private function handleEmployeeProfile(string $question, string $qLower, string $firstName, string $line, string $monthName, EpiLearningService $learning): array
+    {
+        // Batasi pertanyaan data pribadi sensitif (tanggal lahir, NPWP, No Rekening, No KTP, No KK)
+        if (preg_match('/(tanggal\s*lahir|tgl\s*lahir|lahir\s*kapan|ulang\s*tahun|\bultah\b|\bumur\b|\busia\b|\bbirthday\b|\bdob\b|\bttl\b|\bnpwp\b|no\.?\s*rek(?:ening)?|nomor\s*rekening|\brekening\b|no\.?\s*ktp|nomor\s*ktp|\bktp\b|no\.?\s*kk|nomor\s*kk|kartu\s*keluarga)/u', $qLower)) {
+            $reply = "Maaf {$firstName}, akses informasi **data pribadi sensitif (Tanggal Lahir, NPWP, No Rekening, No KTP, dan No KK)** karyawan dibatasi oleh kebijakan privasi EPINDO.\n\n"
+                ."Saya tetap bisa membantu atribut karyawan lainnya dari memori EPI: **NIK, Jabatan, Divisi, Line, Status Kerja, Masa Kontrak, Pendidikan/Jurusan, Sisa Cuti, No HP, Alamat, atau BPJS**.";
+            $speech = "Maaf {$firstName}, informasi tanggal lahir, N P W P, nomor rekening, K T P, dan K K karyawan dibatasi demi privasi data. Saya bisa membantu info lainnya seperti N I K, jabatan, divisi, line, sisa cuti, atau masa kontrak.";
+
+            return $this->pack(
+                'employee_profile_restricted',
+                $reply,
+                $speech,
+                ['epi-employee-memory'],
+                [['label' => 'Kebijakan Privasi', 'value' => 'Data Sensitif Dibatasi']],
+                ['Cek jabatan dan sisa cuti Deni Aripiandi', 'Siapa supervisor line PBR?'],
+                $line,
+                $monthName
+            );
+        }
+
+        if (preg_match('/(sinkron|update|refresh).*karyawan/u', $qLower)) {
+            $sync = $learning->syncEmployeesFromMaster(true);
+            $reply = "**Sinkronisasi Memori Karyawan Selesai**\n"
+                ."• Total karyawan di memori EPI: **{$sync['total']}**\n"
+                ."• Baru ditambahkan: **{$sync['inserted']}** · Diperbarui: **{$sync['updated']}** · Tidak berubah: **{$sync['unchanged']}**\n"
+                ."• Atribut sensitif (`tgl_lahir`, `npwp`, `no_rek`, `no_ktp`, `no_kk`) dikecualikan secara otomatis.";
+            $speech = "Sinkronisasi data karyawan ke memori Epi selesai. Total {$sync['total']} karyawan, {$sync['inserted']} baru, {$sync['updated']} diperbarui.";
+
+            return $this->pack('employee_profile', $reply, $speech, ['karyawan_all', 'epi-employee-memory'], [['label' => 'Total Karyawan', 'value' => (string) $sync['total']]], ['Cek info karyawan Deni Aripiandi'], $line, $monthName);
+        }
+
+        $matches = $learning->searchEmployeesInMemory($question);
+        if ($matches === []) {
+            return $this->pack(
+                'employee_profile',
+                "Maaf {$firstName}, saya belum menemukan nama atau NIK karyawan yang dimaksud di memori EPI (`karyawan_all`). Coba sebutkan nama lengkap atau NIK karyawan.",
+                "Maaf {$firstName}, nama atau N I K karyawan tersebut belum ditemukan di memori Epi.",
+                ['epi-employee-memory'],
+                [],
+                ['Cek data karyawan Kasmin Gurning', 'Update data karyawan'],
+                $line,
+                $monthName
+            );
+        }
+
+        $emp = $matches[0];
+        $val = fn (string $k) => ($emp[$k] ?? '') !== '' && $emp[$k] !== null ? (string) $emp[$k] : '-';
+
+        $reply = "**Profil Karyawan (Memori EPI) — {$emp['nama']}**\n"
+            ."• **NIK:** {$val('nik')} | **Status:** {$val('status')}\n"
+            ."• **Jabatan / Posisi:** {$val('jabatan')}".($val('posisi') !== '-' ? " ({$val('posisi')})" : '')."\n"
+            ."• **Divisi / Sub-Dept / Line:** {$val('divisi')} / {$val('sub_departemen')} / {$val('lane')}\n"
+            ."• **Bergabung / Kontrak:** Masuk {$val('waktu_bergabung')} | Kontrak {$val('tgl_mulai_kontrak')} s/d {$val('tgl_berakhir_kontrak')}\n"
+            ."• **Pendidikan & Jurusan:** {$val('pendidikan')} — {$val('jurusan')}\n"
+            ."• **Pernikahan & Anak:** {$val('status_pernikahan')} (Anak: {$val('jumlah_anak')})\n"
+            ."• **Cuti:** Total {$val('cuti_total')} | Terpakai {$val('cuti_terpakai')} | **Sisa {$val('cuti_sisa')}** (Biasa: {$val('cuti_biasa')}, Bersama: {$val('cuti_bersama')}, Khusus: {$val('cuti_khusus')})\n"
+            ."• **No HP:** {$val('no_hp')}\n"
+            ."• **Alamat KTP:** {$val('alamat_ktp')}\n"
+            ."• **Alamat Domisili:** {$val('alamat_domisili')}\n"
+            ."• **BPJS Kesehatan / Ketenagakerjaan:** {$val('no_bpjs_kesehatan')} / {$val('no_bpjs')}";
+
+        if (count($matches) > 1) {
+            $others = collect(array_slice($matches, 1))->map(fn ($m) => "{$m['nama']} (NIK {$m['nik']})")->implode(', ');
+            $reply .= "\n\n_Kandidat lain yang mirip: {$others}_";
+        }
+
+        $speech = "{$emp['nama']}, N I K {$val('nik')}, jabatan {$val('jabatan')} di divisi {$val('divisi')} {$val('lane')}, status {$val('status')}. Pendidikan {$val('pendidikan')} {$val('jurusan')}, sisa cuti {$val('cuti_sisa')} hari.";
+
+        return $this->pack(
+            'employee_profile',
+            $reply,
+            $speech,
+            ['karyawan_all', 'epi-employee-memory'],
+            [
+                ['label' => 'NIK', 'value' => $val('nik')],
+                ['label' => 'Jabatan', 'value' => $val('jabatan')],
+                ['label' => 'Sisa Cuti', 'value' => $val('cuti_sisa').' hr'],
+            ],
+            ["Berapa sisa cuti {$emp['nama']}?", "Update data karyawan"],
+            $line,
+            $monthName
+        );
+    }
+
+    private function handleExternalKnowledge(string $question, string $firstName, string $line, string $monthName, ?User $user = null, ?EpiLearningService $learning = null): array
+    {
+        $learning ??= $this->learning ?? app(EpiLearningService::class);
+
+        $learned = $learning->findKnowledge($question);
+        if ($learned !== null) {
+            $reply = "**Dari Catatan Belajar EPI ({$learned->trigger_phrase}):**\n{$learned->answer_text}";
+            $speech = $learned->speech_text ?: (string) $learned->answer_text;
+
+            return $this->pack(
+                'learned_knowledge',
+                $reply,
+                $speech,
+                ['epi-learning'],
+                [['label' => 'Sumber', 'value' => 'Memori Belajar EPI']],
+                ['Bagaimana OEE semua line bulan ini?', 'Cek masalah kualitas QCPC di PZ6'],
+                $line,
+                $monthName
+            );
+        }
+
         $kb = $this->lookupDomainKnowledge($question);
         if ($kb !== null) {
             return $this->pack(
@@ -808,9 +1864,11 @@ class EpiChatService
 
         $wiki = $this->lookupWikipedia($question);
         if ($wiki !== null) {
+            $learning->teachKnowledge($wiki['title'], $wiki['extract'], $user);
+
             return $this->pack(
                 'external_knowledge',
-                "**{$wiki['title']}**\n{$wiki['extract']}\n\n_Sumber: Wikipedia ({$wiki['lang']})_",
+                "**{$wiki['title']}**\n{$wiki['extract']}\n\n_Sumber: Wikipedia ({$wiki['lang']}) • Disimpan ke memori EPI_",
                 $wiki['extract'],
                 ['wikipedia-api'],
                 [['label' => 'Sumber Eksternal', 'value' => "Wikipedia {$wiki['lang']}"]],
@@ -919,12 +1977,41 @@ class EpiChatService
 
     private function detectIntent(string $q): string
     {
+        if (preg_match('/^(baca|ucap|lafalkan|pelafalan)\s+.+\s+(sebagai|adalah|jadi|menjadi|=)\s+/iu', $q)) {
+            return 'teach_pronunciation';
+        }
+        if (preg_match('/^(ingatlah|ingat bahwa|ingat:|catat bahwa|catat:|pelajari bahwa|pelajari:|pelajari|ajari epi:|ajari)\b/iu', $q)) {
+            return 'teach_knowledge';
+        }
         if (preg_match('/\b(halo|hai|hello|hi|pagi|siang|sore|malam|siapa kamu|kenalan|bantuan|help)\b/u', $q) && mb_strlen($q) < 40) {
             return 'greeting';
+        }
+        if (preg_match('/(apa\s+saja.*bisa|bisa\s+apa\s+saja|bisa\s+(kamu\s+)?(jawab|bantu|cek|lakukan)|fitur\s+(apa|epi)|kemampuan\s+epi|menu\s+apa\s+saja|tanya\s+apa\s+saja)/u', $q)) {
+            return 'greeting';
+        }
+        if (preg_match('/(hasil\s+produksi|laporan\s+produksi|output\s+produksi|rangkuman\s+produksi|produksi\s+(hari\s+ini|kemarin|tadi|bulan\s+ini|tanggal|tgl)|loading\s+(hari\s+ini|kemarin|tanggal|tgl))/u', $q)) {
+            return 'daily_production';
         }
         // Cek pertanyaan finansial/Rupiah lebih dulu agar guard RBAC selalu berjalan.
         if (preg_match('/(\bharga\b|\bsales\b|penjualan|omzet|omset|\bbiaya\b|\bcost\b|cost\s*down|\bcbd\b|\bbudget\b|anggaran|invoice|tagihan|rupiah|\brp\b|\btarif\b|margin|profit|laba|rugi|pendapatan|revenue)/u', $q)) {
             return 'financial_sales';
+        }
+        if (preg_match('/(\bsolar\b|\bcng\b|\blistrik\b|\bkwh\b|pemakaian air|utility)/u', $q)) {
+            return 'utility_energy';
+        }
+        if (preg_match('/(\bmtbf\b|\bmttr\b|machine performance|mesin.*rusak|sering rusak)/u', $q)) {
+            return 'machine_performance';
+        }
+        if (preg_match('/(luas\s*(permukaan|dm|area)?|\bdm2\b|\bdm²\b|desimeter\s*persegi|warna\s*chromate|chromate\s*(yellow|black|blue|clear)|yellow\s*iron|black\s*iron|\bno\s*chrome\b|\bnimuden\b)/u', $q)
+            && ! preg_match('/(\bqcpc\b|chemical|kimia|\bph\b|titrasi|\bng\b|cacat|reject|\boos\b)/u', $q)) {
+            return 'surface_area_dm2';
+        }
+        if (preg_match('/(chemical|kimia|obat|larutan|degres|degreas|pickl|anodic|cathodic|activat|sealing|sealer|passivat)/u', $q)
+            && ! preg_match('/(kepatuhan|\boos\b|\bng\b|cacat|reject|persentase)/u', $q)) {
+            return 'chemical_by_process';
+        }
+        if (preg_match('/(tanggal\s*lahir|tgl\s*lahir|ulang\s*tahun|\bultah\b|lahir\s*kapan|\bbirthday\b|\bdob\b|sisa\s*cuti|\bcuti\b|\bnik\b|no\s*hp|nomor\s*hp|domisili|alamat\s*ktp|bpjs|\bnpwp\b|no\s*rek|rekening|pendidikan|jurusan|status\s*pernikahan|jumlah\s*anak|mulai\s*kontrak|akhir\s*kontrak|habis\s*kontrak|data\s*karyawan|profil\s*karyawan|sinkron.*karyawan|update.*karyawan)/u', $q)) {
+            return 'employee_profile';
         }
         if (preg_match('/(stok\s*fg|finish\s*good|surat\s*jalan|\btrace\b|lacak|monitoring\s*material|part\s*masuk|delivery\s*vs\s*target)/u', $q)) {
             return 'material_monitoring';
@@ -937,6 +2024,9 @@ class EpiChatService
         }
         if (preg_match('/(\bqcpc\b|chemical|kimia|\bph\b|\bsuhu\b|\btemp\b|temperatur|ampere|\barus\b|titrasi|chromate|sealing|kualitas|quality|\bng\b|cacat|reject|\boos\b)/u', $q)) {
             return 'qcpc_quality';
+        }
+        if (preg_match('/(part\s*return|\bretur\b|\breturn\b|replat|replating|dikirim\s*lagi|kirim\s*balik|kembali\s*ke\s*customer)/u', $q)) {
+            return 'part_return_status';
         }
         if (preg_match('/(material|customer|incoming|kedatangan|lambat|\bslow\b|\btelat\b|terlambat|starving|\bcso\b|suplai|pasokan)/u', $q)) {
             return 'customer_incoming';

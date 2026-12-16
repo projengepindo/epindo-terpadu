@@ -1,0 +1,1 @@
+$add2 = $needle2 . PHP_EOL . '        ' . $q . 'timeout' . $q . ' = env(' . $q . 'ENG_AI_EMBEDDING_TIMEOUT' . $q . ', 120),'; 

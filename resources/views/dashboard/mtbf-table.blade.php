@@ -71,8 +71,9 @@
             <div class="text-xl font-extrabold font-mono text-slate-700 mt-0.5">{{ number_format($mpSummary['total_failures'], 0, ',', '.') }}</div>
         </div>
         <div class="epindo-card border-l-4 border-l-[#f6c23e] p-3">
-            <div class="text-[10px] font-bold uppercase text-amber-600">Total Downtime</div>
+            <div class="text-[10px] font-bold uppercase text-amber-600">Total Downtime (Stop)</div>
             <div class="text-xl font-extrabold font-mono text-slate-700 mt-0.5">{{ number_format($mpSummary['total_downtime_hours'], 2) }} Jam</div>
+            <div class="text-[10px] text-slate-400">Repair non-stop: {{ number_format($mpSummary['total_repair_hours'] ?? 0, 2) }} Jam</div>
         </div>
         <div class="epindo-card border-l-4 border-l-[#1cc88a] p-3">
             <div class="text-[10px] font-bold uppercase text-[#1cc88a]">Rata-rata MTBF</div>
@@ -90,7 +91,7 @@
             <div>
                 <h2 class="text-sm font-bold text-[#4e73df]">Daftar Perhitungan MTBF &amp; MTTR per Mesin</h2>
                 <p class="text-[10.5px] text-slate-400 mt-0.5">
-                    MTBF = (Jam Periode − Total Downtime) / Total Kejadian · MTTR = Total Downtime / Perbaikan Selesai · Availability = MTBF / (MTBF + MTTR) × 100%
+                    MTBF = (Jam Periode − Downtime Stop) / Kejadian Stop · MTTR = Downtime Stop / Stop Selesai · Selain status Stop dihitung sebagai Repair.
                 </p>
             </div>
             <span class="text-xs font-mono text-slate-500">{{ $allMachines->count() }} Mesin</span>
@@ -106,7 +107,8 @@
                         <th class="py-2.5 px-3 border-r border-[#e3e6f0] text-right">Kejadian</th>
                         <th class="py-2.5 px-3 border-r border-[#e3e6f0] text-center">Stop Line / Repair</th>
                         <th class="py-2.5 px-3 border-r border-[#e3e6f0] text-right">Selesai</th>
-                        <th class="py-2.5 px-3 border-r border-[#e3e6f0] text-right">Downtime (Jam)</th>
+                        <th class="py-2.5 px-3 border-r border-[#e3e6f0] text-right">Downtime Stop (Jam)</th>
+                        <th class="py-2.5 px-3 border-r border-[#e3e6f0] text-right">Repair (Jam)</th>
                         <th class="py-2.5 px-3 border-r border-[#e3e6f0] text-right">MTBF (Jam)</th>
                         <th class="py-2.5 px-3 border-r border-[#e3e6f0] text-right">MTTR (Jam)</th>
                         <th class="py-2.5 px-3 border-r border-[#e3e6f0] text-right">Availability</th>
@@ -123,7 +125,8 @@
                             <td class="py-2 px-3 border-r border-[#e3e6f0] text-right font-mono font-bold {{ $mc['total_failures'] >= 10 ? 'text-[#e74a3b]' : 'text-slate-700' }}">{{ $mc['total_failures'] }}</td>
                             <td class="py-2 px-3 border-r border-[#e3e6f0] text-center font-mono text-[11px] text-slate-500">{{ $mc['stop_line_count'] }} / {{ $mc['repair_count'] }}</td>
                             <td class="py-2 px-3 border-r border-[#e3e6f0] text-right font-mono">{{ $mc['completed_repairs'] }}</td>
-                            <td class="py-2 px-3 border-r border-[#e3e6f0] text-right font-mono">{{ number_format($mc['total_repair_hours'], 2) }}</td>
+                            <td class="py-2 px-3 border-r border-[#e3e6f0] text-right font-mono text-rose-700 font-semibold">{{ number_format($mc['total_downtime_hours'], 2) }}</td>
+                            <td class="py-2 px-3 border-r border-[#e3e6f0] text-right font-mono text-slate-500">{{ number_format($mc['total_repair_hours'], 2) }}</td>
                             <td class="py-2 px-3 border-r border-[#e3e6f0] text-right font-mono font-bold text-[#4e73df]">{{ number_format($mc['mtbf_hours'], 2) }}</td>
                             <td class="py-2 px-3 border-r border-[#e3e6f0] text-right font-mono font-bold text-amber-600">{{ number_format($mc['mttr_hours'], 2) }}</td>
                             <td class="py-2 px-3 border-r border-[#e3e6f0] text-right font-mono">
@@ -136,7 +139,7 @@
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="12" class="py-8 text-center text-slate-400">Tidak ada data mesin pada filter ini.</td></tr>
+                        <tr><td colspan="13" class="py-8 text-center text-slate-400">Tidak ada data mesin pada filter ini.</td></tr>
                     @endforelse
                 </tbody>
             </table>

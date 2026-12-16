@@ -30,15 +30,16 @@ class ImportDummyController extends Controller
             'production_trials' => $counts['production_trials'],
             'surat_jalans' => $counts['surat_jalans'],
             'part_returns' => $counts['part_returns'],
-            'kpi_actuals' => KpiActual::count(),
-            'sales_targets' => SalesTargetMonthly::count(),
+            'kpi_actuals' => $counts['kpi_actuals'],
+            'sales_targets' => $counts['sales_targets'],
         ];
 
-        $erpConnected = $this->checkErpConnection();
+        [$erpConnected, $erpError] = $this->checkErpConnectionWithError();
 
         return view('import-dummy.index', [
             'stats' => $stats,
             'erpConnected' => $erpConnected,
+            'erpError' => $erpError,
         ]);
     }
 
@@ -72,16 +73,24 @@ class ImportDummyController extends Controller
 
     private function checkErpConnection(): bool
     {
-        if (! config('epindo_master.enabled', false)) {
-            return false;
+        return $this->checkErpConnectionWithError()[0];
+    }
+
+    /**
+     * @return array{0: bool, 1: ?string}
+     */
+    private function checkErpConnectionWithError(): array
+    {
+        if (! (bool) env('EPINDO_MASTER_ENABLED', false)) {
+            return [false, 'EPINDO_MASTER_ENABLED belum bernilai true.'];
         }
 
         try {
             DB::connection('epindo_master')->getPdo();
 
-            return true;
-        } catch (\Throwable) {
-            return false;
+            return [true, null];
+        } catch (\Throwable $e) {
+            return [false, $e->getMessage()];
         }
     }
 }

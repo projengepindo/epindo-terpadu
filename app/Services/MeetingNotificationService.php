@@ -9,6 +9,7 @@ use App\Models\MeetingNotification;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 
 class MeetingNotificationService
 {
@@ -94,7 +95,12 @@ class MeetingNotificationService
             return collect();
         }
 
-        $this->syncDueDateNotifications($ref);
+        // Batasi sinkronisasi notifikasi due date maksimal sekali tiap 5 menit per hari
+        // agar tidak menjalankan query N+1 dan INSERT di setiap halaman GET.
+        $todayKey = 'meeting_notifs.synced.'.($ref ?? now())->toDateString();
+        if (app()->runningUnitTests() || Cache::add($todayKey, true, 300)) {
+            $this->syncDueDateNotifications($ref);
+        }
 
         $isCompanyWide = in_array($user->role, [Role::SuperAdmin, Role::Management], true) || $user->levelValue() >= 4;
 

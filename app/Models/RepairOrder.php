@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Storage;
     'commitment_set_by_spk',
     'requester_id',
     'status',
+    'tipe',
     'revision_note',
     'diminta_by',
     'diminta_name',
@@ -80,6 +81,31 @@ class RepairOrder extends Model
             'repair_hours' => 'float',
             'downtime_hours' => 'float',
         ];
+    }
+
+    public function isStopDowntime(): bool
+    {
+        $tipe = strtoupper(trim((string) $this->tipe));
+
+        return in_array($tipe, ['STOP', 'STOP LINE'], true);
+    }
+
+    public function effectiveOeeDowntimeHours(): float
+    {
+        return $this->isStopDowntime() ? (float) $this->downtime_hours : 0.0;
+    }
+
+    public function effectiveRepairHours(): float
+    {
+        if ($this->isStopDowntime()) {
+            return (float) $this->repair_hours;
+        }
+
+        // Selain status STOP/STOP LINE, seluruh waktu pengerjaan dihitung sebagai Repair (bukan Downtime)
+        $repair = (float) $this->repair_hours;
+        $dt = (float) $this->downtime_hours;
+
+        return $repair > 0 ? $repair : $dt;
     }
 
     public function requester(): BelongsTo

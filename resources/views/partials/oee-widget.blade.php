@@ -224,6 +224,8 @@
                             <th class="py-2.5 px-2 border-r border-[#e3e6f0] text-center">OEE (%)</th>
                             <th class="py-2.5 px-2 border-r border-[#e3e6f0] text-center">Fokus Perf (6 Faktor)</th>
                             <th class="py-2.5 px-2 border-r border-[#e3e6f0] text-center">Kepatuhan QCPC</th>
+                            <th class="py-2.5 px-2 border-r border-[#e3e6f0] text-center" title="Kedatangan Raw Material Customer vs Kapasitas Produksi (dm²)">Inc vs Kap</th>
+                            <th class="py-2.5 px-2 border-r border-[#e3e6f0] text-center">Prioritas</th>
                             <th class="py-2.5 px-2 text-center">Status</th>
                         </tr>
                     </thead>
@@ -232,6 +234,7 @@
                             @php
                                 $weakF = $ln['performance_factors']['weakest_factor'] ?? null;
                                 $qcpcLn = $ln['quality_qcpc'] ?? null;
+                                $icLn = $ln['incoming_vs_capacity'] ?? null;
                             @endphp
                             <tr onclick="selectOeeLine('{{ $ln['line'] }}')" data-row-line="{{ $ln['line'] }}"
                                 class="cursor-pointer transition {{ $activeLine === $ln['line'] ? 'bg-blue-50/80' : 'hover:bg-[#f8f9fc]' }}">
@@ -264,6 +267,21 @@
                                         <span class="text-slate-400">-</span>
                                     @endif
                                 </td>
+                                <td class="py-2 px-2 border-r border-[#e3e6f0] text-center font-mono"
+                                    title="Incoming Raw Material: {{ number_format($icLn['incoming_dm2'] ?? 0, 0, ',', '.') }} dm² ({{ $icLn['incoming_lots'] ?? 0 }} lot) / Kapasitas: {{ number_format($icLn['capacity_dm2'] ?? 0, 0, ',', '.') }} dm²">
+                                    <span class="font-bold {{ ($icLn['load_pct'] ?? 0) >= 90 ? 'text-rose-700' : (($icLn['load_pct'] ?? 0) >= 60 ? 'text-amber-700' : 'text-emerald-700') }}">
+                                        {{ number_format($icLn['load_pct'] ?? 0, 1) }}%
+                                    </span>
+                                </td>
+                                <td class="py-2 px-2 border-r border-[#e3e6f0] text-center">
+                                    @if($icLn)
+                                        <span class="px-1.5 py-0.5 rounded border text-[9.5px] font-bold {{ $icLn['priority_badge'] }}" title="{{ $icLn['priority_reason'] }}">
+                                            {{ $icLn['priority_code'] }}
+                                        </span>
+                                    @else
+                                        <span class="text-slate-400">-</span>
+                                    @endif
+                                </td>
                                 <td class="py-2 px-2 text-center">
                                     <span class="px-2 py-0.5 rounded border text-[10px] font-bold {{ $ln['grade']['badge'] }}">
                                         {{ $ln['oee'] >= 85 ? 'World Class' : ($ln['oee'] >= 65 ? 'Moderate' : 'Low') }}
@@ -275,6 +293,127 @@
                 </table>
             </div>
         </div>
+
+        {{-- ================================================================ --}}
+        {{-- 2B. ANALISA KEDATANGAN RAW MATERIAL CUSTOMER VS KAPASITAS &      --}}
+        {{--     PRIORITAS PERBAIKAN PER LINE                                 --}}
+        {{-- ================================================================ --}}
+        @if(!empty($oee['repair_priority']))
+            <div class="rounded-lg border border-[#d1d3e2] bg-white overflow-hidden shadow-2xs">
+                <div class="px-4 py-2.5 bg-[#f8f9fc] border-b border-[#e3e6f0] flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h3 class="text-xs font-extrabold text-[#4e73df] flex items-center gap-1.5">
+                            <i data-lucide="package-check" class="w-4 h-4 text-[#1cc88a]"></i>
+                            Analisa Kedatangan Raw Material Customer vs Kapasitas &amp; Prioritas Perbaikan ({{ $oee['month_name'] }} {{ $oee['year'] }})
+                        </h3>
+                        <p class="text-[10.5px] text-slate-500 mt-0.5">
+                            Sumber live: <span class="font-mono font-semibold">project_epindo.incoming</span> (Raw Material Customer) vs kapasitas <span class="font-mono font-semibold">kapasitas_dm_hanger × take_time</span> &amp; OEE/Downtime per line.
+                        </p>
+                    </div>
+                    <div class="flex items-center gap-1.5 text-[10px] font-bold">
+                        <span class="px-2 py-0.5 rounded border bg-rose-100 text-rose-800 border-rose-300">P1 Kritis</span>
+                        <span class="px-2 py-0.5 rounded border bg-amber-100 text-amber-800 border-amber-300">P2 Tinggi</span>
+                        <span class="px-2 py-0.5 rounded border bg-emerald-100 text-emerald-800 border-emerald-300">P3 Normal</span>
+                    </div>
+                </div>
+
+                <div class="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                    <div class="lg:col-span-5">
+                        <div class="text-[11px] font-bold text-slate-700 mb-1.5">Perbandingan Incoming Raw Material vs Kapasitas (dm²)</div>
+                        <div class="h-[235px] relative">
+                            <canvas id="oee-incoming-cap-chart"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="lg:col-span-7 space-y-2">
+                        <div class="text-[11px] font-bold text-slate-700">Urutan Prioritas Perbaikan Berdasarkan Beban Material &amp; OEE:</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            @foreach($oee['repair_priority'] as $rp)
+                                <div onclick="selectOeeLine('{{ $rp['line'] }}')"
+                                     class="cursor-pointer rounded-lg border border-[#e3e6f0] hover:border-[#4e73df] bg-[#f8f9fc]/70 p-2.5 transition">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <div class="flex items-center gap-1.5">
+                                            <span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#4e73df] text-white text-[10px] font-extrabold">#{{ $rp['rank'] }}</span>
+                                            <span class="text-xs font-extrabold text-slate-800">Line {{ $rp['line'] }}</span>
+                                        </div>
+                                        <span class="px-2 py-0.5 rounded border text-[10px] font-bold {{ $rp['priority_badge'] }}">{{ $rp['priority_label'] }}</span>
+                                    </div>
+                                    <div class="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[10.5px] font-mono text-slate-600">
+                                        <span>Incoming: <b>{{ number_format($rp['incoming_dm2'], 0, ',', '.') }} dm²</b> ({{ $rp['incoming_lots'] }} lot)</span>
+                                        <span>Kap: <b>{{ number_format($rp['capacity_dm2'], 0, ',', '.') }} dm²</b></span>
+                                        <span>Beban: <b class="{{ $rp['load_pct'] >= 90 ? 'text-rose-700' : ($rp['load_pct'] >= 60 ? 'text-amber-700' : 'text-emerald-700') }}">{{ number_format($rp['load_pct'], 1) }}%</b></span>
+                                    </div>
+                                    <p class="mt-1 text-[10.5px] text-slate-600 leading-snug">{{ $rp['priority_reason'] }}</p>
+                                </div>
+                            @endforeach
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <script>
+            (function () {
+                function drawIncCapChart() {
+                    if (typeof Chart === 'undefined') return;
+                    const el = document.getElementById('oee-incoming-cap-chart');
+                    if (!el) return;
+                    const rows = @json($oee['lines']);
+                    new Chart(el.getContext('2d'), {
+                        type: 'bar',
+                        data: {
+                            labels: rows.map(r => r.line),
+                            datasets: [
+                                {
+                                    label: 'Incoming Raw Material (dm²)',
+                                    data: rows.map(r => (r.incoming_vs_capacity && r.incoming_vs_capacity.incoming_dm2) || 0),
+                                    backgroundColor: rows.map(r => {
+                                        const pct = (r.incoming_vs_capacity && r.incoming_vs_capacity.load_pct) || 0;
+                                        return pct >= 90 ? 'rgba(231,74,59,0.85)' : (pct >= 60 ? 'rgba(246,194,62,0.85)' : 'rgba(28,200,138,0.85)');
+                                    }),
+                                    borderRadius: 4,
+                                },
+                                {
+                                    label: 'Kapasitas Produksi (dm²)',
+                                    data: rows.map(r => (r.incoming_vs_capacity && r.incoming_vs_capacity.capacity_dm2) || 0),
+                                    backgroundColor: 'rgba(78,115,223,0.35)',
+                                    borderColor: '#4e73df',
+                                    borderWidth: 1.5,
+                                    borderRadius: 4,
+                                }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } },
+                                tooltip: {
+                                    callbacks: {
+                                        label: (ctx) => `${ctx.dataset.label}: ${Math.round(ctx.raw).toLocaleString('id-ID')} dm²`
+                                    }
+                                }
+                            },
+                            scales: {
+                                y: {
+                                    beginAtZero: true,
+                                    ticks: {
+                                        font: { size: 9.5 },
+                                        callback: (v) => v >= 1000 ? (v / 1000).toLocaleString('id-ID') + 'k' : v
+                                    }
+                                },
+                                x: { ticks: { font: { size: 10, weight: 'bold' } } }
+                            }
+                        }
+                    });
+                }
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', drawIncCapChart);
+                } else {
+                    drawIncCapChart();
+                }
+            })();
+            </script>
+        @endif
 
         {{-- ================================================================ --}}
         {{-- 3. GRAFIK INTERAKTIF HARIAN OEE (DI BAWAH GRAFIK UTAMA SEMUA LINE)--}}

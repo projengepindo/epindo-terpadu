@@ -24,7 +24,12 @@
 
             @if (! $erpConnected)
                 <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-4">
-                    <p class="text-xs text-amber-800 font-medium">Database ERP belum dikonfigurasi.</p>
+                    <p class="text-xs text-amber-800 font-medium">Database ERP belum dikonfigurasi atau gagal terhubung.</p>
+                    @if (! empty($erpError))
+                        <p class="mt-2 rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-mono text-rose-700 break-all">
+                            {{ $erpError }}
+                        </p>
+                    @endif
                     <ul class="mt-2 text-xs text-amber-700 space-y-1 list-disc list-inside">
                         <li>Isi <code>EPINDO_MASTER_ENABLED=true</code> di <code>.env</code></li>
                         <li>Isi <code>EPINDO_MASTER_USERNAME</code> dan <code>EPINDO_MASTER_PASSWORD</code></li>

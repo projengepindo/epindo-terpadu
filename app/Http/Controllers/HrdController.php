@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
@@ -18,8 +19,8 @@ class HrdController extends Controller
 
         $minDate = (string) config('epindo.sync_start_date', '2026-01-01');
         $minYear = (int) date('Y', strtotime($minDate));
-        $year = max($minYear, (int) $request->query('year', 2026));
-        $month = max(1, min(12, (int) $request->query('month', 12)));
+        $year = max($minYear, (int) $request->query('year', (int) now()->year));
+        $month = max(1, min(12, (int) $request->query('month', (int) now()->month)));
         $attDate = trim((string) $request->query('att_date', now()->toDateString()));
         if ($attDate < $minDate) {
             $attDate = $minDate;
@@ -60,20 +61,36 @@ class HrdController extends Controller
             try {
                 $m = DB::connection('epindo_master');
 
-                $allEmp = $m->table('karyawan_all')
-                    ->orderBy('divisi')
-                    ->orderBy('lane')
-                    ->orderBy('sub_departemen')
-                    ->orderBy('nama')
-                    ->get([
-                        'id', 'nik', 'nama', 'no_hp', 'tgl_lahir', 'divisi', 'sub_departemen', 'jabatan', 'posisi',
-                        'lane', 'status', 'keterangan', 'waktu_bergabung', 'tgl_mulai_kontrak', 'tgl_berakhir_kontrak',
-                        'cuti_total', 'cuti_terpakai', 'cuti_sisa', 'updated_at',
-                    ]);
+                $allEmp = app()->runningUnitTests()
+                    ? $m->table('karyawan_all')
+                        ->orderBy('divisi')
+                        ->orderBy('lane')
+                        ->orderBy('sub_departemen')
+                        ->orderBy('nama')
+                        ->get([
+                            'id', 'nik', 'nama', 'no_hp', 'tgl_lahir', 'divisi', 'sub_departemen', 'jabatan', 'posisi',
+                            'lane', 'status', 'keterangan', 'waktu_bergabung', 'tgl_mulai_kontrak', 'tgl_berakhir_kontrak',
+                            'cuti_total', 'cuti_terpakai', 'cuti_sisa', 'updated_at',
+                        ])
+                    : Cache::remember('hrd.karyawan_all', 120, fn () => $m->table('karyawan_all')
+                        ->orderBy('divisi')
+                        ->orderBy('lane')
+                        ->orderBy('sub_departemen')
+                        ->orderBy('nama')
+                        ->get([
+                            'id', 'nik', 'nama', 'no_hp', 'tgl_lahir', 'divisi', 'sub_departemen', 'jabatan', 'posisi',
+                            'lane', 'status', 'keterangan', 'waktu_bergabung', 'tgl_mulai_kontrak', 'tgl_berakhir_kontrak',
+                            'cuti_total', 'cuti_terpakai', 'cuti_sisa', 'updated_at',
+                        ]));
 
-                $selectedEnd = Carbon::create($year, $month, 1)->endOfMonth();
+                $selectedStart = Carbon::create($year, $month, 1)->startOfMonth();
+                $selectedEnd = $selectedStart->copy()->endOfMonth();
+                $rangeStart = max($minDate, $selectedStart->toDateString());
+                $rangeEndExclusive = $selectedStart->copy()->addMonth()->toDateString();
 
-                $resolveDates = function ($e) {
+                // Pre-parse tanggal bergabung & non-aktif sekali per karyawan (hindari ~39x Carbon::parse per karyawan).
+                $dateMeta = [];
+                foreach ($allEmp as $e) {
                     $joinDate = null;
                     if (! empty($e->waktu_bergabung)) {
                         try {
@@ -92,9 +109,10 @@ class HrdController extends Controller
                             }
                         }
                     }
+                    $dateMeta[$e->id] = [$joinDate, $isCurrActive, $endDate];
+                }
 
-                    return [$joinDate, $isCurrActive, $endDate];
-                };
+                $resolveDates = fn ($e) => $dateMeta[$e->id] ?? [null, false, null];
 
                 $isActiveAt = function ($e, Carbon $asOf) use ($resolveDates): bool {
                     [$joinDate, $isCurrActive, $endDate] = $resolveDates($e);
@@ -270,33 +288,29 @@ class HrdController extends Controller
                 $cutiCountMonth = (int) $applyKaryawanSqlFilter(
                     $m->table('pemakaian_cuti as pc')
                         ->leftJoin('karyawan_all as k', 'k.id', '=', 'pc.id_karyawan_all')
-                        ->whereDate('pc.tgl_mulai', '>=', $minDate)
-                        ->whereYear('pc.tgl_mulai', $year)
-                        ->whereMonth('pc.tgl_mulai', $month)
+                        ->where('pc.tgl_mulai', '>=', $rangeStart)
+                        ->where('pc.tgl_mulai', '<', $rangeEndExclusive)
                 )->count();
 
                 $izinCountMonth = (int) $applyKaryawanSqlFilter(
                     $m->table('pemakaian_izin_sakit as pis')
                         ->leftJoin('karyawan_all as k', 'k.id', '=', 'pis.id_karyawan_all')
-                        ->whereDate('pis.tgl_mulai', '>=', $minDate)
-                        ->whereYear('pis.tgl_mulai', $year)
-                        ->whereMonth('pis.tgl_mulai', $month)
+                        ->where('pis.tgl_mulai', '>=', $rangeStart)
+                        ->where('pis.tgl_mulai', '<', $rangeEndExclusive)
                 )->count()
                     + (int) $applyKaryawanSqlFilter(
                         $m->table('izin_setengah_hari as iz')
                             ->leftJoin('karyawan_all as k', 'k.id', '=', 'iz.id_karyawan_all')
                             ->whereNull('iz.deleted_at')
-                            ->whereDate('iz.tanggal', '>=', $minDate)
-                            ->whereYear('iz.tanggal', $year)
-                            ->whereMonth('iz.tanggal', $month)
+                            ->where('iz.tanggal', '>=', $rangeStart)
+                            ->where('iz.tanggal', '<', $rangeEndExclusive)
                     )->count();
 
                 $lemburCountMonth = (int) $applyKaryawanSqlFilter(
                     $m->table('lembur_karyawan as lb')
                         ->leftJoin('karyawan_all as k', 'k.id', '=', 'lb.id_karyawan_all')
-                        ->whereDate('lb.tgl_mulai', '>=', $minDate)
-                        ->whereYear('lb.tgl_mulai', $year)
-                        ->whereMonth('lb.tgl_mulai', $month)
+                        ->where('lb.tgl_mulai', '>=', $rangeStart)
+                        ->where('lb.tgl_mulai', '<', $rangeEndExclusive)
                 )->count();
 
                 if ($tab === 'attendance') {
@@ -325,9 +339,8 @@ class HrdController extends Controller
                     $cRows = $applyKaryawanSqlFilter(
                         $m->table('pemakaian_cuti as pc')
                             ->leftJoin('karyawan_all as k', 'k.id', '=', 'pc.id_karyawan_all')
-                            ->whereDate('pc.tgl_mulai', '>=', $minDate)
-                            ->whereYear('pc.tgl_mulai', $year)
-                            ->whereMonth('pc.tgl_mulai', $month)
+                            ->where('pc.tgl_mulai', '>=', $rangeStart)
+                            ->where('pc.tgl_mulai', '<', $rangeEndExclusive)
                     )
                         ->orderByDesc('pc.tgl_mulai')
                         ->limit(100)
@@ -338,9 +351,8 @@ class HrdController extends Controller
                         $m->table('izin_setengah_hari as iz')
                             ->leftJoin('karyawan_all as k', 'k.id', '=', 'iz.id_karyawan_all')
                             ->whereNull('iz.deleted_at')
-                            ->whereDate('iz.tanggal', '>=', $minDate)
-                            ->whereYear('iz.tanggal', $year)
-                            ->whereMonth('iz.tanggal', $month)
+                            ->where('iz.tanggal', '>=', $rangeStart)
+                            ->where('iz.tanggal', '<', $rangeEndExclusive)
                     )
                         ->orderByDesc('iz.tanggal')
                         ->limit(80)
@@ -350,9 +362,8 @@ class HrdController extends Controller
                     $lRows = $applyKaryawanSqlFilter(
                         $m->table('lembur_karyawan as lb')
                             ->leftJoin('karyawan_all as k', 'k.id', '=', 'lb.id_karyawan_all')
-                            ->whereDate('lb.tgl_mulai', '>=', $minDate)
-                            ->whereYear('lb.tgl_mulai', $year)
-                            ->whereMonth('lb.tgl_mulai', $month)
+                            ->where('lb.tgl_mulai', '>=', $rangeStart)
+                            ->where('lb.tgl_mulai', '<', $rangeEndExclusive)
                     )
                         ->orderByDesc('lb.tgl_mulai')
                         ->limit(100)
@@ -409,6 +420,7 @@ class HrdController extends Controller
                     $trainingGrouped = $groupByOrg($tRows);
                 }
             } catch (\Throwable) {
+                Cache::put('epindo_master.available', false, 60);
             }
         }
 
@@ -436,9 +448,18 @@ class HrdController extends Controller
 
     private function isErpMasterEnabled(): bool
     {
-        return (bool) env('EPINDO_MASTER_ENABLED', true)
-            && ! empty(config('database.connections.epindo_master.host'))
-            && ! empty(config('database.connections.epindo_master.database'))
-            && ! empty(config('database.connections.epindo_master.username'));
+        if (! (bool) env('EPINDO_MASTER_ENABLED', true)
+            || empty(config('database.connections.epindo_master.host'))
+            || empty(config('database.connections.epindo_master.database'))
+            || empty(config('database.connections.epindo_master.username'))) {
+            return false;
+        }
+
+        $cached = Cache::get('epindo_master.available');
+        if ($cached !== null) {
+            return (bool) $cached;
+        }
+
+        return true;
     }
 }

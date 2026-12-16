@@ -411,10 +411,12 @@ class Orchestrator
             $finalUsage = null;
             $finalModel = null;
 
+            $rt = app(\App\Services\EngAi\EngAiSettingsService::class)->active();
+
             foreach ($deepSeekClient->chatStream($messages, [
                 'model' => $plan->deepReasoning
-                    ? config('eng_ai.deepseek.reasoner_model')
-                    : config('eng_ai.deepseek.chat_model'),
+                    ? $rt['reasoner_model']
+                    : $rt['chat_model'],
             ]) as $chunk) {
                 $accumulatedAnswer .= $chunk['content'];
 
@@ -535,7 +537,7 @@ class Orchestrator
 
         foreach ($map as $intent => $needles) {
             foreach ($needles as $needle) {
-                if (Str::contains($text, $needle)) {
+                if (preg_match('/\b'.preg_quote($needle, '/').'\b/u', $text) === 1) {
                     return $intent;
                 }
             }
