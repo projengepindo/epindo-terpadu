@@ -93,7 +93,7 @@ class SolutionAnalysisController extends Controller
             ->orderBy('sort_order')
             ->orderBy('id')
             ->with(['items' => function ($q) {
-                $q->latest('test_date')->latest('id')->limit(1);
+                $q->orderBy('test_date')->orderBy('id');
             }])
             ->get();
 

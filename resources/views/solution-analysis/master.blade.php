@@ -79,27 +79,55 @@
                             </tr>
                             @foreach($groupSchedules as $schedule)
                                 @php
-                                    $latestItem = $schedule->items->first();
-                                    $statusColor = 'slate'; // default: tidak dilaksanakan (merah)
+                                    // Group items by test_date (day) for quick lookup
+                                    $itemsByDate = $schedule->items->groupBy(fn ($item) => $item->test_date->format('Y-m-d'));
+                                    
+                                    // Helper to get status dot for a specific date
+                                    $getDayStatus = function ($dateStr) use ($itemsByDate) {
+                                        $dayItems = $itemsByDate->get($dateStr, collect());
+                                        if ($dayItems->isEmpty()) {
+                                            return ['color' => 'slate', 'title' => 'Belum dijadwalkan / Belum dilaksanakan', 'dot' => false];
+                                        }
+                                        // Prioritize done items, then pending, then skipped
+                                        $doneItem = $dayItems->firstWhere('status', 'done');
+                                        if ($doneItem) {
+                                            if ($doneItem->verdict === 'pass') {
+                                                return ['color' => 'emerald', 'title' => 'PASS - Dalam standar', 'dot' => true];
+                                            } elseif ($doneItem->verdict === 'fail') {
+                                                return ['color' => 'rose', 'title' => 'FAIL - Di luar standar', 'dot' => true];
+                                            } elseif ($doneItem->verdict === 'warning') {
+                                                return ['color' => 'amber', 'title' => 'WARNING - Mendekati batas', 'dot' => true];
+                                            }
+                                            return ['color' => 'blue', 'title' => 'Selesai (tanpa verdict)', 'dot' => true];
+                                        }
+                                        $pendingItem = $dayItems->firstWhere('status', 'pending');
+                                        if ($pendingItem) {
+                                            return ['color' => 'blue', 'title' => 'Pending - Menunggu pengisian', 'dot' => true];
+                                        }
+                                        $skippedItem = $dayItems->firstWhere('status', 'skipped');
+                                        if ($skippedItem) {
+                                            return ['color' => 'slate', 'title' => 'Dilewati', 'dot' => true];
+                                        }
+                                        return ['color' => 'slate', 'title' => 'Belum dilaksanakan', 'dot' => false];
+                                    };
+                                    
+                                    // Overall latest status for the status column
+                                    $latestItem = $schedule->items->last();
+                                    $statusColor = 'slate';
                                     $statusTitle = 'Belum dilaksanakan';
                                     if ($latestItem) {
                                         if ($latestItem->status === 'done') {
                                             if ($latestItem->verdict === 'pass') {
-                                                $statusColor = 'emerald'; // hijau
-                                                $statusTitle = 'Dalam standar (PASS)';
+                                                $statusColor = 'emerald'; $statusTitle = 'Dalam standar (PASS)';
                                             } elseif (in_array($latestItem->verdict, ['fail', 'warning'])) {
-                                                $statusColor = 'amber'; // kuning
-                                                $statusTitle = 'Di luar standar ('.strtoupper($latestItem->verdict).')';
+                                                $statusColor = 'amber'; $statusTitle = 'Di luar standar ('.strtoupper($latestItem->verdict).')';
                                             } else {
-                                                $statusColor = 'slate';
-                                                $statusTitle = 'Selesai (tanpa verdict)';
+                                                $statusColor = 'blue'; $statusTitle = 'Selesai (tanpa verdict)';
                                             }
                                         } elseif ($latestItem->status === 'skipped') {
-                                            $statusColor = 'slate';
-                                            $statusTitle = 'Dilewati';
+                                            $statusColor = 'slate'; $statusTitle = 'Dilewati';
                                         } else {
-                                            $statusColor = 'rose'; // merah untuk pending
-                                            $statusTitle = 'Pending';
+                                            $statusColor = 'rose'; $statusTitle = 'Pending';
                                         }
                                     }
                                 @endphp
@@ -110,9 +138,47 @@
                                     </td>
                                     <td class="py-1.5 px-3 text-slate-600">{{ $schedule->frequency_label ?? $schedule->frequency_code ?? '-' }}</td>
                                     @foreach(array_keys($days) as $dayCode)
-                                        @php $mark = $schedule->schedule_days[$dayCode] ?? null; @endphp
-                                        <td class="py-1.5 px-2 text-center font-mono {{ $mark ? 'font-extrabold text-[#4e73df]' : 'text-slate-300' }}">
-                                            {{ $mark ?: '·' }}
+                                        @php
+                                            $mark = $schedule->schedule_days[$dayCode] ?? null;
+                                            $dayStatus = ['color' => 'slate', 'title' => 'Tidak dijadwalkan', 'dot' => false];
+                                            if ($mark) {
+                                                // Find the nearest date for this day code (e.g., Mon -> latest Monday)
+                                                $dayStatus = ['color' => 'slate', 'title' => 'Belum dilaksanakan', 'dot' => false];
+                                                // We'll compute per-item in the view using the schedule's items
+                                            }
+                                        @endphp
+                                        <td class="py-1.5 px-2 text-center">
+                                            @if($mark)
+                                                @php
+                                                    // Find items for this day of week
+                                                    $dayItems = $schedule->items->filter(function ($item) use ($dayCode) {
+                                                        return $item->test_date->format('D') === $dayCode;
+                                                    });
+                                                    $dayStatus = ['color' => 'slate', 'title' => 'Belum dilaksanakan', 'dot' => false];
+                                                    if ($dayItems->isNotEmpty()) {
+                                                        $doneItem = $dayItems->firstWhere('status', 'done');
+                                                        if ($doneItem) {
+                                                            if ($doneItem->verdict === 'pass') {
+                                                                $dayStatus = ['color' => 'emerald', 'title' => 'PASS', 'dot' => true];
+                                                            } elseif ($doneItem->verdict === 'fail') {
+                                                                $dayStatus = ['color' => 'rose', 'title' => 'FAIL', 'dot' => true];
+                                                            } elseif ($doneItem->verdict === 'warning') {
+                                                                $dayStatus = ['color' => 'amber', 'title' => 'WARNING', 'dot' => true];
+                                                            } else {
+                                                                $dayStatus = ['color' => 'blue', 'title' => 'Selesai', 'dot' => true];
+                                                            }
+                                                        } elseif ($dayItems->firstWhere('status', 'pending')) {
+                                                            $dayStatus = ['color' => 'blue', 'title' => 'Pending', 'dot' => true];
+                                                        } elseif ($dayItems->firstWhere('status', 'skipped')) {
+                                                            $dayStatus = ['color' => 'slate', 'title' => 'Dilewati', 'dot' => true];
+                                                        }
+                                                    }
+                                                @endphp
+                                                <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-{{ $dayStatus['color'] }}-500 text-white text-[10px] font-bold"
+                                                      title="{{ $dayStatus['title'] }}">{{ $dayStatus['dot'] ? '●' : $mark }}</span>
+                                            @else
+                                                <span class="text-slate-300">·</span>
+                                            @endif
                                         </td>
                                     @endforeach
                                     <td class="py-1.5 px-3 text-right font-mono text-slate-600">
