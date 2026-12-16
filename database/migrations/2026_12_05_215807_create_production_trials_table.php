@@ -8,6 +8,10 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (Schema::hasTable('production_trials')) {
+            return;
+        }
+
         Schema::create('production_trials', function (Blueprint $table) {
             $table->id();
             $table->string('number')->unique()->index(); // Nomor kartu produksi trial

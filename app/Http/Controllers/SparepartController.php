@@ -57,7 +57,7 @@ class SparepartController extends Controller
         $monthIn = (float) MachineSparepartMovement::where('type', 'in')->where('tanggal', '>=', $monthStart)->sum('qty');
         $monthOut = (float) MachineSparepartMovement::where('type', 'out')->where('tanggal', '>=', $monthStart)->sum('qty');
 
-        $movements = MachineSparepartMovement::with(['sparepart', 'machine', 'repairOrder', 'creator'])
+        $movements = MachineSparepartMovement::with(['sparepart', 'machine', 'repairOrder', 'pmExecution.plan', 'creator'])
             ->latest('tanggal')
             ->latest('id')
             ->limit(60)

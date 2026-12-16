@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * Jadwal Preventive Maintenance hasil generate (atau edit manual).
@@ -56,5 +57,10 @@ class MaintenancePmSchedule extends Model
     public function updater(): BelongsTo
     {
         return $this->belongsTo(User::class, 'updated_by');
+    }
+
+    public function execution(): HasOne
+    {
+        return $this->hasOne(MaintenancePmExecution::class, 'maintenance_pm_schedule_id');
     }
 }

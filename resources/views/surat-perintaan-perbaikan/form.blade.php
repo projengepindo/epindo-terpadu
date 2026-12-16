@@ -6,6 +6,7 @@
 @php
     $user = auth()->user();
     $isEdit = $order !== null;
+    $pmPrefill = $pmPrefill ?? null;
     $reqDate = old('tanggal_request', $order?->tanggal_request?->format('Y-m-d') ?? $today->format('Y-m-d'));
     $commitDate = old('commitment_date', $order?->effective_commitment_date?->format('Y-m-d') ?? $reqDate);
     $jobsList = old('jobs', $order?->jobs?->map(fn($j) => [
@@ -15,7 +16,7 @@
         'target_date' => $j->target_date->format('Y-m-d'),
         'realisasi' => $j->realisasi,
     ])->all() ?? [[
-        'jenis_pekerjaan' => '',
+        'jenis_pekerjaan' => $pmPrefill['jenis_pekerjaan'] ?? '',
         'unit' => 1,
         'satuan' => 'Unit',
         'target_date' => $commitDate,
@@ -29,7 +30,7 @@
             <div>
                 <div class="flex items-center gap-2">
                     <span class="px-2 py-0.5 bg-[#4e73df] text-white font-mono text-[10px] font-bold rounded">FES-AGA-0-007</span>
-                    <span class="text-xs text-slate-500 font-semibold">User Aktif: {{ $user->name }} ({{ $user->level->label() }})</span>
+                    <span class="text-xs text-slate-500 font-semibold">User Aktif: {{ $user->name }} ({{ $user->level?->label() ?? $user->role?->label() ?? 'User' }})</span>
                     @if($isEdit)
                         <span class="px-2 py-0.5 rounded border text-[10px] font-bold {{ $order->status->badgeClasses() }}">{{ $order->status->value }}</span>
                     @endif
@@ -55,6 +56,27 @@
             </div>
         @endif
 
+        @if($pmPrefill)
+            <div class="mx-6 mt-5 p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <b>Tindak Lanjut Temuan Preventive Maintenance:</b> {{ $pmPrefill['label'] }}
+                </div>
+                <a href="{{ route('preventive-maintenance.index') }}" class="text-[11px] font-bold text-[#4e73df] hover:underline">Kembali ke PM →</a>
+            </div>
+        @elseif($isEdit && $order->sourcePmExecution)
+            <div class="mx-6 mt-5 p-3.5 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <b>Terhubung dengan Temuan PM:</b>
+                    {{ $order->maintenanceMachine?->name ?? $order->nama_alat }}
+                    @if($order->sourcePmExecution->plan)
+                        · {{ $order->sourcePmExecution->plan->name }}
+                    @endif
+                    ({{ $order->sourcePmExecution->scheduled_date?->format('d-m-Y') }})
+                </div>
+                <a href="{{ route('preventive-maintenance.index') }}" class="text-[11px] font-bold text-[#4e73df] hover:underline">Lihat Modul PM →</a>
+            </div>
+        @endif
+
         <form id="spp-main-form" method="POST" action="{{ $isEdit ? route('surat-perintaan-perbaikan.update', $order) : route('surat-perintaan-perbaikan.store') }}" enctype="multipart/form-data" class="p-5 sm:p-6 space-y-6">
             @csrf
             @if($isEdit) @method('PUT') @endif
@@ -63,6 +85,12 @@
             <input type="hidden" name="sketch_changed" id="f-sketch-changed" value="0">
             @if(!$isEdit)
                 <input type="hidden" name="diminta_signature_data" id="f-initial-diminta-sig">
+                @if(old('maintenance_machine_id', $pmPrefill['maintenance_machine_id'] ?? null))
+                    <input type="hidden" name="maintenance_machine_id" value="{{ old('maintenance_machine_id', $pmPrefill['maintenance_machine_id'] ?? null) }}">
+                @endif
+                @if(old('source_pm_execution_id', $pmPrefill['source_pm_execution_id'] ?? null))
+                    <input type="hidden" name="source_pm_execution_id" value="{{ old('source_pm_execution_id', $pmPrefill['source_pm_execution_id'] ?? null) }}">
+                @endif
             @endif
 
             {{-- 1. Identitas Surat & Kesanggupan Tanggal Perbaikan --}}
@@ -89,7 +117,7 @@
                         <label class="block text-xs font-bold text-slate-700 mb-1">Kepada *</label>
                         <select name="kepada" required class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold">
                             @foreach(['GA', 'Maintenance', 'Engineering'] as $dept)
-                                <option value="{{ $dept }}" @selected(old('kepada', $order?->kepada ?? 'GA') === $dept)>{{ $dept }}</option>
+                                <option value="{{ $dept }}" @selected(old('kepada', $order?->kepada ?? ($pmPrefill['kepada'] ?? 'GA')) === $dept)>{{ $dept }}</option>
                             @endforeach
                         </select>
                     </div>
@@ -212,7 +240,7 @@
 
                 <div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">1. Nama Alat / Equipment / Tool / Job :</label>
-                    <input type="text" name="nama_alat" value="{{ old('nama_alat', $order?->nama_alat) }}" placeholder="Contoh: Lantai Grating & Konstruksi Line PZIR" class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium">
+                    <input type="text" name="nama_alat" value="{{ old('nama_alat', $order?->nama_alat ?? ($pmPrefill['nama_alat'] ?? '')) }}" placeholder="Contoh: Lantai Grating & Konstruksi Line PZIR" class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium">
                 </div>
 
                 <div class="overflow-x-auto border border-slate-200 rounded-xl">
@@ -246,7 +274,7 @@
 
                 <div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">2. Detail (Jika ada gambar harap dilampirkan dengan menggunakan kertas lain) :</label>
-                    <textarea name="detail" rows="2" class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs">{{ old('detail', $order?->detail) }}</textarea>
+                    <textarea name="detail" rows="2" class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs">{{ old('detail', $order?->detail ?? ($pmPrefill['detail'] ?? '')) }}</textarea>
                 </div>
             </div>
 

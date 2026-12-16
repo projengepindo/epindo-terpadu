@@ -101,17 +101,21 @@
                     class="px-3 py-2 btn-epindo-blue rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5">
                     <i data-lucide="plus" class="w-3.5 h-3.5"></i> Input PM
                 </a>
-                <form method="POST" action="{{ route('preventive-maintenance.kpi-sync') }}" class="shrink-0">
-                    @csrf
-                    <input type="hidden" name="month" value="{{ $month }}">
-                    <input type="hidden" name="year" value="{{ $year }}">
-                    <button type="submit" title="Perbarui KPI MNT-01 dengan % PM Completion periode ini"
+                @if($canManagePm)
+                    <button type="submit" form="pm-kpi-sync-form" title="Perbarui KPI MNT-01 dengan % PM Completion periode ini"
                         class="px-3 py-2 btn-epindo-green rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap">
                         <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sync KPI
                     </button>
-                </form>
+                @endif
             </div>
         </form>
+        @if($canManagePm)
+            <form id="pm-kpi-sync-form" method="POST" action="{{ route('preventive-maintenance.kpi-sync') }}" class="hidden">
+                @csrf
+                <input type="hidden" name="month" value="{{ $month }}">
+                <input type="hidden" name="year" value="{{ $year }}">
+            </form>
+        @endif
     </div>
 
     {{-- KPI Cards --}}
@@ -454,10 +458,12 @@
                     class="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-[#d1d3e2] rounded-lg text-[11px] font-extrabold flex items-center gap-1.5 whitespace-nowrap">
                     <i data-lucide="file-text" class="w-3.5 h-3.5 text-[#4e73df]"></i> Print Checksheet per Mesin
                 </a>
-                <a href="{{ route('preventive-maintenance.raw') }}"
-                    class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-[11px] font-extrabold flex items-center gap-1.5 whitespace-nowrap">
-                    <i data-lucide="database" class="w-3.5 h-3.5"></i> Tabel Mentah DB
-                </a>
+                @if($canManagePm)
+                    <a href="{{ route('preventive-maintenance.raw') }}"
+                        class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-[11px] font-extrabold flex items-center gap-1.5 whitespace-nowrap">
+                        <i data-lucide="database" class="w-3.5 h-3.5"></i> Tabel Mentah DB
+                    </a>
+                @endif
                 @if($canManagePm)
                     <a href="#master-pm-plans"
                         class="px-3 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-lg text-[11px] font-extrabold flex items-center gap-1.5 whitespace-nowrap">
@@ -856,12 +862,19 @@
                     @csrf
                     <div>
                         <label class="block font-bold text-slate-600 mb-1">Rencana PM *</label>
-                        <select name="maintenance_pm_plan_id" required class="w-full px-3 py-2 border border-[#d1d3e2] rounded-lg">
+                        <select id="pm-exec-plan-select" name="maintenance_pm_plan_id" required class="w-full px-3 py-2 border border-[#d1d3e2] rounded-lg">
                             <option value="">— Pilih Rencana PM —</option>
                             @foreach($plans as $plan)
                                 <option value="{{ $plan->id }}">{{ $plan->machine?->line_code }} · {{ $plan->machine?->name }} — {{ $plan->name }} ({{ $plan->frequency }})</option>
                             @endforeach
                         </select>
+                    </div>
+                    <div id="pm-dynamic-checklist-box" class="hidden p-2.5 rounded-lg bg-[#f8f9fc] border border-[#e3e6f0] space-y-1.5">
+                        <div class="flex items-center justify-between">
+                            <span class="text-[11px] font-bold text-[#4e73df]">Checklist Pengecekan Item</span>
+                            <span id="pm-dynamic-checklist-count" class="text-[10px] font-mono text-slate-500"></span>
+                        </div>
+                        <div id="pm-dynamic-checklist-rows" class="space-y-1.5 max-h-56 overflow-y-auto pr-1"></div>
                     </div>
                     <div class="grid grid-cols-2 gap-2.5">
                         <div>
@@ -905,6 +918,24 @@
                         <label class="block font-bold text-slate-600 mb-1">Tindakan yang Diambil</label>
                         <textarea name="action_taken" rows="2" placeholder="mis. Pengetatan baut, replenish oli..." class="w-full px-3 py-2 border border-[#d1d3e2] rounded-lg"></textarea>
                     </div>
+                    @if(isset($spareparts) && $spareparts->isNotEmpty())
+                        <div class="p-2.5 rounded-lg bg-[#f8f9fc] border border-[#e3e6f0] space-y-2">
+                            <div class="text-[11px] font-bold text-slate-700">Pemakaian Sparepart (Opsional)</div>
+                            <div class="grid grid-cols-3 gap-2">
+                                <div class="col-span-2">
+                                    <select name="sparepart_id" class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg bg-white">
+                                        <option value="">— Tanpa Sparepart —</option>
+                                        @foreach($spareparts as $sp)
+                                            <option value="{{ $sp->id }}">{{ $sp->code }} — {{ $sp->nama_part }} (Stok: {{ $sp->stok_aktual }} {{ $sp->satuan }})</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div>
+                                    <input type="number" step="0.01" min="0.01" name="sparepart_qty" placeholder="Qty" class="w-full px-2.5 py-1.5 border border-[#d1d3e2] rounded-lg font-mono bg-white">
+                                </div>
+                            </div>
+                        </div>
+                    @endif
                     <div class="flex justify-end">
                         <button type="submit" class="px-5 py-2 btn-epindo-green rounded-lg text-xs font-extrabold flex items-center gap-1.5">
                             <i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan Hasil PM
@@ -963,9 +994,24 @@
                             <span class="text-xs font-bold text-amber-900 truncate">{{ $f['machine_name'] }}</span>
                             <span class="px-2 py-0.5 rounded bg-amber-200 text-amber-900 text-[10px] font-bold">{{ $f['total_findings'] }} temuan</span>
                         </div>
-                        <ul class="mt-1.5 space-y-0.5">
+                        <ul class="mt-1.5 space-y-1">
                             @foreach($f['items'] as $it)
-                                <li class="text-[10px] text-slate-700 leading-snug">• {{ $it['scheduled_date'] }} — {{ \Illuminate\Support\Str::limit($it['findings'], 70) }}</li>
+                                <li class="text-[10px] text-slate-700 leading-snug flex items-start justify-between gap-2">
+                                    <span>• {{ $it['scheduled_date'] }} — {{ \Illuminate\Support\Str::limit($it['findings'], 70) }}</span>
+                                    @if(!empty($it['repair_order']))
+                                        <a href="{{ route('surat-perintaan-perbaikan.edit', $it['repair_order']['id']) }}"
+                                           class="shrink-0 px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 hover:bg-blue-200 font-mono font-bold text-[9px]"
+                                           title="Buka SPP tindak lanjut">
+                                            {{ $it['repair_order']['nomor'] }}
+                                        </a>
+                                    @elseif(!empty($it['execution_id']) && auth()->user()?->can('create', \App\Models\RepairOrder::class))
+                                        <a href="{{ route('surat-perintaan-perbaikan.create', ['pm_execution_id' => $it['execution_id']]) }}"
+                                           class="shrink-0 px-1.5 py-0.5 rounded bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 font-bold text-[9px]"
+                                           title="Buat Surat Permintaan Perbaikan dari temuan PM ini">
+                                            Buat SPP →
+                                        </a>
+                                    @endif
+                                </li>
                             @endforeach
                         </ul>
                     </div>
@@ -973,6 +1019,53 @@
                     <div class="py-5 text-center text-slate-400 text-[11px]">Tidak ada temuan PM pada periode ini.</div>
                 @endforelse
             </div>
+
+            {{-- Analitik Checklist NG & Biaya Sparepart PM --}}
+            @if(isset($pmAnalytics))
+            <div class="bg-white rounded-xl border border-[#e3e6f0] p-4 space-y-2.5">
+                <h2 class="text-sm font-extrabold text-[#4e73df] flex items-center gap-1.5">
+                    <i data-lucide="activity" class="w-4 h-4"></i> Item Checklist NG &amp; Sparepart PM
+                </h2>
+                <div class="grid grid-cols-2 gap-2">
+                    <div class="p-2.5 rounded-lg bg-rose-50 border border-rose-200">
+                        <div class="text-[10px] font-bold uppercase text-rose-700">Item NG</div>
+                        <div class="text-lg font-extrabold font-mono text-rose-800">{{ $pmAnalytics['ng_total'] }}</div>
+                    </div>
+                    <div class="p-2.5 rounded-lg bg-blue-50 border border-blue-200">
+                        <div class="text-[10px] font-bold uppercase text-blue-700">Biaya Sparepart PM</div>
+                        <div class="text-sm font-extrabold font-mono text-blue-900 mt-0.5">Rp {{ number_format($pmAnalytics['sparepart_total_cost'], 0, ',', '.') }}</div>
+                        <div class="text-[10px] text-blue-700">{{ $pmAnalytics['sparepart_tx_count'] }} transaksi</div>
+                    </div>
+                </div>
+                @if(!empty($pmAnalytics['ng_items']))
+                    <div class="space-y-1">
+                        <div class="text-[10px] font-bold uppercase text-slate-500">Daftar Item NG Terbaru</div>
+                        <ul class="space-y-1">
+                            @foreach($pmAnalytics['ng_items'] as $ng)
+                                <li class="text-[10px] text-slate-700 bg-rose-50/60 border border-rose-100 rounded px-2 py-1 leading-snug">
+                                    <span class="font-bold text-rose-800">{{ $ng['machine_name'] }}</span> · {{ $ng['item_name'] }}
+                                    @if($ng['measured_value'])<span class="font-mono text-rose-700">({{ $ng['measured_value'] }})</span>@endif
+                                    <span class="text-slate-400">— {{ $ng['scheduled_date'] }}</span>
+                                </li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
+                @if(!empty($pmAnalytics['sparepart_items']))
+                    <div class="space-y-1 pt-1 border-t border-[#e3e6f0]">
+                        <div class="text-[10px] font-bold uppercase text-slate-500">Pemakaian Sparepart PM</div>
+                        <ul class="space-y-1">
+                            @foreach($pmAnalytics['sparepart_items'] as $sp)
+                                <li class="text-[10px] text-slate-700 flex items-center justify-between gap-2">
+                                    <span class="truncate">• <span class="font-mono font-bold">{{ $sp['code'] }}</span> {{ $sp['nama_part'] }} ({{ $sp['qty'] }} {{ $sp['satuan'] }})</span>
+                                    <span class="shrink-0 font-mono text-slate-600">Rp {{ number_format($sp['cost'], 0, ',', '.') }}</span>
+                                </li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
+            </div>
+            @endif
 
             {{-- Master Mesin & Rencana PM --}}
             <div id="master-pm-plans" class="bg-white rounded-xl border border-[#e3e6f0] p-4 space-y-3">
@@ -1334,4 +1427,94 @@
     }
 </script>
 @endif
+@php
+    $pmPlanChecklistsMap = [];
+    foreach ($plans as $pl) {
+        $itemsPayload = [];
+        if ($pl->relationLoaded('items') && $pl->items->isNotEmpty()) {
+            foreach ($pl->items as $pi) {
+                $itemsPayload[] = [
+                    'id' => $pi->id,
+                    'item_name' => $pi->item_name,
+                    'method' => $pi->method,
+                    'standard' => $pi->standard,
+                    'input_type' => $pi->input_type,
+                ];
+            }
+        } elseif (is_array($pl->checklist)) {
+            foreach ($pl->checklist as $rawLine) {
+                $parsed = \App\Models\MaintenancePmPlanItem::parseRawLine((string) $rawLine);
+                if ($parsed['item_name'] !== '') {
+                    $itemsPayload[] = [
+                        'id' => null,
+                        'item_name' => $parsed['item_name'],
+                        'method' => $parsed['method'],
+                        'standard' => $parsed['standard'],
+                        'input_type' => $parsed['input_type'],
+                    ];
+                }
+            }
+        }
+        $pmPlanChecklistsMap[$pl->id] = $itemsPayload;
+    }
+@endphp
+<script>
+    (function () {
+        const planSelect = document.getElementById('pm-exec-plan-select');
+        const box = document.getElementById('pm-dynamic-checklist-box');
+        const rowsEl = document.getElementById('pm-dynamic-checklist-rows');
+        const countEl = document.getElementById('pm-dynamic-checklist-count');
+        if (!planSelect || !box || !rowsEl) return;
+
+        const checklistMap = @json($pmPlanChecklistsMap);
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function renderChecklist(planId) {
+            const items = checklistMap[planId] || [];
+            if (!items.length) {
+                box.classList.add('hidden');
+                rowsEl.innerHTML = '';
+                if (countEl) countEl.textContent = '';
+                return;
+            }
+            box.classList.remove('hidden');
+            if (countEl) countEl.textContent = items.length + ' item';
+            rowsEl.innerHTML = items.map((it, idx) => {
+                const meta = [it.method ? 'Metode: ' + it.method : '', it.standard ? 'Std: ' + it.standard : '']
+                    .filter(Boolean).join(' · ');
+                const planItemHidden = it.id
+                    ? `<input type="hidden" name="checklist_result[${idx}][plan_item_id]" value="${it.id}">`
+                    : '';
+                return `
+                    <div class="p-2 rounded bg-white border border-[#e3e6f0] space-y-1">
+                        ${planItemHidden}
+                        <input type="hidden" name="checklist_result[${idx}][item_name]" value="${escapeHtml(it.item_name)}">
+                        <div class="text-[11px] font-semibold text-slate-700 leading-snug">${idx + 1}. ${escapeHtml(it.item_name)}</div>
+                        ${meta ? `<div class="text-[10px] text-slate-400 leading-tight">${escapeHtml(meta)}</div>` : ''}
+                        <div class="grid grid-cols-3 gap-1.5 pt-0.5">
+                            <select name="checklist_result[${idx}][status]" class="px-2 py-1 border border-[#d1d3e2] rounded text-[11px] font-bold bg-white">
+                                <option value="ok">OK</option>
+                                <option value="ng">NG</option>
+                                <option value="na">N/A</option>
+                            </select>
+                            <input type="text" name="checklist_result[${idx}][measured_value]" placeholder="${escapeHtml(it.input_type || 'Nilai/Catatan')}" class="col-span-2 px-2 py-1 border border-[#d1d3e2] rounded text-[11px] bg-white">
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        planSelect.addEventListener('change', () => renderChecklist(planSelect.value));
+        if (planSelect.value) {
+            renderChecklist(planSelect.value);
+        }
+    })();
+</script>
 @endsection

@@ -8,6 +8,7 @@ use App\Models\MaintenancePmPlan;
 use App\Services\PreventiveMaintenanceService;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Artisan;
 
 /**

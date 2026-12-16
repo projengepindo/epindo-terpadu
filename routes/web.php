@@ -281,12 +281,9 @@ Route::middleware('auth')->group(function () {
     */
     Route::prefix('preventive-maintenance')->name('preventive-maintenance.')->group(function () {
         Route::get('/', [PreventiveMaintenanceController::class, 'index'])->name('index');
-        Route::get('/raw', [PreventiveMaintenanceController::class, 'rawTables'])->name('raw');
-        Route::get('/raw/{table}/export', [PreventiveMaintenanceController::class, 'exportRawTable'])->name('raw.export');
         Route::get('/print', [PreventiveMaintenanceController::class, 'print'])->name('print');
         Route::get('/master-schedule-print', [PreventiveMaintenanceController::class, 'printMasterSchedule'])->name('master-schedule-print');
         Route::post('/executions', [PreventiveMaintenanceController::class, 'storeExecution'])->name('executions.store');
-        Route::post('/kpi-sync', [PreventiveMaintenanceController::class, 'syncKpi'])->name('kpi-sync');
 
         // Generate schedule PM otomatis & update master checksheet mesin: HANYA role Super Admin dan Kepala Divisi.
         Route::middleware('role:super_admin,division_head')->group(function () {
@@ -294,8 +291,11 @@ Route::middleware('auth')->group(function () {
             Route::put('/machines/{machine}/checksheet', [PreventiveMaintenanceController::class, 'updateMachineChecksheet'])->name('machines.checksheet.update');
         });
 
-        // Master mesin, rencana PM, dan edit manual jadwal: Super Admin, Manajemen, dan Kepala Divisi.
+        // Master mesin, rencana PM, edit manual jadwal, sync KPI, dan tabel mentah DB: Super Admin, Manajemen, dan Kepala Divisi.
         Route::middleware('role:super_admin,management,division_head')->group(function () {
+            Route::get('/raw', [PreventiveMaintenanceController::class, 'rawTables'])->name('raw');
+            Route::get('/raw/{table}/export', [PreventiveMaintenanceController::class, 'exportRawTable'])->name('raw.export');
+            Route::post('/kpi-sync', [PreventiveMaintenanceController::class, 'syncKpi'])->name('kpi-sync');
             Route::post('/machines', [PreventiveMaintenanceController::class, 'storeMachine'])->name('machines.store');
             Route::post('/plans', [PreventiveMaintenanceController::class, 'storePlan'])->name('plans.store');
             Route::put('/plans/{plan}', [PreventiveMaintenanceController::class, 'updatePlan'])->name('plans.update');

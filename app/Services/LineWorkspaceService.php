@@ -278,6 +278,7 @@ class LineWorkspaceService
                 'qcpc_parameters' => $paramApi['records'][0] ?? [],
             ],
             'history_12' => $history12,
+            'history_12_table' => self::orderHistoryFromMonth($history12, $month),
             'line_orders' => $lineOrders,
             'autonomous_mtc' => $this->loadAutonomousMtc(config("epindo.lines.{$lineCode}.aliases", [$lineCode])),
             'overdue_orders_count' => $lineOrders->filter(fn (RepairOrder $o) => $o->status !== RepairStatus::Completed && $o->effective_commitment_date && $o->effective_commitment_date->lt($today))->count(),
@@ -305,6 +306,9 @@ class LineWorkspaceService
                 ? $this->buildLabData($lineCode, $year, $month, $labId)
                 : null,
             'pm_summary' => $this->pmService->summary($lineCode, $year, $month, $referenceDate),
+            'material_hanger_chart' => $activeModule === 'overview'
+                ? $this->buildMaterialHangerChart($lineCode, $year, $month, $referenceDate)
+                : null,
         ];
     }
 
@@ -1690,6 +1694,314 @@ class LineWorkspaceService
                 ['no' => '3.0', 'process' => 'Passivasi & Sealer', 'chem' => 'Dipsol ZTB 118 / Finidip 124 / Hyprotec 1010', 'temp' => 'Ambient', 'ph_amp' => 'pH 2.1–3.2', 'freq' => '4 Jam / Lab Mingguan'],
             ],
         };
+    }
+
+    /**
+     * Urutkan riwayat 12 bulan untuk tampilan tabel agar bulan berjalan (aktif)
+     * berada paling atas, diikuti bulan-bulan sebelumnya mundur hingga Jan,
+     * lalu sisa bulan berikutnya di tahun yang sama.
+     *
+     * @param  array<int, array<string, mixed>>  $history12
+     * @return array<int, array<string, mixed>>
+     */
+    public static function orderHistoryFromMonth(array $history12, int $activeMonth): array
+    {
+        $activeMonth = max(1, min(12, $activeMonth));
+
+        $elapsedDesc = [];
+        $upcomingAsc = [];
+
+        foreach ($history12 as $row) {
+            $m = (int) ($row['month'] ?? 0);
+            if ($m <= $activeMonth) {
+                $elapsedDesc[] = $row;
+            } else {
+                $upcomingAsc[] = $row;
+            }
+        }
+
+        usort($elapsedDesc, static fn (array $a, array $b): int => ((int) ($b['month'] ?? 0)) <=> ((int) ($a['month'] ?? 0)));
+        usort($upcomingAsc, static fn (array $a, array $b): int => ((int) ($a['month'] ?? 0)) <=> ((int) ($b['month'] ?? 0)));
+
+        return array_merge($elapsedDesc, $upcomingAsc);
+    }
+
+    /**
+     * Grafik Material (Hanger) harian untuk halaman overview `/home/{line}`:
+     * Target Kapasitas, Target Forecast, Incoming, Inspeksi Incoming, Loading,
+     * Inspeksi, Delivery, serta Stok Bulan Lalu (Barang Mentah dalam Hanger).
+     *
+     * @return array{
+     *     labels: list<string>,
+     *     prev_month_stock_hanger: int,
+     *     target_kapasitas: list<int>,
+     *     target_forecast: list<int>,
+     *     incoming: list<int>,
+     *     inspeksi_incoming: list<int>,
+     *     loading: list<int>,
+     *     inspeksi: list<int>,
+     *     delivery: list<int>
+     * }
+     */
+    private function buildMaterialHangerChart(string $lineCode, int $year, int $month, ?Carbon $referenceDate = null): array
+    {
+        $today = ($referenceDate ?? Carbon::now())->startOfDay();
+        $monthStart = Carbon::create($year, $month, 1)->startOfDay();
+        $daysInMonth = $monthStart->daysInMonth;
+        $maxDay = ($year === (int) $today->year && $month === (int) $today->month)
+            ? min($daysInMonth, (int) $today->day)
+            : $daysInMonth;
+
+        $labels = [];
+        $zeros = [];
+        for ($d = 1; $d <= $maxDay; $d++) {
+            $labels[] = sprintf('%02d', $d);
+            $zeros[$d] = 0;
+        }
+
+        $result = [
+            'labels' => $labels,
+            'prev_month_stock_hanger' => 0,
+            'target_kapasitas' => array_values($zeros),
+            'target_forecast' => array_values($zeros),
+            'incoming' => array_values($zeros),
+            'inspeksi_incoming' => array_values($zeros),
+            'loading' => array_values($zeros),
+            'inspeksi' => array_values($zeros),
+            'delivery' => array_values($zeros),
+        ];
+
+        $m = null;
+        if (MasterReplica::isAvailable()) {
+            $m = MasterReplica::connection();
+        } elseif (! app()->runningUnitTests() && (string) config('database.connections.epindo_master.username', '') !== '') {
+            try {
+                $candidate = DB::connection('epindo_master');
+                $candidate->getPdo();
+                $m = $candidate;
+            } catch (Throwable) {
+                $m = null;
+            }
+        }
+
+        if ($m === null) {
+            return $result;
+        }
+        $aliases = config("epindo.lines.{$lineCode}.aliases", [$lineCode]);
+        $upperAliases = array_values(array_unique(array_map('strtoupper', $aliases)));
+        $loadingTable = (string) config("epindo.lines.{$lineCode}.tables.loading", '');
+        $inspeksiTable = (string) config("epindo.lines.{$lineCode}.tables.inspeksi", '');
+
+        $startDate = $monthStart->format('Y-m-d');
+        $endDate = Carbon::create($year, $month, $maxDay)->format('Y-m-d');
+        $startDateTime = $startDate.' 00:00:00';
+        $endDateTime = $endDate.' 23:59:59';
+
+        $applyPartLineFilter = static function ($query) use ($upperAliases): void {
+            $query->where(function ($q) use ($upperAliases) {
+                $q->whereIn(DB::raw('UPPER(p.processline1)'), $upperAliases)
+                    ->orWhereIn(DB::raw('UPPER(p.processline2)'), $upperAliases)
+                    ->orWhereIn(DB::raw('UPPER(p.processline3)'), $upperAliases);
+            });
+        };
+
+        // 1. Stok Bulan Lalu (Barang Mentah dalam Hanger)
+        try {
+            $prevDate = $monthStart->copy()->subMonth();
+            $prevStock = (float) ($m->table('stok_awal as s')
+                ->join('part_all as p', 'p.part_id', '=', 's.part_id')
+                ->where('s.tahun', (int) $prevDate->year)
+                ->where('s.bulan', (int) $prevDate->month)
+                ->where('s.keterangan', 'Barang Mentah')
+                ->tap($applyPartLineFilter)
+                ->selectRaw('SUM(CASE WHEN COALESCE(p.pcs_hanger1, 0) > 0 THEN COALESCE(s.stok, 0) / p.pcs_hanger1 ELSE 0 END) as total_hgr')
+                ->value('total_hgr') ?? 0);
+            $result['prev_month_stock_hanger'] = (int) ceil(max(0.0, $prevStock));
+        } catch (Throwable) {
+        }
+
+        // 2. Target Kapasitas Harian (Hanger/hari)
+        $targetKapasitasVal = 0;
+        try {
+            $km = $m->table('kapasitas_mesin')
+                ->whereIn(DB::raw('UPPER(line)'), $upperAliases)
+                ->where('take_time', '>', 0)
+                ->where('jam_kerja', '>', 0)
+                ->orderByDesc('tanggal')
+                ->orderByDesc('id')
+                ->first(['take_time', 'jam_kerja']);
+            if ($km) {
+                $targetKapasitasVal = (int) ceil(((float) $km->jam_kerja * 60.0) / (float) $km->take_time);
+            } else {
+                $kpl = (float) ($m->table('kapasitas_per_line')
+                    ->whereIn(DB::raw('UPPER(line)'), $upperAliases)
+                    ->value('kapasitas') ?? 0);
+                if ($kpl > 0) {
+                    $targetKapasitasVal = (int) ceil($kpl * 8.0);
+                }
+            }
+        } catch (Throwable) {
+        }
+        $result['target_kapasitas'] = array_fill(0, $maxDay, $targetKapasitasVal);
+
+        // 3. Target Forecast Harian (Hanger/hari)
+        $targetForecastVal = 0;
+        try {
+            $fcHeader = $m->table('forecast')
+                ->where('forecast_thn', $year)
+                ->where('forecast_bln', $month)
+                ->whereIn(DB::raw('UPPER(line)'), $upperAliases)
+                ->orderByDesc('id')
+                ->first(['id', 'hari_kerja_bulan']);
+            if ($fcHeader) {
+                $totalFcHgr = (float) ($m->table('item_forecast as ifc')
+                    ->leftJoin('part_all as p', 'p.part_id', '=', 'ifc.part_id')
+                    ->where('ifc.id_forecast', $fcHeader->id)
+                    ->whereNull('ifc.deleted_at')
+                    ->selectRaw('SUM(CASE WHEN COALESCE(p.pcs_hanger1, 0) > 0 THEN COALESCE(ifc.qty, 0) / p.pcs_hanger1 ELSE 0 END) as total_hgr')
+                    ->value('total_hgr') ?? 0);
+                $workdays = max(1, (int) ($fcHeader->hari_kerja_bulan ?: 21));
+                $targetForecastVal = (int) ceil(max(0.0, $totalFcHgr / $workdays));
+            }
+        } catch (Throwable) {
+        }
+        $result['target_forecast'] = array_fill(0, $maxDay, $targetForecastVal);
+
+        // 4. Incoming Harian (Hanger)
+        $incMap = $zeros;
+        try {
+            $rows = $m->table('incoming as i')
+                ->join('part_all as p', 'p.part_id', '=', 'i.part_id')
+                ->whereNull('i.deleted_at')
+                ->whereBetween('i.tgl_input', [$startDate, $endDate])
+                ->tap($applyPartLineFilter)
+                ->selectRaw('DAY(i.tgl_input) as d, SUM(CASE WHEN COALESCE(p.pcs_hanger1, 0) > 0 THEN COALESCE(NULLIF(i.qty_aktual, 0), i.qty_sj, 0) / p.pcs_hanger1 ELSE 0 END) as hgr')
+                ->groupByRaw('DAY(i.tgl_input)')
+                ->get();
+            foreach ($rows as $r) {
+                $d = (int) $r->d;
+                if (isset($incMap[$d])) {
+                    $incMap[$d] = (int) ceil(max(0.0, (float) $r->hgr));
+                }
+            }
+        } catch (Throwable) {
+        }
+        $result['incoming'] = array_values($incMap);
+
+        // 5. Inspeksi Incoming Harian (print_incoming non-subcon + inspeksi_incoming_subcon)
+        $inspIncRaw = array_fill(1, $maxDay, 0.0);
+        try {
+            $rowsPi = $m->table('print_incoming as pi')
+                ->join('incoming as i', function ($j) {
+                    $j->on('i.id', '=', 'pi.id_incoming')->whereNull('i.deleted_at');
+                })
+                ->join('part_all as p', 'p.part_id', '=', 'i.part_id')
+                ->whereBetween('pi.tgl_print', [$startDate, $endDate])
+                ->where(function ($q) {
+                    $q->whereNull('pi.is_subcon')->orWhere('pi.is_subcon', 0);
+                })
+                ->tap($applyPartLineFilter)
+                ->selectRaw('DAY(pi.tgl_print) as d, SUM(CASE WHEN COALESCE(p.pcs_hanger1, 0) > 0 THEN COALESCE(pi.jumlah_lot, 0) / p.pcs_hanger1 ELSE 0 END) as hgr')
+                ->groupByRaw('DAY(pi.tgl_print)')
+                ->get();
+            foreach ($rowsPi as $r) {
+                $d = (int) $r->d;
+                if (isset($inspIncRaw[$d])) {
+                    $inspIncRaw[$d] += max(0.0, (float) $r->hgr);
+                }
+            }
+        } catch (Throwable) {
+        }
+        try {
+            $rowsSub = $m->table('inspeksi_incoming_subcon as s')
+                ->join('part_all as p', 'p.part_id', '=', 's.part_id')
+                ->whereNull('s.deleted_at')
+                ->whereBetween('s.created_at', [$startDateTime, $endDateTime])
+                ->tap($applyPartLineFilter)
+                ->selectRaw('DAY(s.created_at) as d, SUM(CASE WHEN COALESCE(p.pcs_hanger1, 0) > 0 THEN COALESCE(s.jml_ok, 0) / p.pcs_hanger1 ELSE 0 END) as hgr')
+                ->groupByRaw('DAY(s.created_at)')
+                ->get();
+            foreach ($rowsSub as $r) {
+                $d = (int) $r->d;
+                if (isset($inspIncRaw[$d])) {
+                    $inspIncRaw[$d] += max(0.0, (float) $r->hgr);
+                }
+            }
+        } catch (Throwable) {
+        }
+        $result['inspeksi_incoming'] = array_values(array_map(static fn (float $v): int => (int) ceil($v), $inspIncRaw));
+
+        // 6. Loading Harian (Hanger)
+        $loadMap = $zeros;
+        if ($loadingTable !== '') {
+            try {
+                $rows = $m->table("{$loadingTable} as l")
+                    ->join('part_all as p', 'p.part_id', '=', 'l.part_id')
+                    ->whereNull('l.deleted_at')
+                    ->whereBetween('l.tgl_input_loading', [$startDate, $endDate])
+                    ->selectRaw('DAY(l.tgl_input_loading) as d, SUM(CASE WHEN COALESCE(p.pcs_hanger1, 0) > 0 THEN COALESCE(l.qty, 0) / p.pcs_hanger1 ELSE 0 END) as hgr')
+                    ->groupByRaw('DAY(l.tgl_input_loading)')
+                    ->get();
+                foreach ($rows as $r) {
+                    $d = (int) $r->d;
+                    if (isset($loadMap[$d])) {
+                        $loadMap[$d] = (int) ceil(max(0.0, (float) $r->hgr));
+                    }
+                }
+            } catch (Throwable) {
+            }
+        }
+        $result['loading'] = array_values($loadMap);
+
+        // 7. Inspeksi Harian (Hanger)
+        $inspMap = $zeros;
+        if ($inspeksiTable !== '') {
+            try {
+                $rows = $m->table("{$inspeksiTable} as ins")
+                    ->join('part_all as p', 'p.part_id', '=', 'ins.id_part')
+                    ->whereBetween('ins.created_at', [$startDateTime, $endDateTime])
+                    ->selectRaw('DAY(ins.created_at) as d, SUM(CASE WHEN COALESCE(p.pcs_hanger1, 0) > 0 THEN COALESCE(ins.jml_inspeksi, 0) / p.pcs_hanger1 ELSE 0 END) as hgr')
+                    ->groupByRaw('DAY(ins.created_at)')
+                    ->get();
+                foreach ($rows as $r) {
+                    $d = (int) $r->d;
+                    if (isset($inspMap[$d])) {
+                        $inspMap[$d] = (int) ceil(max(0.0, (float) $r->hgr));
+                    }
+                }
+            } catch (Throwable) {
+            }
+        }
+        $result['inspeksi'] = array_values($inspMap);
+
+        // 8. Delivery Harian (Hanger)
+        $delivMap = $zeros;
+        try {
+            $rows = $m->table('sj_customer as sj')
+                ->join('item_sj_customer as it', function ($j) {
+                    $j->on('it.sj_id', '=', 'sj.id')->whereNull('it.deleted_at');
+                })
+                ->join('part_all as p', 'p.part_id', '=', 'it.part_id')
+                ->whereNull('sj.deleted_at')
+                ->where(function ($q) {
+                    $q->whereNull('sj.status_batal')->orWhere('sj.status_batal', '');
+                })
+                ->whereBetween('sj.tgl_terbit', [$startDate, $endDate])
+                ->tap($applyPartLineFilter)
+                ->selectRaw('DAY(sj.tgl_terbit) as d, SUM(CASE WHEN COALESCE(p.pcs_hanger1, 0) > 0 THEN COALESCE(it.qty, 0) / p.pcs_hanger1 ELSE 0 END) as hgr')
+                ->groupByRaw('DAY(sj.tgl_terbit)')
+                ->get();
+            foreach ($rows as $r) {
+                $d = (int) $r->d;
+                if (isset($delivMap[$d])) {
+                    $delivMap[$d] = (int) ceil(max(0.0, (float) $r->hgr));
+                }
+            }
+        } catch (Throwable) {
+        }
+        $result['delivery'] = array_values($delivMap);
+
+        return $result;
     }
 
     private function loadAutonomousMtc(array $aliases): array

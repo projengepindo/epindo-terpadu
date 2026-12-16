@@ -9,6 +9,7 @@ use App\Models\Kpi;
 use App\Models\KpiActual;
 use App\Models\KpiPeriod;
 use App\Models\KpiTarget;
+use App\Models\MaintenancePmExecution;
 use App\Models\RepairOrder;
 use App\Models\RepairOrderPhoto;
 use App\Services\AuditTrailService;
@@ -26,6 +27,8 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -618,6 +621,47 @@ class SuratPermintaanPerbaikanController extends Controller
         $user = $request->user();
         $today = $this->slaService->referenceDate();
         $defaultLine = $user->production_line ?: 'PZIR';
+        $pmPrefill = null;
+
+        $pmExecutionId = $request->integer('pm_execution_id');
+        if ($pmExecutionId > 0 && Schema::hasTable('maintenance_pm_executions')) {
+            $pmExecution = MaintenancePmExecution::with(['machine', 'plan'])->find($pmExecutionId);
+            if ($pmExecution) {
+                $machine = $pmExecution->machine;
+                $plan = $pmExecution->plan;
+                if ($machine?->line_code) {
+                    $defaultLine = strtoupper($machine->line_code);
+                }
+
+                $machineLabel = trim(($machine?->code ? "[{$machine->code}] " : '').($machine?->name ?? ''));
+                $findingsText = trim((string) ($pmExecution->findings ?? ''));
+                $actionText = trim((string) ($pmExecution->action_taken ?? ''));
+                $schedStr = $pmExecution->scheduled_date?->format('d-m-Y') ?? '-';
+
+                $detailLines = [
+                    "Tindak lanjut temuan Preventive Maintenance ({$plan?->name}, jadwal {$schedStr}).",
+                ];
+                if ($findingsText !== '') {
+                    $detailLines[] = "Temuan PM: {$findingsText}";
+                }
+                if ($actionText !== '') {
+                    $detailLines[] = "Tindakan sementara PM: {$actionText}";
+                }
+
+                $pmPrefill = [
+                    'source_pm_execution_id' => $pmExecution->id,
+                    'maintenance_machine_id' => $pmExecution->maintenance_machine_id,
+                    'kepada' => 'Maintenance',
+                    'nama_alat' => $machineLabel,
+                    'detail' => implode("\n", $detailLines),
+                    'jenis_pekerjaan' => $findingsText !== ''
+                        ? 'Perbaikan temuan PM: '.Str::limit($findingsText, 180)
+                        : 'Perbaikan tindak lanjut PM: '.($plan?->name ?? $machineLabel),
+                    'label' => trim("{$machineLabel} · ".($plan?->name ?? 'PM')." ({$schedStr})"),
+                ];
+            }
+        }
+
         $suggestedNomor = $this->slaService->generateNextNomor($defaultLine, $today);
 
         return view('surat-perintaan-perbaikan.form', [
@@ -625,6 +669,7 @@ class SuratPermintaanPerbaikanController extends Controller
             'suggestedNomor' => $suggestedNomor,
             'defaultLine' => $defaultLine,
             'today' => $today,
+            'pmPrefill' => $pmPrefill,
         ]);
     }
 
@@ -642,6 +687,8 @@ class SuratPermintaanPerbaikanController extends Controller
             'nama_alat' => ['nullable', 'string', 'max:255'],
             'detail' => ['nullable', 'string'],
             'penyebab' => ['nullable', 'string'],
+            'maintenance_machine_id' => ['nullable', 'integer', 'exists:maintenance_machines,id'],
+            'source_pm_execution_id' => ['nullable', 'integer', 'exists:maintenance_pm_executions,id'],
             'commitment_date' => ['nullable', 'date', 'after_or_equal:tanggal_request'],
             'sketch_data_url' => ['nullable', 'string'],
             'diminta_signature_data' => ['nullable', 'string'],
@@ -665,7 +712,15 @@ class SuratPermintaanPerbaikanController extends Controller
             $sketchPath = $this->imageService->storeBase64Image($validated['sketch_data_url'] ?? null, 'sketches');
             $dimintaSigPath = $this->imageService->storeBase64Image($validated['diminta_signature_data'] ?? null, 'signatures');
 
-            $order = RepairOrder::create([
+            $sourcePmExecutionId = $validated['source_pm_execution_id'] ?? null;
+            $maintenanceMachineId = $validated['maintenance_machine_id'] ?? null;
+            if ($sourcePmExecutionId && ! $maintenanceMachineId && Schema::hasTable('maintenance_pm_executions')) {
+                $maintenanceMachineId = MaintenancePmExecution::query()
+                    ->whereKey($sourcePmExecutionId)
+                    ->value('maintenance_machine_id');
+            }
+
+            $createPayload = [
                 'nomor' => strtoupper(trim($validated['nomor'])),
                 'tanggal_request' => $reqDate,
                 'waktu_request' => $validated['waktu_request'],
@@ -685,7 +740,16 @@ class SuratPermintaanPerbaikanController extends Controller
                 'diminta_role' => $dimintaSigPath ? $user->role_title : null,
                 'diminta_at' => $dimintaSigPath ? now() : null,
                 'diminta_signature_path' => $dimintaSigPath,
-            ]);
+            ];
+
+            if ($maintenanceMachineId && Schema::hasColumn('repair_orders', 'maintenance_machine_id')) {
+                $createPayload['maintenance_machine_id'] = $maintenanceMachineId;
+            }
+            if ($sourcePmExecutionId && Schema::hasColumn('repair_orders', 'source_pm_execution_id')) {
+                $createPayload['source_pm_execution_id'] = $sourcePmExecutionId;
+            }
+
+            $order = RepairOrder::create($createPayload);
 
             foreach (array_values($validated['jobs']) as $idx => $job) {
                 $unit = (float) $job['unit'];
@@ -733,13 +797,14 @@ class SuratPermintaanPerbaikanController extends Controller
     public function edit(RepairOrder $repairOrder): View
     {
         Gate::authorize('view', $repairOrder);
-        $repairOrder->load(['jobs', 'photos', 'reschedules', 'workers', 'spareparts']);
+        $repairOrder->load(['jobs', 'photos', 'reschedules', 'workers', 'spareparts', 'maintenanceMachine', 'sourcePmExecution.plan']);
 
         return view('surat-perintaan-perbaikan.form', [
             'order' => $repairOrder,
             'suggestedNomor' => $repairOrder->nomor,
             'defaultLine' => $repairOrder->dari_line,
             'today' => $this->slaService->referenceDate(),
+            'pmPrefill' => null,
         ]);
     }
 

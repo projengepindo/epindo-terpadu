@@ -7,10 +7,14 @@ use App\Enums\PeriodStatus;
 use App\Models\Kpi;
 use App\Models\KpiActual;
 use App\Models\KpiPeriod;
+use App\Models\MachineSparepartMovement;
 use App\Models\MaintenanceMachine;
 use App\Models\MaintenancePmExecution;
+use App\Models\MaintenancePmExecutionItem;
 use App\Models\MaintenancePmPlan;
 use App\Models\MaintenancePmSchedule;
+use App\Models\RepairOrder;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -231,7 +235,7 @@ class PreventiveMaintenanceService
                     }
 
                     $exec = $executions->get($plan->id.'|'.$date);
-                    $isDone = $exec !== null && in_array($exec->status, ['selesai', 'tidak_dilakukan'], true);
+                    $isDone = $exec !== null && in_array($exec->status, ['selesai', 'terlambat', 'tidak_dilakukan'], true);
                     $isToday = ($date === $targetDate->format('Y-m-d'));
 
                     // Pekerjaan sebelum targetDate yang sudah selesai tidak perlu di-carry-over.
@@ -841,7 +845,7 @@ class PreventiveMaintenanceService
         $periodStart = Carbon::create($year, $month, 1)->startOfMonth();
         $periodEnd = $periodStart->copy()->endOfMonth();
         $daysInMonth = (int) $periodStart->daysInMonth;
-        $holidays = array_flip((array) config('epindo.national_holidays', []));
+        $holidays = $this->holidayDates($periodStart, $periodEnd);
 
         $displayDays = [];
         for ($day = 1; $day <= $daysInMonth; $day++) {
@@ -887,7 +891,7 @@ class PreventiveMaintenanceService
                 continue;
             }
 
-            $isCompletedRow = $row['execution_id'] !== null && in_array($row['status'], ['selesai', 'tidak_dilakukan'], true);
+            $isCompletedRow = $row['execution_id'] !== null && in_array($row['status'], ['selesai', 'terlambat', 'tidak_dilakukan'], true);
 
             // Jika filter 'pending' (Belum Diisi), hilangkan jadwal yang sudah dilaksanakan/selesai.
             if ($statusFilter === 'pending' && $isCompletedRow) {
@@ -962,15 +966,27 @@ class PreventiveMaintenanceService
                 $hasNg = false;
                 foreach ($checklist as $cIdx => $rawChk) {
                     $val = null;
+                    $entryStatus = null;
                     if (isset($chkRes[$cIdx]) && is_array($chkRes[$cIdx])) {
-                        $val = trim((string) ($chkRes[$cIdx]['value'] ?? ''));
+                        $entryStatus = strtolower(trim((string) ($chkRes[$cIdx]['status'] ?? $chkRes[$cIdx]['result_status'] ?? '')));
+                        $measured = trim((string) ($chkRes[$cIdx]['measured_value'] ?? $chkRes[$cIdx]['value'] ?? ''));
+                        if ($entryStatus === 'ng') {
+                            $val = $measured !== '' ? "NG ({$measured})" : 'NG';
+                            $hasNg = true;
+                        } elseif ($entryStatus === 'na') {
+                            $val = 'N/A';
+                        } elseif ($measured !== '') {
+                            $val = $measured;
+                        } elseif ($entryStatus === 'ok') {
+                            $val = 'OK';
+                        }
                     } elseif (isset($chkRes[$cIdx]) && is_scalar($chkRes[$cIdx])) {
                         $val = trim((string) $chkRes[$cIdx]);
                     }
                     if ($val === '' || $val === null) {
                         $val = $row['status'] === 'tidak_dilakukan' ? '-' : 'OK';
                     }
-                    if (strcasecmp($val, 'NG') === 0) {
+                    if (strcasecmp($val, 'NG') === 0 || str_starts_with(strtoupper($val), 'NG ')) {
                         $hasNg = true;
                     }
                     $machinesMap[$mKey]['plans'][$planKey]['item_values'][$cIdx][$dayNum] = $val;
@@ -1128,10 +1144,33 @@ class PreventiveMaintenanceService
     {
         $summary ??= $this->summary($lineCode, $year, $month);
 
-        return collect($summary['rows'])
-            ->filter(fn ($r) => filled($r['findings']))
+        $findingRows = collect($summary['rows'])
+            ->filter(fn ($r) => filled($r['findings']));
+
+        $linkedOrders = collect();
+        $executionIds = $findingRows->pluck('execution_id')->filter()->unique()->values();
+        if ($executionIds->isNotEmpty() && Schema::hasTable('repair_orders') && Schema::hasColumn('repair_orders', 'source_pm_execution_id')) {
+            $linkedOrders = RepairOrder::query()
+                ->whereIn('source_pm_execution_id', $executionIds)
+                ->latest('id')
+                ->get(['id', 'nomor', 'status', 'source_pm_execution_id'])
+                ->groupBy('source_pm_execution_id');
+        }
+
+        return $findingRows
+            ->map(function ($row) use ($linkedOrders) {
+                $order = $row['execution_id'] ? $linkedOrders->get($row['execution_id'])?->first() : null;
+                $row['repair_order'] = $order ? [
+                    'id' => $order->id,
+                    'nomor' => $order->nomor,
+                    'status' => $order->status instanceof \BackedEnum ? $order->status->value : (string) $order->status,
+                ] : null;
+
+                return $row;
+            })
             ->groupBy('machine_name')
             ->map(fn ($items, $machine) => [
+                'machine_id' => $items->first()['machine_id'] ?? null,
                 'machine_name' => $machine,
                 'line_code' => $items->first()['line_code'],
                 'total_findings' => $items->count(),
@@ -1141,6 +1180,109 @@ class PreventiveMaintenanceService
             ->sortByDesc('total_findings')
             ->values()
             ->all();
+    }
+
+    /**
+     * Analitik item checklist NG & pemakaian/biaya sparepart dari eksekusi PM pada periode tertentu.
+     */
+    public function checklistNgAndSparepartRecap(?string $lineCode, int $year, int $month): array
+    {
+        $periodStart = Carbon::create($year, $month, 1)->startOfMonth()->toDateString();
+        $periodEnd = Carbon::create($year, $month, 1)->endOfMonth()->toDateString();
+
+        $ngTotal = 0;
+        $ngItems = [];
+
+        if (Schema::hasTable('maintenance_pm_execution_items') && Schema::hasTable('maintenance_pm_executions')) {
+            $ngQuery = MaintenancePmExecutionItem::query()
+                ->join('maintenance_pm_executions as e', 'e.id', '=', 'maintenance_pm_execution_items.maintenance_pm_execution_id')
+                ->leftJoin('maintenance_machines as m', 'm.id', '=', 'e.maintenance_machine_id')
+                ->where('maintenance_pm_execution_items.result_status', 'ng')
+                ->whereBetween('e.scheduled_date', [$periodStart, $periodEnd])
+                ->when($lineCode, fn ($q) => $q->where('e.line_code', $lineCode));
+
+            $ngTotal = (clone $ngQuery)->count();
+            $ngItems = $ngQuery
+                ->orderByDesc('e.scheduled_date')
+                ->orderByDesc('maintenance_pm_execution_items.id')
+                ->limit(10)
+                ->get([
+                    'maintenance_pm_execution_items.item_name',
+                    'maintenance_pm_execution_items.measured_value',
+                    'maintenance_pm_execution_items.note',
+                    'e.scheduled_date',
+                    'e.line_code',
+                    'm.name as machine_name',
+                ])
+                ->map(fn ($row) => [
+                    'item_name' => (string) $row->item_name,
+                    'measured_value' => $row->measured_value,
+                    'note' => $row->note,
+                    'scheduled_date' => Carbon::parse($row->scheduled_date)->format('d-m-Y'),
+                    'line_code' => (string) ($row->line_code ?? '-'),
+                    'machine_name' => (string) ($row->machine_name ?? '-'),
+                ])
+                ->all();
+        }
+
+        $spTxCount = 0;
+        $spTotalQty = 0.0;
+        $spTotalCost = 0.0;
+        $spItems = [];
+
+        if (
+            Schema::hasTable('machine_sparepart_movements')
+            && Schema::hasTable('machine_spareparts')
+            && Schema::hasColumn('machine_sparepart_movements', 'maintenance_pm_execution_id')
+        ) {
+            $movements = MachineSparepartMovement::query()
+                ->join('maintenance_pm_executions as e', 'e.id', '=', 'machine_sparepart_movements.maintenance_pm_execution_id')
+                ->join('machine_spareparts as sp', 'sp.id', '=', 'machine_sparepart_movements.machine_sparepart_id')
+                ->leftJoin('maintenance_machines as m', 'm.id', '=', 'e.maintenance_machine_id')
+                ->whereNotNull('machine_sparepart_movements.maintenance_pm_execution_id')
+                ->where('machine_sparepart_movements.type', 'out')
+                ->whereBetween('e.scheduled_date', [$periodStart, $periodEnd])
+                ->when($lineCode, fn ($q) => $q->where('e.line_code', $lineCode))
+                ->orderByDesc('machine_sparepart_movements.tanggal')
+                ->orderByDesc('machine_sparepart_movements.id')
+                ->get([
+                    'machine_sparepart_movements.qty',
+                    'machine_sparepart_movements.tanggal',
+                    'sp.code',
+                    'sp.nama_part',
+                    'sp.satuan',
+                    'sp.harga_satuan',
+                    'm.name as machine_name',
+                ]);
+
+            $spTxCount = $movements->count();
+            foreach ($movements as $mv) {
+                $qty = (float) $mv->qty;
+                $cost = round($qty * (float) $mv->harga_satuan, 0);
+                $spTotalQty += $qty;
+                $spTotalCost += $cost;
+                if (count($spItems) < 10) {
+                    $spItems[] = [
+                        'code' => (string) $mv->code,
+                        'nama_part' => (string) $mv->nama_part,
+                        'qty' => $qty,
+                        'satuan' => (string) $mv->satuan,
+                        'cost' => $cost,
+                        'machine_name' => (string) ($mv->machine_name ?? '-'),
+                        'tanggal' => $mv->tanggal ? Carbon::parse($mv->tanggal)->format('d-m-Y') : '-',
+                    ];
+                }
+            }
+        }
+
+        return [
+            'ng_total' => $ngTotal,
+            'ng_items' => $ngItems,
+            'sparepart_tx_count' => $spTxCount,
+            'sparepart_total_qty' => round($spTotalQty, 2),
+            'sparepart_total_cost' => round($spTotalCost, 0),
+            'sparepart_items' => $spItems,
+        ];
     }
 
     /**
@@ -1160,8 +1302,13 @@ class PreventiveMaintenanceService
      */
     public function plans(?string $lineCode): Collection
     {
+        $relations = ['machine'];
+        if (Schema::hasTable('maintenance_pm_plan_items')) {
+            $relations[] = 'items';
+        }
+
         return $this->plansQuery($lineCode)
-            ->with('machine')
+            ->with($relations)
             ->orderBy('maintenance_machine_id')
             ->orderBy('name')
             ->get();
@@ -1192,7 +1339,7 @@ class PreventiveMaintenanceService
                 'category' => $items->first()['category'],
                 'location' => $items->first()['location'],
                 'scheduled_total' => $items->count(),
-                'done_total' => $items->filter(fn ($r) => $r['execution_id'] !== null)->count(),
+                'done_total' => $items->filter(fn ($r) => $r['execution_id'] !== null && in_array($r['status'], ['selesai', 'sebagian', 'terlambat'], true))->count(),
                 'late_total' => $items->filter(fn ($r) => $r['status'] === 'terlambat' && $r['execution_id'] === null)->count(),
                 'pending_total' => $items->filter(fn ($r) => $r['status'] === 'terjadwal')->count(),
                 'findings_count' => $items->filter(fn ($r) => filled($r['findings']))->count(),
@@ -1391,7 +1538,7 @@ class PreventiveMaintenanceService
         }
 
         if ($workdays === []) {
-            return [];
+            return $schedule;
         }
 
         $dailyLoad = array_fill_keys($workdays, 0.0);
@@ -1411,7 +1558,6 @@ class PreventiveMaintenanceService
             return $weightCmp !== 0 ? $weightCmp : ($a->id <=> $b->id);
         });
 
-        $schedule = [];
         foreach ($sortedPlans as $plan) {
             $weight = $this->planWorkload($plan);
             $monFriOnly = $this->requiresRunningMeasurement($plan);
@@ -1625,7 +1771,7 @@ class PreventiveMaintenanceService
             ->where('is_active', true)
             ->when($lineCode, fn ($q) => $q->where('line_code', $lineCode))
             ->when($department, fn ($q) => $q->whereRaw('LOWER(category) = ?', [mb_strtolower($department)]))
-            ->with(['pmPlans' => fn ($q) => $q->where('is_active', true)->orderBy('id')])
+            ->with(['pmPlans' => fn ($q) => $q->where('is_active', true)->where('name', 'not like', 'Autonomous Check:%')->orderBy('id')])
             ->orderBy('line_code')
             ->orderBy('name')
             ->get();
@@ -1667,7 +1813,7 @@ class PreventiveMaintenanceService
                         $scheduledCount++;
                         $exec = $executions->get($plan->id.'|'.$date);
                         if ($exec !== null) {
-                            if ($exec->status === 'selesai') {
+                            if (in_array($exec->status, ['selesai', 'terlambat'], true)) {
                                 $doneWeight += 1.0;
                             } elseif ($exec->status === 'sebagian') {
                                 $doneWeight += 0.5;
@@ -1833,10 +1979,19 @@ class PreventiveMaintenanceService
             ];
         }
 
+        $cacheKey = 'pm.machine_history.'.md5(json_encode([$lineCode, $machineId, $dateFrom, $dateTo]));
+        if (! app()->runningUnitTests() && Cache::has($cacheKey)) {
+            return Cache::get($cacheKey);
+        }
+
         try {
-            $m = MasterReplica::connection();
+            $m = MasterReplica::isAvailable()
+                ? MasterReplica::connection()
+                : DB::connection('epindo_master');
 
             $machines = $m->table('listmesin_mtc as lm')
+                ->whereRaw("LOWER(TRIM(COALESCE(lm.line, ''))) <> 'line'")
+                ->whereRaw("LOWER(TRIM(COALESCE(lm.nama_mesin, ''))) <> 'nama_mesin'")
                 ->whereIn('lm.id', function ($sub) {
                     $sub->select('id_mesin')->from('mtc_mesin')->whereNotNull('id_mesin')->where('id_mesin', '>', 0);
                 })
@@ -1938,10 +2093,16 @@ class PreventiveMaintenanceService
             $error = 'Tidak dapat terhubung ke database project_epindo.';
         }
 
-        return [
+        $payload = [
             'records' => $records,
             'machines' => $machines,
             'error' => $error,
         ];
+
+        if ($error === null && ! app()->runningUnitTests()) {
+            Cache::put($cacheKey, $payload, 60);
+        }
+
+        return $payload;
     }
 }

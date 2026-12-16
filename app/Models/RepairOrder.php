@@ -17,6 +17,8 @@ use Illuminate\Support\Facades\Storage;
     'waktu_request',
     'kepada',
     'dari_line',
+    'maintenance_machine_id',
+    'source_pm_execution_id',
     'nama_alat',
     'detail',
     'penyebab',
@@ -88,6 +90,16 @@ class RepairOrder extends Model
         $tipe = strtoupper(trim((string) $this->tipe));
 
         return in_array($tipe, ['STOP', 'STOP LINE'], true);
+    }
+
+    public function maintenanceMachine(): BelongsTo
+    {
+        return $this->belongsTo(MaintenanceMachine::class);
+    }
+
+    public function sourcePmExecution(): BelongsTo
+    {
+        return $this->belongsTo(MaintenancePmExecution::class, 'source_pm_execution_id');
     }
 
     public function effectiveOeeDowntimeHours(): float

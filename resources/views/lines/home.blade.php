@@ -24,6 +24,7 @@
         'month' => $ws['month'],
         'module' => $mod,
         'history' => $ws['history_12'],
+        'material_hanger' => $ws['material_hanger_chart'] ?? null,
         'scorecard' => [
             ['label' => 'OEE', 'val' => (float) ($ln['oee'] ?? 0), 'color' => '#4e73df'],
             ['label' => 'Availability', 'val' => (float) ($ln['availability'] ?? 0), 'color' => '#1cc88a'],
@@ -199,6 +200,18 @@
                         <a href="{{ route('line.home', ['line' => $prof['slug'], 'month' => $ws['month'], 'year' => $ws['year'], 'module' => 'history-forecast']) }}" class="text-[11px] font-bold text-[#4e73df] hover:underline">Lihat Tabel 12 Bulan →</a>
                     </div>
                     <div class="h-[250px] relative"><canvas id="line-12m-chart"></canvas></div>
+                </div>
+
+                {{-- Grafik Material (Hanger) Harian --}}
+                @php $mhc = $ws['material_hanger_chart'] ?? null; @endphp
+                <div class="bg-white rounded-xl border border-[#e3e6f0] p-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <h3 class="text-sm font-bold text-slate-600">Grafik Material (Hanger)</h3>
+                        <div class="text-xs font-semibold text-slate-500">
+                            Stok Bulan Lalu : <span class="font-extrabold text-slate-700 font-mono">{{ number_format((int) ($mhc['prev_month_stock_hanger'] ?? 0), 0, ',', '.') }}</span> (Hanger)
+                        </div>
+                    </div>
+                    <div class="h-[250px] relative"><canvas id="line-material-hanger-chart"></canvas></div>
                 </div>
 
                 {{-- Quick Shortcut Cards to Key Line Modules --}}
@@ -3547,7 +3560,7 @@
                         <table class="w-full text-left border-collapse text-xs border border-[#e3e6f0]">
                             <thead><tr class="bg-[#f8f9fc] text-slate-600 font-bold border-b border-[#e3e6f0]"><th class="py-2 px-2">Bulan</th><th class="py-2 px-2 text-right">Forecast (DM)</th><th class="py-2 px-2 text-center">Incoming %</th><th class="py-2 px-2 text-center">Jam Kerja</th><th class="py-2 px-2 text-center">Abnormality</th><th class="py-2 px-2 text-center">Prod Akt/Tgt</th><th class="py-2 px-2 text-center">NG Akt/Tgt</th><th class="py-2 px-2 text-center">QCPC %</th></tr></thead>
                             <tbody class="divide-y divide-[#e3e6f0] font-mono">
-                                @foreach($ws['history_12'] as $h)
+                                @foreach($ws['history_12_table'] ?? $ws['history_12'] as $h)
                                     <tr class="{{ $h['month'] === $ws['month'] ? 'bg-blue-50/80 font-bold' : '' }}">
                                         <td class="py-1.5 px-2 font-sans font-bold text-[#4e73df]">{{ $h['label'] }}</td>
                                         <td class="py-1.5 px-2 text-right">{{ number_format($h['forecast_dm'], 0, ',', '.') }}</td>
@@ -3623,6 +3636,59 @@
                         y: { beginAtZero: false, suggestedMin: 40, max: 130, ticks: { callback: v => v + '%' } },
                         y1: { position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'DM2/MH', font: { size: 10 } } },
                         x: { grid: { display: false } },
+                    },
+                },
+            });
+        }
+
+        const cMh = document.getElementById('line-material-hanger-chart');
+        if (cMh && boot.material_hanger) {
+            const mh = boot.material_hanger;
+            new window.Chart(cMh.getContext('2d'), {
+                type: 'line',
+                data: {
+                    labels: mh.labels || [],
+                    datasets: [
+                        { label: 'Target Kapasitas', data: mh.target_kapasitas || [], borderColor: '#263238', backgroundColor: '#263238', borderWidth: 2, pointRadius: 2.8, pointHoverRadius: 5, tension: 0, fill: false },
+                        { label: 'Target Forecast', data: mh.target_forecast || [], borderColor: '#d81b4b', backgroundColor: '#d81b4b', borderWidth: 2, pointRadius: 2.8, pointHoverRadius: 5, tension: 0, fill: false },
+                        { label: 'Incoming', data: mh.incoming || [], borderColor: '#0f8a4b', backgroundColor: '#0f8a4b', borderWidth: 2, pointRadius: 2.8, pointHoverRadius: 5, tension: 0, fill: false },
+                        { label: 'Inspeksi Incoming', data: mh.inspeksi_incoming || [], borderColor: '#5677c4', backgroundColor: '#5677c4', borderWidth: 2, pointRadius: 2.8, pointHoverRadius: 5, tension: 0, fill: false },
+                        { label: 'Loading', data: mh.loading || [], borderColor: '#6bd3b4', backgroundColor: '#6bd3b4', borderWidth: 2, pointRadius: 2.8, pointHoverRadius: 5, tension: 0, fill: false },
+                        { label: 'Inspeksi', data: mh.inspeksi || [], borderColor: '#f7a86b', backgroundColor: '#f7a86b', borderWidth: 2, pointRadius: 2.8, pointHoverRadius: 5, tension: 0, fill: false },
+                        { label: 'Delivery', data: mh.delivery || [], borderColor: '#9b5978', backgroundColor: '#9b5978', borderWidth: 2, pointRadius: 2.8, pointHoverRadius: 5, tension: 0, fill: false },
+                    ],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
+                    plugins: {
+                        legend: {
+                            position: 'bottom',
+                            labels: {
+                                boxWidth: 28,
+                                boxHeight: 10,
+                                padding: 14,
+                                font: { size: 11 },
+                            },
+                        },
+                        tooltip: {
+                            callbacks: {
+                                title: items => items.length ? `Tanggal ${items[0].label}` : '',
+                                label: ctx => `${ctx.dataset.label}: ${ctx.parsed.y} Hanger`,
+                            },
+                        },
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            grid: { color: '#e5e7eb' },
+                            ticks: { precision: 0, font: { size: 10.5 } },
+                        },
+                        x: {
+                            grid: { color: '#f1f5f9' },
+                            ticks: { font: { size: 10.5 } },
+                        },
                     },
                 },
             });

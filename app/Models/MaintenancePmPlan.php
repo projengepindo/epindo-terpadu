@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Rencana / Jadwal Preventive Maintenance per mesin.
@@ -21,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'frequency_days',
     'checklist',
     'pic_name',
+    'pic_user_id',
     'estimated_hours',
     'notes',
     'schedule_overrides',
@@ -46,9 +48,52 @@ class MaintenancePmPlan extends Model
         return $this->belongsTo(MaintenanceMachine::class, 'maintenance_machine_id');
     }
 
+    public function picUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'pic_user_id');
+    }
+
+    public function schedules(): HasMany
+    {
+        return $this->hasMany(MaintenancePmSchedule::class);
+    }
+
     public function executions(): HasMany
     {
         return $this->hasMany(MaintenancePmExecution::class);
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(MaintenancePmPlanItem::class)->orderBy('sort_order');
+    }
+
+    /**
+     * Sinkronkan baris checklist (format string) ke tabel ternormalisasi `maintenance_pm_plan_items`.
+     *
+     * @param  array<int, string>  $rawLines
+     */
+    public function syncChecklistItemsFromArray(array $rawLines): void
+    {
+        if (! Schema::hasTable('maintenance_pm_plan_items')) {
+            return;
+        }
+
+        $this->items()->delete();
+        foreach (array_values($rawLines) as $idx => $raw) {
+            $parsed = MaintenancePmPlanItem::parseRawLine((string) $raw);
+            if ($parsed['item_name'] === '') {
+                continue;
+            }
+            $this->items()->create([
+                'sort_order' => $idx + 1,
+                'item_name' => $parsed['item_name'],
+                'method' => $parsed['method'],
+                'standard' => $parsed['standard'],
+                'input_type' => $parsed['input_type'],
+                'is_active' => true,
+            ]);
+        }
     }
 
     /**

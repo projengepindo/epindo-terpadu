@@ -7,6 +7,8 @@ use App\Enums\Role;
 use App\Models\Kpi;
 use App\Models\KpiActual;
 use App\Models\KpiPeriod;
+use App\Models\MachineSparepart;
+use App\Models\MachineSparepartMovement;
 use App\Models\MaintenanceMachine;
 use App\Models\MaintenancePmExecution;
 use App\Models\MaintenancePmPlan;
@@ -42,7 +44,7 @@ class PreventiveMaintenanceController extends Controller
     {
         $pmStartDate = $this->pmService->pmStartDate();
         $pmEndDate = $this->pmService->pmEndDate();
-        $simDate = session('sim_date');
+        $simDate = session('system_sim_date') ?: session('sim_date');
         $refDate = $simDate ? Carbon::parse($simDate)->startOfDay() : null;
         $anchorDate = $refDate ?? now()->startOfDay();
         $defaultPeriodDate = $anchorDate->lt($pmStartDate)
@@ -56,7 +58,10 @@ class PreventiveMaintenanceController extends Controller
             ? strtoupper($line)
             : null;
 
-        $holidays = array_flip((array) config('epindo.national_holidays', []));
+        $holidays = $this->pmService->holidayDates(
+            $defaultPeriodDate->copy()->startOfMonth(),
+            $defaultPeriodDate->copy()->addMonth()->endOfMonth()
+        );
         $defaultTaskCursor = $defaultPeriodDate->copy();
         while ($defaultTaskCursor->lte($pmEndDate) && ($defaultTaskCursor->isSunday() || isset($holidays[$defaultTaskCursor->format('Y-m-d')]))) {
             $defaultTaskCursor->addDay();
@@ -99,6 +104,14 @@ class PreventiveMaintenanceController extends Controller
                 ->first();
         }
 
+        $spareparts = Schema::hasTable('machine_spareparts')
+            ? MachineSparepart::query()
+                ->where('is_active', true)
+                ->when($lineCode, fn ($q) => $q->where(fn ($sub) => $sub->where('line_code', $lineCode)->orWhereNull('line_code')))
+                ->orderBy('code')
+                ->get(['id', 'code', 'nama_part', 'satuan', 'stok_aktual', 'line_code'])
+            : collect();
+
         return view('preventive-maintenance.index', [
             'summary' => $summary,
             'dailyTasks' => $dailyTasks,
@@ -117,9 +130,11 @@ class PreventiveMaintenanceController extends Controller
             'todayIso' => $anchorDate->format('Y-m-d'),
             'latestGeneration' => $this->pmService->latestGenerationMeta($lineCode),
             'findings' => $this->pmService->findingsRecap($lineCode, $year, $month, $summary),
+            'pmAnalytics' => $this->pmService->checklistNgAndSparepartRecap($lineCode, $year, $month),
             'machines' => $this->pmService->machines($lineCode),
             'plans' => $this->pmService->plans($lineCode),
             'executions' => $this->pmService->executions($lineCode, $year, $month),
+            'spareparts' => $spareparts,
             'kpiActual' => $kpiActual,
             'lineCode' => $lineCode,
             'year' => $year,
@@ -195,24 +210,38 @@ class PreventiveMaintenanceController extends Controller
             'downtime_hours' => ['nullable', 'numeric', 'min:0'],
             'verified_by' => ['nullable', 'string', 'max:120'],
             'checklist_result' => ['nullable', 'array'],
+            'sparepart_id' => ['nullable', 'integer', 'exists:machine_spareparts,id'],
+            'sparepart_qty' => ['nullable', 'numeric', 'min:0.01'],
+            'sparepart_note' => ['nullable', 'string', 'max:255'],
         ]);
 
         $plan = MaintenancePmPlan::with('machine')->findOrFail($validated['maintenance_pm_plan_id']);
         $machine = $plan->machine;
 
         $scheduledDate = Carbon::parse($validated['scheduled_date'])->format('Y-m-d');
+        $sparepartId = ! empty($validated['sparepart_id']) ? (int) $validated['sparepart_id'] : null;
+        $sparepartQty = ! empty($validated['sparepart_qty']) ? (float) $validated['sparepart_qty'] : 0.0;
 
-        // whereDate agar cocok di semua database (kolom bertipe date maupun datetime).
-        $execution = MaintenancePmExecution::query()
-            ->where('maintenance_pm_plan_id', $plan->id)
-            ->whereDate('scheduled_date', $scheduledDate)
-            ->first() ?? new MaintenancePmExecution([
-                'maintenance_pm_plan_id' => $plan->id,
-                'scheduled_date' => $scheduledDate,
-            ]);
+        if ($sparepartId && $sparepartQty > 0 && Schema::hasTable('machine_spareparts')) {
+            $checkSp = MachineSparepart::find($sparepartId);
+            if ($checkSp && (float) $checkSp->stok_aktual < $sparepartQty) {
+                return back()
+                    ->withInput()
+                    ->with('error', "Stok sparepart {$checkSp->code} ({$checkSp->stok_aktual} {$checkSp->satuan}) tidak mencukupi untuk pemakaian {$sparepartQty} {$checkSp->satuan}.");
+            }
+        }
 
-        $execution->fill(
-            [
+        $execution = DB::transaction(function () use ($plan, $machine, $scheduledDate, $validated, $sparepartId, $sparepartQty) {
+            // whereDate agar cocok di semua database (kolom bertipe date maupun datetime).
+            $execution = MaintenancePmExecution::query()
+                ->where('maintenance_pm_plan_id', $plan->id)
+                ->whereDate('scheduled_date', $scheduledDate)
+                ->first() ?? new MaintenancePmExecution([
+                    'maintenance_pm_plan_id' => $plan->id,
+                    'scheduled_date' => $scheduledDate,
+                ]);
+
+            $executionData = [
                 'maintenance_machine_id' => $plan->maintenance_machine_id,
                 'line_code' => $machine?->line_code ?? 'PZ6',
                 'execution_date' => $validated['execution_date'] ?? null,
@@ -225,9 +254,58 @@ class PreventiveMaintenanceController extends Controller
                 'verified_at' => ! empty($validated['verified_by']) ? now() : null,
                 'actual_hours' => (float) ($validated['actual_hours'] ?? 0),
                 'downtime_hours' => (float) ($validated['downtime_hours'] ?? 0),
-            ]
-        );
-        $execution->save();
+            ];
+
+            if (Schema::hasColumn('maintenance_pm_executions', 'maintenance_pm_schedule_id') && Schema::hasTable('maintenance_pm_schedules')) {
+                $matchedScheduleId = MaintenancePmSchedule::query()
+                    ->where('maintenance_pm_plan_id', $plan->id)
+                    ->whereDate('scheduled_date', $scheduledDate)
+                    ->value('id');
+                if ($matchedScheduleId !== null) {
+                    $executionData['maintenance_pm_schedule_id'] = (int) $matchedScheduleId;
+                }
+            }
+            if (Schema::hasColumn('maintenance_pm_executions', 'executor_user_id')) {
+                $executionData['executor_user_id'] = Auth::id();
+            }
+            if (Schema::hasColumn('maintenance_pm_executions', 'verified_by_user_id')) {
+                $executionData['verified_by_user_id'] = ! empty($validated['verified_by']) ? Auth::id() : null;
+            }
+
+            $execution->fill($executionData);
+            $execution->save();
+
+            if (! empty($validated['checklist_result']) && is_array($validated['checklist_result'])) {
+                $execution->syncChecklistResults($validated['checklist_result'], $plan);
+            }
+
+            if ($sparepartId && $sparepartQty > 0 && Schema::hasTable('machine_spareparts') && Schema::hasTable('machine_sparepart_movements')) {
+                $sparepart = MachineSparepart::query()->lockForUpdate()->findOrFail($sparepartId);
+                $before = (float) $sparepart->stok_aktual;
+                $after = max(0, round($before - $sparepartQty, 2));
+                $sparepart->update(['stok_aktual' => $after]);
+
+                $movementPayload = [
+                    'machine_sparepart_id' => $sparepart->id,
+                    'maintenance_machine_id' => $plan->maintenance_machine_id,
+                    'type' => 'out',
+                    'qty' => $sparepartQty,
+                    'stok_sebelum' => $before,
+                    'stok_sesudah' => $after,
+                    'reference_no' => "PM-{$execution->id}",
+                    'tanggal' => $validated['execution_date'] ?? $scheduledDate,
+                    'keterangan' => trim((string) ($validated['sparepart_note'] ?? '')) ?: "Pemakaian PM: {$plan->name}",
+                    'created_by' => Auth::id(),
+                ];
+                if (Schema::hasColumn('machine_sparepart_movements', 'maintenance_pm_execution_id')) {
+                    $movementPayload['maintenance_pm_execution_id'] = $execution->id;
+                }
+
+                MachineSparepartMovement::create($movementPayload);
+            }
+
+            return $execution;
+        });
 
         AuditLogger::log(
             'create',
@@ -344,6 +422,10 @@ class PreventiveMaintenanceController extends Controller
             'is_active' => true,
         ]);
 
+        if ($checklist !== []) {
+            $plan->syncChecklistItemsFromArray($checklist);
+        }
+
         AuditLogger::log('create', $plan, "Tambah rencana PM '{$plan->name}' ({$plan->frequency})");
 
         return back()->with('success', "Rencana PM '{$plan->name}' berhasil disimpan.");
@@ -377,6 +459,8 @@ class PreventiveMaintenanceController extends Controller
             'estimated_hours' => (float) ($validated['estimated_hours'] ?? 0),
             'notes' => $validated['notes'] ?? $plan->notes,
         ]);
+
+        $plan->syncChecklistItemsFromArray($checklist);
 
         AuditLogger::log('update', $plan, "Ubah rencana PM '{$plan->name}' ({$plan->frequency}, PIC: {$plan->pic_name})");
 
@@ -454,11 +538,32 @@ class PreventiveMaintenanceController extends Controller
             $plan->update(['schedule_overrides' => $overrides !== [] ? $overrides : null]);
         }
 
+        // Cegah duplikasi eksekusi PM jika tanggal tujuan sudah memiliki realisasi eksekusi.
+        $hasFromExecution = MaintenancePmExecution::query()
+            ->where('maintenance_pm_plan_id', $plan->id)
+            ->whereDate('scheduled_date', $fromDate)
+            ->exists();
+        if ($hasFromExecution) {
+            $hasTargetExecution = MaintenancePmExecution::query()
+                ->where('maintenance_pm_plan_id', $plan->id)
+                ->whereDate('scheduled_date', $toDate)
+                ->exists();
+            if ($hasTargetExecution) {
+                return back()->withErrors([
+                    'to_date' => 'Sudah ada realisasi eksekusi PM pada tanggal tujuan sehingga jadwal tidak dapat digabung.',
+                ])->withInput();
+            }
+        }
+
         // Pindahkan juga record eksekusi jika sudah ada pada tanggal lama.
+        $execUpdate = ['scheduled_date' => $toDate];
+        if (isset($existingSchedule) && $existingSchedule && Schema::hasColumn('maintenance_pm_executions', 'maintenance_pm_schedule_id')) {
+            $execUpdate['maintenance_pm_schedule_id'] = $existingSchedule->id;
+        }
         MaintenancePmExecution::query()
             ->where('maintenance_pm_plan_id', $plan->id)
             ->whereDate('scheduled_date', $fromDate)
-            ->update(['scheduled_date' => $toDate]);
+            ->update($execUpdate);
 
         $reasonSuffix = filled($validated['reason'] ?? null) ? ' — Alasan: '.trim((string) $validated['reason']) : '';
         AuditLogger::log(
@@ -482,7 +587,7 @@ class PreventiveMaintenanceController extends Controller
             'Hanya Super Admin dan Kepala Divisi yang diperbolehkan melakukan generate schedule Preventive Maintenance.'
         );
 
-        $simDate = session('sim_date');
+        $simDate = session('system_sim_date') ?: session('sim_date');
         $today = $simDate ? Carbon::parse($simDate)->startOfDay() : now()->startOfDay();
 
         $validated = $request->validate([
@@ -841,14 +946,19 @@ class PreventiveMaintenanceController extends Controller
                     ->first();
             }
 
+            $hasErpIdCol = Schema::hasColumn('maintenance_machines', 'erp_listmesin_id');
             if ($existing) {
-                $existing->update([
+                $upd = [
                     'location' => $existing->location ?: $loc,
                     'manufacturer' => $maker ?: $existing->manufacturer,
                     'serial_number' => $existing->serial_number ?: $sn,
                     'installed_year' => $installedYear ?: $existing->installed_year,
                     'is_active' => true,
-                ]);
+                ];
+                if ($hasErpIdCol && ! $existing->erp_listmesin_id) {
+                    $upd['erp_listmesin_id'] = (int) $lm->id;
+                }
+                $existing->update($upd);
                 $machineMap[$lm->id] = $existing;
                 $machinesUpdated++;
             } else {
@@ -858,7 +968,7 @@ class PreventiveMaintenanceController extends Controller
                     $code = substr('ERP-M-'.$lm->id, 0, 40);
                 }
 
-                $machine = MaintenanceMachine::create([
+                $createData = [
                     'code' => $code,
                     'name' => $name,
                     'line_code' => $line,
@@ -868,7 +978,11 @@ class PreventiveMaintenanceController extends Controller
                     'serial_number' => $sn,
                     'installed_year' => $installedYear,
                     'is_active' => true,
-                ]);
+                ];
+                if ($hasErpIdCol) {
+                    $createData['erp_listmesin_id'] = (int) $lm->id;
+                }
+                $machine = MaintenanceMachine::create($createData);
                 $machineMap[$lm->id] = $machine;
                 $machinesCreated++;
             }

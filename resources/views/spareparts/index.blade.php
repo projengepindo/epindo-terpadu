@@ -228,6 +228,11 @@
                             <td class="py-1.5 px-3 text-right font-mono text-slate-600">{{ $mv->stok_sebelum }} → <b>{{ $mv->stok_sesudah }}</b></td>
                             <td class="py-1.5 px-3 text-slate-600">
                                 @if($mv->reference_no)<span class="font-mono font-semibold">{{ $mv->reference_no }}</span>@endif
+                                @if($mv->pmExecution)
+                                    <a href="{{ route('preventive-maintenance.index') }}" class="ml-1 inline-block px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 hover:bg-blue-200 font-bold text-[9px]" title="Pemakaian dari Preventive Maintenance">
+                                        PM{{ $mv->pmExecution->plan ? ' · '.\Illuminate\Support\Str::limit($mv->pmExecution->plan->name, 22) : '' }}
+                                    </a>
+                                @endif
                                 @if($mv->machine)<div class="text-[10px] text-slate-400">{{ $mv->machine->name }}</div>@endif
                             </td>
                             <td class="py-1.5 px-3 text-slate-600">{{ $mv->keterangan ?: '-' }}</td>

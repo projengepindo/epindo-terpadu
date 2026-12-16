@@ -10,6 +10,7 @@ class MachineSparepartMovement extends Model
     protected $fillable = [
         'machine_sparepart_id',
         'repair_order_id',
+        'maintenance_pm_execution_id',
         'maintenance_machine_id',
         'type',
         'qty',
@@ -39,6 +40,11 @@ class MachineSparepartMovement extends Model
     public function repairOrder(): BelongsTo
     {
         return $this->belongsTo(RepairOrder::class, 'repair_order_id');
+    }
+
+    public function pmExecution(): BelongsTo
+    {
+        return $this->belongsTo(MaintenancePmExecution::class, 'maintenance_pm_execution_id');
     }
 
     public function machine(): BelongsTo
