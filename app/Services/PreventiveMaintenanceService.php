@@ -32,7 +32,7 @@ use Illuminate\Support\Str;
  */
 class PreventiveMaintenanceService
 {
-    public const LINE_CODES = ['PZ6', 'PZIR', 'PN1', 'PBR', 'PHC', 'PEN', 'GENERAL'];
+    public const LINE_CODES = ['PZ6', 'PZIR', 'PN1', 'PBR', 'PHC', 'PEN', 'GOLD', 'GENERAL'];
 
     /**
      * Ringkasan modul untuk satu line (null = semua line).

@@ -22,8 +22,7 @@ class ErpToggleController extends Controller
         $envPath = base_path('.env');
         if (file_exists($envPath)) {
             $envContent = file_get_contents($envPath);
-            // Update ERP_ENABLED and ERP_SYNC_ON_DASHBOARD if present
-            $envContent = preg_replace('/^ERP_ENABLED=.*/mi', 'ERP_ENABLED='.($newValue ? 'true' : 'false'), $envContent);
+            // Hanya ubah ERP_SYNC_ON_DASHBOARD — jangan mematikan ERP_ENABLED agar sinkron manual/scheduler tetap berjalan.
             $envContent = preg_replace('/^ERP_SYNC_ON_DASHBOARD=.*/mi', 'ERP_SYNC_ON_DASHBOARD='.($newValue ? 'true' : 'false'), $envContent);
             // Add if not present
             if (! preg_match('/^ERP_SYNC_ON_DASHBOARD=/mi', $envContent)) {

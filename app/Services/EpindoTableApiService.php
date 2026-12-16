@@ -162,9 +162,10 @@ class EpindoTableApiService
                 $rows = $this->master()->table('laporan_spv as l')
                     ->join('isi_laporan_spv as i', 'i.id_laporan', '=', 'l.id')
                     ->selectRaw("CASE WHEN UPPER(l.line) = 'PHC1' THEN 'PHC' ELSE UPPER(l.line) END AS line_code")
-                    ->selectRaw('ROUND(SUM(COALESCE(i.forecast_total, 0)), 1) AS forecast_dm')
+                    // forecast_total & realisasi_target di isi_laporan_spv adalah total bulanan / kumulatif MTD per hari, sehingga gunakan MAX bukan SUM
+                    ->selectRaw('ROUND(MAX(COALESCE(i.forecast_total, 0)), 1) AS forecast_dm')
                     ->selectRaw('ROUND(SUM(COALESCE(i.running_target, 0)), 1) AS running_target_dm')
-                    ->selectRaw('ROUND(SUM(COALESCE(i.realisasi_target, 0)), 1) AS realisasi_dm')
+                    ->selectRaw('ROUND(MAX(COALESCE(i.realisasi_target, 0)), 1) AS realisasi_dm')
                     ->selectRaw('ROUND(AVG(CASE WHEN i.dmh_forecast > 0 THEN i.dmh_forecast END), 1) AS forecast_dmh')
                     ->selectRaw('ROUND(AVG(CASE WHEN i.dmh_realisasi > 0 THEN i.dmh_realisasi END), 1) AS realisasi_dmh')
                     ->selectRaw('ROUND(SUM(COALESCE(i.jam_kerja, 0)), 1) AS jam_kerja')

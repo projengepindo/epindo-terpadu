@@ -116,9 +116,10 @@ class OpacAggregationService
                 ->selectRaw('MONTH(l.tgl_mulai) AS bulan')
                 ->selectRaw('ROUND(AVG(CASE WHEN i.dmh_realisasi > 0 THEN i.dmh_realisasi END), 1) AS avg_dmh')
                 ->selectRaw('ROUND(AVG(CASE WHEN i.dmh_forecast > 0 THEN i.dmh_forecast END), 1) AS avg_dmh_forecast')
-                ->selectRaw('ROUND(SUM(COALESCE(i.forecast_total, 0)), 1) AS forecast_total')
+                // forecast_total dan realisasi_target di isi_laporan_spv bersifat nilai bulanan / kumulatif MTD yang berulang per hari, jadi pakai MAX bukan SUM
+                ->selectRaw('ROUND(MAX(COALESCE(i.forecast_total, 0)), 1) AS forecast_total')
                 ->selectRaw('ROUND(SUM(COALESCE(i.running_target, 0)), 1) AS running_target')
-                ->selectRaw('ROUND(SUM(COALESCE(i.realisasi_target, 0)), 1) AS realisasi_target')
+                ->selectRaw('ROUND(MAX(COALESCE(i.realisasi_target, 0)), 1) AS realisasi_target')
                 ->selectRaw('ROUND(SUM(COALESCE(i.jam_kerja, 0)), 2) AS jam_kerja')
                 ->selectRaw('ROUND(SUM(COALESCE(i.jam_lembur, 0)), 2) AS jam_lembur')
                 ->selectRaw('ROUND(AVG(NULLIF(i.mp, 0)), 1) AS avg_mp')

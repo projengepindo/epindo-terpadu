@@ -780,20 +780,39 @@ class PreventiveMaintenanceController extends Controller
         $m = DB::connection('epindo_master');
         $machinesCreated = 0;
         $machinesUpdated = 0;
+        $machinesSkipped = 0;
         $machineMap = [];
 
-        foreach ($m->table('listmesin_mtc')->get() as $lm) {
-            $code = trim((string) ($lm->no_seri ?: 'ERP-M-'.$lm->id));
-            if ($code === '') {
-                $code = 'ERP-M-'.$lm->id;
+        foreach ($m->table('listmesin_mtc')->orderBy('id')->get() as $lm) {
+            $rawName = trim((string) ($lm->nama_mesin ?? ''));
+            $rawLine = trim((string) ($lm->line ?? ''));
+
+            // Lewati baris header CSV kotor di listmesin_mtc (mis. id=321: line="line", nama_mesin="nama_mesin").
+            if (
+                $rawName === ''
+                || strcasecmp($rawName, 'nama_mesin') === 0
+                || strcasecmp($rawLine, 'line') === 0
+            ) {
+                $machinesSkipped++;
+
+                continue;
             }
-            $code = substr($code, 0, 40);
-            $line = strtoupper(trim((string) ($lm->line ?: 'ALL')));
+
+            $line = strtoupper($rawLine !== '' ? $rawLine : 'GENERAL');
             if ($line === 'PZ5') {
                 $line = 'PZ6';
             } elseif ($line === 'PHC1') {
                 $line = 'PHC';
             }
+            $line = substr($line, 0, 20);
+
+            $name = substr($rawName, 0, 150);
+            $sn = trim((string) ($lm->no_seri ?? ''));
+            $sn = $sn !== '' ? substr($sn, 0, 100) : null;
+            $loc = trim((string) ($lm->type_mesin ?? ''));
+            $loc = $loc !== '' ? substr($loc, 0, 100) : null;
+            $maker = trim((string) ($lm->maker ?? ''));
+            $maker = $maker !== '' ? substr($maker, 0, 100) : null;
 
             $installedYear = null;
             foreach ([$lm->tgl_pakai ?? null, $lm->tgl_beli ?? null] as $dateCandidate) {
@@ -806,23 +825,52 @@ class PreventiveMaintenanceController extends Controller
                 }
             }
 
-            $machine = MaintenanceMachine::updateOrCreate(
-                ['code' => $code],
-                [
-                    'name' => substr(trim((string) ($lm->nama_mesin ?: 'Mesin #'.$lm->id)), 0, 150),
-                    'line_code' => substr($line, 0, 20),
-                    'location' => ($loc = trim((string) ($lm->type_mesin ?? ''))) !== '' ? substr($loc, 0, 100) : null,
-                    'manufacturer' => ($maker = trim((string) ($lm->maker ?? ''))) !== '' ? substr($maker, 0, 100) : null,
-                    'serial_number' => ($sn = trim((string) ($lm->no_seri ?? ''))) !== '' ? substr($sn, 0, 100) : null,
+            $candidateCode = substr($sn ?: ('ERP-M-'.$lm->id), 0, 40);
+
+            // Cocokkan ke mesin lokal yang sudah ada (code -> line+serial_number -> line+nama)
+            // agar mesin hasil impor Excel yang sudah punya rencana PM tidak terduplikasi.
+            $existing = MaintenanceMachine::where('code', $candidateCode)->first();
+            if (! $existing && $sn !== null) {
+                $existing = MaintenanceMachine::where('line_code', $line)
+                    ->where('serial_number', $sn)
+                    ->first();
+            }
+            if (! $existing) {
+                $existing = MaintenanceMachine::where('line_code', $line)
+                    ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($name)])
+                    ->first();
+            }
+
+            if ($existing) {
+                $existing->update([
+                    'location' => $existing->location ?: $loc,
+                    'manufacturer' => $maker ?: $existing->manufacturer,
+                    'serial_number' => $existing->serial_number ?: $sn,
+                    'installed_year' => $installedYear ?: $existing->installed_year,
+                    'is_active' => true,
+                ]);
+                $machineMap[$lm->id] = $existing;
+                $machinesUpdated++;
+            } else {
+                // Pastikan kode unik jika ada no_seri ganda di listmesin_mtc.
+                $code = $candidateCode;
+                if (MaintenanceMachine::where('code', $code)->exists()) {
+                    $code = substr('ERP-M-'.$lm->id, 0, 40);
+                }
+
+                $machine = MaintenanceMachine::create([
+                    'code' => $code,
+                    'name' => $name,
+                    'line_code' => $line,
+                    'category' => 'Produksi',
+                    'location' => $loc,
+                    'manufacturer' => $maker,
+                    'serial_number' => $sn,
                     'installed_year' => $installedYear,
                     'is_active' => true,
-                ]
-            );
-            $machineMap[$lm->id] = $machine;
-            if ($machine->wasRecentlyCreated) {
+                ]);
+                $machineMap[$lm->id] = $machine;
                 $machinesCreated++;
-            } else {
-                $machinesUpdated++;
             }
         }
 
@@ -830,15 +878,19 @@ class PreventiveMaintenanceController extends Controller
 
         $minDate = (string) config('epindo.sync_start_date', '2026-01-01');
         $breakdownsCreated = 0;
+        $existingNomors = array_flip(
+            RepairOrder::where('nomor', 'like', 'ERP-MTC-%')->pluck('nomor')->all()
+        );
         $mtcRows = $m->table('mtc_mesin')
-            ->whereDate('tgl', '>=', $minDate)
+            ->where('tgl', '>=', $minDate)
             ->orderByDesc('id')
             ->get();
         foreach ($mtcRows as $r) {
             $nomor = 'ERP-MTC-'.$r->id;
-            if (RepairOrder::where('nomor', $nomor)->exists()) {
+            if (isset($existingNomors[$nomor])) {
                 continue;
             }
+            $existingNomors[$nomor] = true;
 
             $mc = $machineMap[$r->id_mesin] ?? null;
             $line = $mc?->line_code ?: 'PZ6';
