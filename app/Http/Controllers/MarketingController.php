@@ -4,11 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Kpi;
 use App\Models\KpiActual;
-use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
+use App\Support\MasterReplica;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 /**
@@ -16,13 +14,15 @@ use Illuminate\View\View;
  *
  * Menyediakan fitur:
  * - Dashboard marketing dengan statistik ringkas
- * - Master Data Customer (CRUD)
- * - Forecast Achievement per Customer
+ * - Master Data Customer (hanya baca)
+ * - Forecast Achievement per Customer (hanya baca)
  * - Integrasi dengan KPI MNT-01
  * - CSO Dashboard: Performa Perusahaan (Sales vs Cost)
  *
  * Catatan koneksi:
- * - Tabel customer/forecast/part milik ERP ada di koneksi `epindo_master`.
+ * - Tabel customer/forecast/part milik ERP berasal dari replika master di
+ *   database lokal dan HANYA dibaca. Slave tidak boleh menulis ke master; perubahan data master
+ *   harus melalui API yang disediakan project ERP.
  * - Tabel KPI & department milik aplikasi ini ada di koneksi default (sqlite).
  */
 class MarketingController extends Controller
@@ -32,7 +32,7 @@ class MarketingController extends Controller
      */
     private function erp()
     {
-        return DB::connection('epindo_master');
+        return MasterReplica::connection();
     }
 
     /**
@@ -116,52 +116,6 @@ class MarketingController extends Controller
     }
 
     /**
-     * Menampilkan form create customer.
-     *
-     * @return View
-     */
-    public function customerCreate()
-    {
-        return view('marketing.customer-form', ['customer' => null]);
-    }
-
-    /**
-     * Menyimpan customer baru.
-     *
-     * @return RedirectResponse
-     */
-    public function customerStore(Request $request)
-    {
-        $validated = $request->validate([
-            'cus_code' => ['required', 'string', 'max:10', Rule::unique('epindo_master.mstcustomer', 'cus_code')],
-            'cus_name' => 'required|string|max:60',
-            'contactperson' => 'required|string|max:60',
-            'phone1' => 'required|string|max:22',
-            'email' => 'required|string|email|max:22',
-            'tipe_partner' => 'nullable|integer',
-            'flag_active' => 'nullable|integer',
-        ]);
-
-        try {
-            $this->erp()->table('mstcustomer')->insert([
-                'cus_code' => $validated['cus_code'],
-                'cus_name' => $validated['cus_name'],
-                'contactperson' => $validated['contactperson'],
-                'phone1' => $validated['phone1'],
-                'email' => $validated['email'],
-                'tipe_partner' => $validated['tipe_partner'] ?? 1,
-                'flag_active' => $validated['flag_active'] ?? 1,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        } catch (\Throwable $e) {
-            return back()->withInput()->with('error', 'Gagal menambah customer: koneksi ERP bersifat read-only ('.$e->getMessage().').');
-        }
-
-        return redirect()->route('marketing.customer.index')->with('success', 'Customer berhasil ditambahkan.');
-    }
-
-    /**
      * Menampilkan detail customer.
      *
      * @param  int  $id
@@ -188,74 +142,6 @@ class MarketingController extends Controller
     }
 
     /**
-     * Menampilkan form edit customer.
-     *
-     * @param  int  $id
-     * @return View
-     */
-    public function customerEdit($id)
-    {
-        $customer = $this->erp()->table('mstcustomer')
-            ->where('cus_id', $id)
-            ->first();
-
-        return view('marketing.customer-form', compact('customer'));
-    }
-
-    /**
-     * Memperbarui customer.
-     *
-     * @param  int  $id
-     * @return RedirectResponse
-     */
-    public function customerUpdate(Request $request, $id)
-    {
-        $validated = $request->validate([
-            'cus_code' => ['required', 'string', 'max:10', Rule::unique('epindo_master.mstcustomer', 'cus_code')->ignore($id, 'cus_id')],
-            'cus_name' => 'required|string|max:60',
-            'contactperson' => 'required|string|max:60',
-            'phone1' => 'required|string|max:22',
-            'email' => 'required|string|email|max:22',
-            'tipe_partner' => 'nullable|integer',
-            'flag_active' => 'nullable|integer',
-        ]);
-
-        try {
-            $this->erp()->table('mstcustomer')->where('cus_id', $id)->update([
-                'cus_code' => $validated['cus_code'],
-                'cus_name' => $validated['cus_name'],
-                'contactperson' => $validated['contactperson'],
-                'phone1' => $validated['phone1'],
-                'email' => $validated['email'],
-                'tipe_partner' => $validated['tipe_partner'] ?? 1,
-                'flag_active' => $validated['flag_active'] ?? 1,
-                'updated_at' => now(),
-            ]);
-        } catch (\Throwable $e) {
-            return back()->withInput()->with('error', 'Gagal memperbarui customer: koneksi ERP bersifat read-only ('.$e->getMessage().').');
-        }
-
-        return redirect()->route('marketing.customer.index')->with('success', 'Customer berhasil diperbarui.');
-    }
-
-    /**
-     * Menghapus customer.
-     *
-     * @param  int  $id
-     * @return RedirectResponse
-     */
-    public function customerDestroy($id)
-    {
-        try {
-            $this->erp()->table('mstcustomer')->where('cus_id', $id)->delete();
-        } catch (\Throwable $e) {
-            return back()->with('error', 'Gagal menghapus customer: koneksi ERP bersifat read-only ('.$e->getMessage().').');
-        }
-
-        return back()->with('success', 'Customer berhasil dihapus.');
-    }
-
-    /**
      * Menampilkan daftar forecast achievement per customer.
      *
      * @return View
@@ -271,54 +157,6 @@ class MarketingController extends Controller
             ->get();
 
         return view('marketing.forecast-index', compact('forecasts'));
-    }
-
-    /**
-     * Menampilkan form create forecast.
-     *
-     * @return View
-     */
-    public function forecastCreate()
-    {
-        $customers = $this->erp()->table('mstcustomer')
-            ->where('flag_active', 1)
-            ->orderBy('cus_name')
-            ->pluck('cus_name', 'cus_id');
-
-        return view('marketing.forecast-form', compact('customers'));
-    }
-
-    /**
-     * Menyimpan forecast achievement baru.
-     *
-     * @return RedirectResponse
-     */
-    public function forecastStore(Request $request)
-    {
-        $validated = $request->validate([
-            'cus_id' => 'required|integer',
-            'pencapaian_foecast_persentase' => 'required|numeric|between:0,100',
-            'id_laporan_cso' => 'nullable|integer',
-            'note' => 'nullable|string|max:255',
-        ]);
-
-        $customer = $this->erp()->table('mstcustomer')->where('cus_id', $validated['cus_id'])->first();
-
-        try {
-            $this->erp()->table('customer_pencapaian_forecast_terendah')->insert([
-                'cus_id' => $validated['cus_id'],
-                'cus_code' => $customer->cus_code ?? null,
-                'cus_name' => $customer->cus_name ?? null,
-                'pencapaian_foecast_persentase' => $validated['pencapaian_foecast_persentase'],
-                'id_laporan_cso' => $validated['id_laporan_cso'] ?? null,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        } catch (\Throwable $e) {
-            return back()->withInput()->with('error', 'Gagal menyimpan forecast: koneksi ERP bersifat read-only ('.$e->getMessage().').');
-        }
-
-        return redirect()->route('marketing.forecast.index')->with('success', 'Forecast achievement berhasil disimpan.');
     }
 
     /**

@@ -31,8 +31,8 @@ class SyncErpData extends Command
         if (! $sync->connectionIsAvailable()) {
             $driver = $sync->driver();
             $this->error($driver === 'api'
-                ? 'Koneksi API ERP tidak tersedia. Periksa ERP_API_BASE_URL, ERP_API_KEY, dan pastikan aplikasi ERP di port 8000 berjalan.'
-                : 'Koneksi database ERP tidak tersedia. Periksa variabel ERP_DB_* dan pastikan server ERP dapat dijangkau.');
+                ? 'Sumber data ERP internal tidak tersedia. Periksa koneksi database lokal (DB_*) dan tabel ERP.'
+                : 'Koneksi database lokal tidak tersedia. Periksa konfigurasi DB_*.');
 
             return self::FAILURE;
         }

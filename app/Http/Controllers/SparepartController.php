@@ -67,14 +67,6 @@ class SparepartController extends Controller
         $lines = $allSpareparts->pluck('line_code')->filter()->unique()->sort()->values();
         $types = $allSpareparts->pluck('type_part')->filter()->unique()->sort()->values();
 
-        $erpMachineCount = 0;
-        if ($this->isErpMasterEnabled()) {
-            try {
-                $erpMachineCount = (int) DB::connection('epindo_master')->table('listmesin_mtc')->count();
-            } catch (\Throwable) {
-            }
-        }
-
         // Analisa & Saran Otomatis
         $analysis = [];
         if ($lowCount > 0) {
@@ -100,7 +92,6 @@ class SparepartController extends Controller
             'machines',
             'lines',
             'types',
-            'erpMachineCount',
             'analysis',
             'search',
             'line',
@@ -230,46 +221,5 @@ class SparepartController extends Controller
         });
 
         return back()->with('success', "Mutasi stok {$sparepart->nama_part} berhasil dicatat.");
-    }
-
-    public function syncMachinesFromErp(): RedirectResponse
-    {
-        if (! $this->isErpMasterEnabled()) {
-            return back()->with('error', 'Koneksi epindo_master belum diaktifkan.');
-        }
-
-        $rows = DB::connection('epindo_master')->table('listmesin_mtc')->get();
-        $created = 0;
-
-        foreach ($rows as $r) {
-            $code = trim((string) ($r->no_seri ?: 'ERP-M-'.$r->id));
-            if ($code === '') {
-                $code = 'ERP-M-'.$r->id;
-            }
-            $machine = MaintenanceMachine::firstOrCreate(
-                ['code' => substr($code, 0, 40)],
-                [
-                    'name' => trim((string) ($r->nama_mesin ?: 'Mesin #'.$r->id)),
-                    'line_code' => strtoupper(trim((string) ($r->line ?: 'ALL'))),
-                    'location' => trim((string) ($r->type_mesin ?? '')),
-                    'brand_model' => trim((string) ($r->maker ?? '')),
-                    'pm_interval_days' => 30,
-                    'is_active' => true,
-                ]
-            );
-            if ($machine->wasRecentlyCreated) {
-                $created++;
-            }
-        }
-
-        return back()->with('success', "Sinkronisasi mesin ERP selesai: {$created} mesin baru ditambahkan (total referensi ERP: {$rows->count()}).");
-    }
-
-    private function isErpMasterEnabled(): bool
-    {
-        return (bool) env('EPINDO_MASTER_ENABLED', true)
-            && ! empty(config('database.connections.epindo_master.host'))
-            && ! empty(config('database.connections.epindo_master.database'))
-            && ! empty(config('database.connections.epindo_master.username'));
     }
 }

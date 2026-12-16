@@ -84,15 +84,18 @@ Route::prefix('api/v1/epindo')
 | Master Data, Dashboard & Report.
 */
 Route::prefix('api/v1/auth')->name('api.auth.')->group(function () {
-    Route::post('/login', [ApiController::class, 'login'])->name('login');
-    Route::post('/logout', [ApiController::class, 'logout'])->name('logout');
-    Route::get('/me', [ApiController::class, 'me'])->name('me');
+    Route::post('/login', [ApiController::class, 'login'])->middleware('throttle:10,1')->name('login');
+
+    Route::middleware('auth')->group(function () {
+        Route::post('/logout', [ApiController::class, 'logout'])->name('logout');
+        Route::get('/me', [ApiController::class, 'me'])->name('me');
+    });
 
 });
 
 // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
 
-Route::prefix('api/v1/kpi')->name('api.kpi.')->group(function () {
+Route::middleware('auth')->prefix('api/v1/kpi')->name('api.kpi.')->group(function () {
     Route::get('/periods', [ApiController::class, 'kpiPeriods'])->name('periods');
     Route::get('/kpis', [ApiController::class, 'kpis'])->name('kpis');
     Route::get('/actuals', [ApiController::class, 'kpiActuals'])->name('actuals');
@@ -103,7 +106,7 @@ Route::prefix('api/v1/kpi')->name('api.kpi.')->group(function () {
 
 // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
 
-Route::prefix('api/v1/sales-target')->name('api.sales.')->group(function () {
+Route::middleware('auth')->prefix('api/v1/sales-target')->name('api.sales.')->group(function () {
     Route::get('/', [ApiController::class, 'salesTargets'])->name('index');
     Route::post('/', [ApiController::class, 'salesTargetStore'])->name('store');
 
@@ -111,7 +114,7 @@ Route::prefix('api/v1/sales-target')->name('api.sales.')->group(function () {
 
 // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
 
-Route::prefix('api/v1/surat-perintaan-perbaikan')->name('api.spp.')->group(function () {
+Route::middleware('auth')->prefix('api/v1/surat-perintaan-perbaikan')->name('api.spp.')->group(function () {
     Route::get('/', [ApiController::class, 'suratPermintaanPerbaikan'])->name('index');
     Route::post('/', [ApiController::class, 'suratPermintaanPerbaikanStore'])->name('store');
     Route::get('/{id}', [ApiController::class, 'suratPermintaanPerbaikanShow'])->whereNumber('id')->name('show');
@@ -120,16 +123,18 @@ Route::prefix('api/v1/surat-perintaan-perbaikan')->name('api.spp.')->group(funct
 
 // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
 
-Route::prefix('api/v1/master')->name('api.master.')->group(function () {
+Route::middleware('auth')->prefix('api/v1/master')->name('api.master.')->group(function () {
     Route::get('/departments', [ApiController::class, 'departments'])->name('departments');
     Route::get('/divisions', [ApiController::class, 'divisions'])->name('divisions');
-    Route::get('/users', [ApiController::class, 'users'])->name('users');
+    Route::get('/users', [ApiController::class, 'users'])
+        ->middleware('role:super_admin,management,division_head')
+        ->name('users');
 
 });
 
 // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
 
-Route::prefix('api/v1/report')->name('api.report.')->group(function () {
+Route::middleware('auth')->prefix('api/v1/report')->name('api.report.')->group(function () {
     Route::get('/dashboard', [ApiController::class, 'dashboardSummary'])->name('dashboard');
     Route::get('/kpi', [ApiController::class, 'kpiReport'])->name('kpi');
 
@@ -309,7 +314,6 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{sparepart}', [SparepartController::class, 'update'])->name('update');
         Route::delete('/{sparepart}', [SparepartController::class, 'destroy'])->name('destroy');
         Route::post('/{sparepart}/movements', [SparepartController::class, 'storeMovement'])->name('movements.store');
-        Route::post('/sync-machines', [SparepartController::class, 'syncMachinesFromErp'])->name('sync-machines');
     });
 
     // Manajemen Pengadaan Barang Non-Chemical (Budget -> PP -> Split/Merge PO -> Gudang -> User Cek -> Stok & Pemakaian).
@@ -323,14 +327,12 @@ Route::middleware('auth')->group(function () {
         Route::post('/receipts/{receipt}/user-check', [ProcurementController::class, 'userCheckReceipt'])->name('receipts.user-check');
         Route::post('/stocks/{stock}/usage', [ProcurementController::class, 'storeStockUsage'])->name('stocks.usage');
         Route::post('/suppliers', [ProcurementController::class, 'storeSupplier'])->name('suppliers.store');
-        Route::post('/sync-erp', [ProcurementController::class, 'syncFromErp'])->name('sync-erp');
     });
 
     // Modul Incoming Customer, Subcont Buffing Loop, Check Card OK/NG/NG Material & SLA <= 1 Hari Kerja.
     Route::prefix('incoming')->name('incoming.')->group(function () {
         Route::get('/', [IncomingController::class, 'index'])->name('index');
         Route::post('/', [IncomingController::class, 'store'])->name('store');
-        Route::post('/sync-erp', [IncomingController::class, 'syncFromErp'])->name('sync-erp');
         Route::post('/{receipt}/verify', [IncomingController::class, 'verifyActual'])->name('verify');
         Route::post('/{receipt}/send-buffing', [IncomingController::class, 'sendToBuffing'])->name('send-buffing');
         Route::post('/{receipt}/return-buffing', [IncomingController::class, 'returnFromBuffing'])->name('return-buffing');
@@ -341,7 +343,6 @@ Route::middleware('auth')->group(function () {
     // Modul Marketing & CSO (Part Regular PO/Forecast, Kontrol CSO & Workflow New Part 6 Tahap a -> f).
     Route::prefix('marketing-cso')->name('marketing-cso.')->group(function () {
         Route::get('/', [MarketingCsoController::class, 'index'])->name('index');
-        Route::post('/sync-erp', [MarketingCsoController::class, 'syncFromErp'])->name('sync-erp');
         Route::post('/new-parts', [MarketingCsoController::class, 'storeNewPart'])->name('new-parts.store');
         Route::post('/new-parts/{newPart}/price', [MarketingCsoController::class, 'calculatePrice'])->name('new-parts.price');
         Route::post('/new-parts/{newPart}/quotation', [MarketingCsoController::class, 'sendQuotation'])->name('new-parts.quotation');
@@ -355,7 +356,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [UtilityController::class, 'index'])->name('index');
     });
 
-    // Modul HRD & Karyawan (Live epindo_master: Karyawan, Absensi, Cuti/Izin/Lembur, Mutasi & Training).
+    // Modul HRD & Karyawan (Replika master: Karyawan, Absensi, Cuti/Izin/Lembur, Mutasi & Training).
     Route::get('/hrd', [HrdController::class, 'index'])->name('hrd.index');
 
     // Verifikasi Tanda Tangan Digital (dapat diakses untuk audit/scan hash)
@@ -420,6 +421,7 @@ Route::middleware('auth')->group(function () {
 
     // Panduan & SOP.
     Route::get('/panduan', [GuideController::class, 'index'])->name('guide.index');
+    Route::get('/panduan/laporan-audit', [GuideController::class, 'auditReport'])->name('guide.audit-report');
 
     // Engineering AI Agent (EAA) — dipakai tab UI di OPAC & Line Workspace (semua user login).
     Route::prefix('eng-ai')->name('eng-ai.')->group(function () {
@@ -539,19 +541,12 @@ Route::middleware('auth')->group(function () {
         // Dashboard Utama
         Route::get('/', [MarketingController::class, 'index'])->name('index');
 
-        // Master Customer
+        // Master Customer (hanya baca; data milik master)
         Route::get('/customer', [MarketingController::class, 'customerIndex'])->name('customer.index');
-        Route::get('/customer/create', [MarketingController::class, 'customerCreate'])->name('customer.create');
-        Route::post('/customer', [MarketingController::class, 'customerStore'])->name('customer.store');
         Route::get('/customer/{id}', [MarketingController::class, 'customerShow'])->name('customer.show');
-        Route::get('/customer/{id}/edit', [MarketingController::class, 'customerEdit'])->name('customer.edit');
-        Route::put('/customer/{id}', [MarketingController::class, 'customerUpdate'])->name('customer.update');
-        Route::delete('/customer/{id}', [MarketingController::class, 'customerDestroy'])->name('customer.destroy');
 
-        // Forecast Achievement
+        // Forecast Achievement (hanya baca; data milik master)
         Route::get('/forecast', [MarketingController::class, 'forecastIndex'])->name('forecast.index');
-        Route::get('/forecast/create', [MarketingController::class, 'forecastCreate'])->name('forecast.create');
-        Route::post('/forecast', [MarketingController::class, 'forecastStore'])->name('forecast.store');
     });
 
     /*
@@ -604,6 +599,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/integrations', [IntegrationController::class, 'store'])->name('integrations.store');
         Route::post('/integrations/erp/test', [IntegrationController::class, 'testErp'])->name('integrations.erp.test');
         Route::post('/integrations/erp/sync', [IntegrationController::class, 'syncErp'])->name('integrations.erp.sync');
+        Route::post('/api/v1/erp/sync-now', [ApiController::class, 'erpSyncNow'])->name('api.v1.erp.sync-now');
         Route::put('/integrations/{integration}', [IntegrationController::class, 'update'])->name('integrations.update');
         Route::post('/integrations/{integration}/rotate', [IntegrationController::class, 'rotateToken'])->name('integrations.rotate');
         Route::delete('/integrations/{integration}', [IntegrationController::class, 'destroy'])->name('integrations.destroy');

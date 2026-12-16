@@ -10,10 +10,6 @@
                         <i class="fas fa-fw fa-chart-line"></i>
                         Forecast Achievement per Customer
                     </h3>
-                    <a href="{{ route('marketing.forecast.create') }}"
-                       class="btn btn-sm btn-success float-right">
-                        <i class="fas fa-plus"></i> Input Forecast
-                    </a>
                 </div>
                 <div class="card-body table-responsive">
                     <table class="table table-bordered table-hover" id="forecastDataTable">
@@ -71,7 +67,7 @@
     $(document).ready(function() {
         $('#forecastDataTable').DataTable({
             "language": {
-                "url": "//cdn.datatables.net/plug-ins/1.10.25/i18n/Indonesian.json"
+                "url": "{{ asset('assets/vendor/datatables/i18n/id.json') }}"
             }
         });
 

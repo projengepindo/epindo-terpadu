@@ -21,10 +21,13 @@ use App\Services\EngAi\DeepSeekClient;
 use App\Services\EngAi\EngAiService;
 use App\Services\EngAi\Graph\OntologyQueryService;
 use App\Services\SlaCalculatorService;
+use App\Support\MasterReplica;
+use App\Support\ProductionConfigGuard;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -93,6 +96,16 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Database slave dipakai bersama project lain: perintah seperti migrate:fresh
+        // atau db:wipe di production akan menghapus replika ERP dan data project lain.
+        DB::prohibitDestructiveCommands($this->app->isProduction());
+
+        ProductionConfigGuard::assertSafe(
+            $this->app->isProduction(),
+            (bool) config('app.debug'),
+            config('broadcasting.connections.reverb.secret'),
+        );
+
         CarbonImmutable::setLocale('id');
         Date::setLocale('id');
 

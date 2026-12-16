@@ -21,7 +21,7 @@ class AllowSessionOrApiKey
             return $next($request);
         }
 
-        $configuredKey = (string) env('EPINDO_API_KEY', '');
+        $configuredKey = (string) config('erp.api.inbound_key', '');
         if ($configuredKey !== '') {
             $provided = (string) ($request->header('X-API-Key') ?: $request->bearerToken() ?: '');
             if ($provided !== '' && hash_equals($configuredKey, $provided)) {

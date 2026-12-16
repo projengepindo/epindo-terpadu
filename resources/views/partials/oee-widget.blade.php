@@ -790,7 +790,6 @@
                     <h3 class="text-xs font-bold text-[#4e73df] flex items-center gap-1.5">
                         <i data-lucide="database" class="w-4 h-4"></i>
                         Integrasi REST API Per Tabel — 9 Sumber Data Akurasi Analisa OEE &amp; QCPC
-                        <span id="table-api-source-badge" class="ml-1 px-2 py-0.5 rounded bg-blue-50 text-[#4e73df] border border-blue-200 text-[10px] font-mono font-bold">API v1</span>
                     </h3>
                     <p class="text-[11px] text-slate-500 mt-0.5">Klik salah satu tabel operasional untuk memanggil endpoint REST API khusus tabel tersebut sesuai filter Line &amp; Bulan aktif.</p>
                 </div>
@@ -1532,15 +1531,6 @@
             const tblEl = document.getElementById('table-api-tables');
             if (tblEl) {
                 tblEl.innerHTML = (payload.source_tables || []).map(t => `<span class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 mr-1">${escHtml(t)}</span>`).join('');
-            }
-
-            const srcBadge = document.getElementById('table-api-source-badge');
-            if (srcBadge) {
-                const isLive = payload.data_source === 'epindo_master_live';
-                srcBadge.className = 'ml-1 px-2 py-0.5 rounded border text-[10px] font-mono font-bold ' + (
-                    isLive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-blue-50 text-[#4e73df] border-blue-200'
-                );
-                srcBadge.textContent = isLive ? 'Live project_epindo' : 'Synced Local DB';
             }
 
             const sumWrap = document.getElementById('table-api-summary');

@@ -156,7 +156,6 @@
     <div class="rounded-2xl bg-blue-50 border border-blue-200 p-5">
         <h3 class="text-sm font-semibold text-blue-900 mb-3">Panduan Import Data Sesungguhnya</h3>
         <ol class="text-xs text-blue-800 space-y-2 list-decimal list-inside">
-            <li>Koneksikan database ERP: isi <code>EPINDO_MASTER_*</code> di <code>.env</code> dan set <code>EPINDO_MASTER_ENABLED=true</code>.</li>
             <li>Buka halaman <strong>Integrasi</strong> dan uji koneksi ERP.</li>
             <li>Kembali ke halaman ini, centang konfirmasi, lalu klik <strong>Impor Data Sesungguhnya</strong>.</li>
             <li>Semua data dummy akan dihapus dan diganti dengan data dari tabel ERP asli.</li>

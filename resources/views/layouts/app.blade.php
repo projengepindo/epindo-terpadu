@@ -5,23 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
+    {!! \Illuminate\Support\Facades\Vite::fonts() !!}
     <title>@yield('title', 'Dashboard') · {{ config('app.name') }}</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('images/epindo-logo.svg') }}">
 
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: { sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'] },
-                },
-            },
-        };
-    </script>
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <script defer src="{{ asset('vendor/alpinejs/alpine-3.14.1.min.js') }}"></script>
+    <script src="{{ asset('vendor/chartjs/chart-4.4.4.umd.min.js') }}"></script>
     <style>[x-cloak] { display: none !important; }</style>
 </head>
 <body class="h-full font-sans text-slate-800 antialiased">
@@ -198,8 +187,10 @@
 
                 <a href="{{ route('integrations.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm {{ request()->routeIs('integrations.*') ? 'bg-slate-800 text-white' : 'hover:bg-slate-800/60 hover:text-white' }}">Integrasi</a>
-                <a href="{{ route('import-dummy.index') }}"
-                   class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm {{ request()->routeIs('import-dummy.*') ? 'bg-slate-800 text-white' : 'hover:bg-slate-800/60 hover:text-white' }}">Import Data</a>
+                @unless (app()->isProduction())
+                    <a href="{{ route('import-dummy.index') }}"
+                       class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm {{ request()->routeIs('import-dummy.*') ? 'bg-slate-800 text-white' : 'hover:bg-slate-800/60 hover:text-white' }}">Import Data</a>
+                @endunless
             @endif
         </nav>
 

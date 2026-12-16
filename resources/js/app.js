@@ -22,7 +22,8 @@ window.Echo = new Echo({
     wsPort: import.meta.env.VITE_REVERB_PORT ?? 8080,
     wssPort: import.meta.env.VITE_REVERB_PORT ?? 8080,
     scheme: import.meta.env.VITE_REVERB_SCHEME ?? 'http',
-    forceTLS: false,
+    forceTLS: (import.meta.env.VITE_REVERB_SCHEME ?? 'http') === 'https',
+    enabledTransports: ['ws', 'wss'],
     enabled: true,
     authEndpoint: '/broadcasting/auth',
     auth: {

@@ -17,7 +17,6 @@ class ErpSyncService
     public function __construct(
         private readonly ErpQueryService $query,
         private readonly ErpApiService $api,
-        private readonly DummyDataCleanerService $dummyCleaner,
     ) {}
 
     /**
@@ -115,7 +114,7 @@ class ErpSyncService
                 $actual = $actuals->get($mapping->kpi_id)
                     ?? new KpiActual(['kpi_id' => $mapping->kpi_id, 'kpi_period_id' => $period->id]);
 
-                if ($this->isProtected($actual, $options)) {
+                if ($this->isProtected($actual, $options) || $this->isUnchangedErpValue($actual, $value)) {
                     $summary['skipped']++;
                     $mapping->update([
                         'last_synced_at' => now(),
@@ -164,36 +163,36 @@ class ErpSyncService
 
         $source->update(['last_synced_at' => now()]);
 
-        if (empty($options['dry_run']) && $summary['updated'] > 0 && config('epindo.auto_purge_dummy_on_sync', true) && config('epindo_master.enabled', false)) {
-            $summary['dummy_purged'] = $this->dummyCleaner->purge("Sync KPI {$period->label}");
+        if ($summary['updated'] > 0 || $summary['failed'] > 0) {
+            IntegrationLog::create([
+                'integration_source_id' => $source->id,
+                'direction' => 'pull',
+                'status' => $summary['failed'] > 0 ? 'partial' : 'success',
+                'message' => sprintf(
+                    'Sinkron ERP periode %s: %d diproses, %d diperbarui, %d dilewati, %d gagal.',
+                    $period->label,
+                    $summary['processed'],
+                    $summary['updated'],
+                    $summary['skipped'],
+                    $summary['failed'],
+                ),
+                'payload' => $summary,
+                'records_affected' => $summary['updated'],
+            ]);
         }
 
-        IntegrationLog::create([
-            'integration_source_id' => $source->id,
-            'direction' => 'pull',
-            'status' => $summary['failed'] > 0 ? 'partial' : 'success',
-            'message' => sprintf(
-                'Sinkron ERP periode %s: %d diproses, %d diperbarui, %d dilewati, %d gagal.',
-                $period->label,
-                $summary['processed'],
-                $summary['updated'],
-                $summary['skipped'],
-                $summary['failed'],
-            ),
-            'payload' => $summary,
-            'records_affected' => $summary['updated'],
-        ]);
-
-        // Broadcast hasil sinkronisasi ke semua klien WebSocket secara real-time (langsung, tanpa antrian).
-        RealtimeNotifier::broadcast(
-            'erp.data-synced',
-            array_merge($summary, [
-                'kind' => 'sync',
-                'period' => $period->label,
-                'synced_at' => now()->toISOString(),
-                'socket' => null,
-            ])
-        );
+        // Broadcast hanya bila ada data yang berubah atau gagal, agar browser tidak ter-refresh tiap jam tanpa perubahan.
+        if ($summary['updated'] > 0 || $summary['failed'] > 0) {
+            RealtimeNotifier::broadcast(
+                'erp.data-synced',
+                array_merge($summary, [
+                    'kind' => 'sync',
+                    'period' => $period->label,
+                    'synced_at' => now()->toISOString(),
+                    'socket' => null,
+                ])
+            );
+        }
 
         return $summary;
     }
@@ -306,6 +305,23 @@ class ErpSyncService
         return $actual->status === ActualStatus::Approved;
     }
 
+    /**
+     * Baris hasil ERP yang nilainya sama tidak ditulis ulang, sehingga status
+     * dan catatan reviewer (termasuk status ditolak) tidak hilang tiap sinkron.
+     */
+    private function isUnchangedErpValue(KpiActual $actual, float $value): bool
+    {
+        if (! $actual->exists) {
+            return false;
+        }
+
+        if ($actual->source !== 'erp' || $actual->actual_value === null) {
+            return false;
+        }
+
+        return abs((float) $actual->actual_value - $value) < 0.00005;
+    }
+
     public function connectionIsAvailable(): bool
     {
         return $this->testConnection()['ok'];
@@ -343,7 +359,7 @@ class ErpSyncService
         }
 
         try {
-            DB::connection(config('erp.connection', 'erp'))->getPdo();
+            DB::connection(config('erp.connection'))->getPdo();
 
             return [
                 'ok' => true,

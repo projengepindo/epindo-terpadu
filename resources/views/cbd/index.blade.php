@@ -5,13 +5,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EPINDO CBD Calculator — Line PBR, PZ6 &amp; PN1</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  @endverbatim
+  @vite(['resources/css/app.css'])
+  {!! \Illuminate\Support\Facades\Vite::fonts() !!}
+  <script src="{{ asset('vendor/chartjs/chart-4.4.1.umd.min.js') }}"></script>
+  <script src="{{ asset('vendor/xlsx/xlsx-0.18.5.full.min.js') }}"></script>
+  <script src="{{ asset('vendor/pdfjs/pdf-3.11.174.min.js') }}"></script>
+  @verbatim
   <style>
     body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
     .stamp-badge {
@@ -1711,7 +1711,7 @@
 
 
     if (typeof pdfjsLib !== "undefined" && pdfjsLib.GlobalWorkerOptions) {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "@endverbatim{{ asset('vendor/pdfjs/pdf.worker-3.11.174.min.js') }}@verbatim";
     }
 
     async function processUploadedFile(file) {

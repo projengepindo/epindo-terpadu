@@ -21,10 +21,10 @@
         <div>
             <h1 class="text-base font-bold text-[#4e73df] flex items-center gap-2">
                 <i data-lucide="database" class="w-4 h-4"></i>
-                Sistem Input KPI OPAC &amp; Sinkronisasi Server Induk (project_epindo)
+                Sistem Input KPI OPAC &amp; Agregasi Data ERP
             </h1>
             <p class="text-xs text-slate-500 mt-0.5">
-                Data Productivity, NG Internal, Budgeting &amp; Downtime ditarik otomatis dari server induk <b>{{ $masterConfig['host'] }}/{{ $masterConfig['database'] }}</b>.
+                Data Productivity, NG Internal, Budgeting &amp; Downtime dihitung dari data ERP.
                 Data Cost Down, Audit 5S, Safety K3 &amp; Suggestion System diinput melalui modul di bawah dan otomatis memperbarui OPAC {{ $plan->year }}.
             </p>
         </div>
@@ -52,13 +52,15 @@
         </a>
     </div>
 
-    {{-- TAB 1: SYNC SERVER INDUK (project_epindo) --}}
+    {{-- TAB 1: SYNC SERVER INDUK --}}
     @if($activeTab === 'sync')
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div class="lg:col-span-7 epindo-card overflow-hidden">
                 <div class="epindo-card-header flex flex-wrap items-center justify-between gap-2">
                     <h2 class="text-sm font-bold text-[#4e73df]">Pemetaan Sumber Database OPAC {{ $plan->year }}</h2>
-                    @if($canEdit)
+                    @if(app()->isProduction())
+                        <span class="text-[11px] text-slate-500">Sinkron otomatis tiap jam</span>
+                    @elseif($canEdit)
                         <form method="POST" action="{{ route('opac.kpi.sync-master', $plan) }}">
                             @csrf
                             <button type="submit" class="px-3.5 py-1.5 btn-epindo-green rounded-md text-xs font-bold flex items-center gap-1.5">
@@ -68,17 +70,10 @@
                     @endif
                 </div>
                 <div class="p-4 space-y-4">
-                    <div class="p-3 rounded-lg border {{ $masterConfigured ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900' }} text-xs flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                            <b>Server Induk:</b> <code class="font-mono">{{ $masterConfig['host'] }}:{{ $masterConfig['port'] }} / {{ $masterConfig['database'] }}</code>
-                            <div class="text-[11px] mt-0.5">
-                                @if($masterConfigured)
-                                    Kredensial `.env` terkonfigurasi — siap sinkronisasi live &amp; terjadwal tiap jam (`php artisan epindo:sync`).
-                                @else
-                                    Isi `EPINDO_MASTER_USERNAME` &amp; `EPINDO_MASTER_PASSWORD` di `.env` saat deploy untuk mengaktifkan koneksi live ke server induk (saat ini menggunakan snapshot real 2026 + input KPI lokal).
-                                @endif
-                            </div>
-                        </div>
+                    @if($syncWarning)
+                        <div class="p-3 rounded-lg border bg-amber-50 border-amber-200 text-amber-900 text-xs">{{ $syncWarning }}</div>
+                    @endif
+                    <div class="p-3 rounded-lg border bg-emerald-50 border-emerald-200 text-emerald-900 text-xs flex flex-wrap items-center justify-between gap-2">
                         <div class="text-right text-[11px] font-mono">
                             <div>Karyawan Aktif: <b>{{ $plan->active_headcount }}</b></div>
                             <div>Last Sync: <b>{{ $plan->last_synced_at?->format('d-m-Y H:i') ?? '-' }}</b></div>
@@ -96,12 +91,12 @@
                         <tbody class="divide-y divide-[#e3e6f0]">
                             <tr>
                                 <td class="p-2.5 border-r border-[#e3e6f0] font-bold">1. Productivity (DM2/MH)</td>
-                                <td class="p-2.5 border-r border-[#e3e6f0] font-mono text-[11px]">project_epindo.laporan_spv, isi_laporan_spv, kapasitas_target_productivity</td>
+                                <td class="p-2.5 border-r border-[#e3e6f0] font-mono text-[11px]">laporan_spv, isi_laporan_spv, kapasitas_target_productivity</td>
                                 <td class="p-2.5"><span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold">Auto-Sync Server Induk</span></td>
                             </tr>
                             <tr>
                                 <td class="p-2.5 border-r border-[#e3e6f0] font-bold">2. NG Internal (%)</td>
-                                <td class="p-2.5 border-r border-[#e3e6f0] font-mono text-[11px]">project_epindo.inspeksi_{pz6,pzir,nikel,barrel,phc,pen}, kapasitas_target_ng</td>
+                                <td class="p-2.5 border-r border-[#e3e6f0] font-mono text-[11px]">inspeksi_{pz6,pzir,nikel,barrel,phc,pen}, kapasitas_target_ng</td>
                                 <td class="p-2.5"><span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold">Auto-Sync Server Induk</span></td>
                             </tr>
                             <tr>
@@ -121,17 +116,17 @@
                             </tr>
                             <tr>
                                 <td class="p-2.5 border-r border-[#e3e6f0] font-bold">6. Suggestion System</td>
-                                <td class="p-2.5 border-r border-[#e3e6f0] font-mono text-[11px]">opac_suggestions ÷ project_epindo.karyawan_all ({{ $plan->active_headcount }} org)</td>
+                                <td class="p-2.5 border-r border-[#e3e6f0] font-mono text-[11px]">opac_suggestions ÷ karyawan_all ({{ $plan->active_headcount }} org)</td>
                                 <td class="p-2.5"><span class="px-2 py-0.5 bg-blue-100 text-[#4e73df] rounded text-[10px] font-bold">Hybrid (Lokal + Induk)</span></td>
                             </tr>
                             <tr>
                                 <td class="p-2.5 border-r border-[#e3e6f0] font-bold">7. Budgeting (Reg/Irreg)</td>
-                                <td class="p-2.5 border-r border-[#e3e6f0] font-mono text-[11px]">project_epindo.budget_purch, item_budget_purch</td>
+                                <td class="p-2.5 border-r border-[#e3e6f0] font-mono text-[11px]">budget_purch, item_budget_purch</td>
                                 <td class="p-2.5"><span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold">Auto-Sync Server Induk</span></td>
                             </tr>
                             <tr>
                                 <td class="p-2.5 border-r border-[#e3e6f0] font-bold">OEE Availability &amp; MTC</td>
-                                <td class="p-2.5 border-r border-[#e3e6f0] font-mono text-[11px]">project_epindo.laporan_spv, mtc_mesin + SPP repair_orders</td>
+                                <td class="p-2.5 border-r border-[#e3e6f0] font-mono text-[11px]">laporan_spv, mtc_mesin + SPP repair_orders</td>
                                 <td class="p-2.5"><span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold">Auto-Sync Server Induk</span></td>
                             </tr>
                         </tbody>

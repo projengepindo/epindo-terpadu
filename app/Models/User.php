@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Schema;
 
 class User extends Authenticatable
 {
@@ -25,6 +26,19 @@ class User extends Authenticatable
     protected $hidden = [
         'password', 'remember_token',
     ];
+
+    /**
+     * Mengisi kolom legacy `username` (NOT NULL tanpa default) dengan email saat user dibuat.
+     * Hanya berlaku jika kolom tersebut ada di tabel users.
+     */
+    protected static function booted(): void
+    {
+        static::creating(function (User $user): void {
+            if ($user->username === null && $user->email !== null && Schema::hasColumn($user->getTable(), 'username')) {
+                $user->setAttribute('username', $user->email);
+            }
+        });
+    }
 
     protected function casts(): array
     {

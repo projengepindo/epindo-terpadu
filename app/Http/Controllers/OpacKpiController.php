@@ -9,7 +9,9 @@ use App\Models\OpacPlan;
 use App\Models\OpacSafetyRecord;
 use App\Models\OpacSuggestion;
 use App\Services\AuditTrailService;
-use App\Services\EpindoMasterSyncService;
+use App\Services\OpacAggregationService;
+use App\Services\OpacSubsystemService;
+use App\Support\SyncFreshness;
 use Database\Seeders\OpacSeeder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -18,13 +20,15 @@ use Illuminate\View\View;
 class OpacKpiController extends Controller
 {
     public function __construct(
-        private readonly EpindoMasterSyncService $syncService,
+        private readonly OpacSubsystemService $subsystems,
+        private readonly OpacAggregationService $aggregation,
         private readonly AuditTrailService $audit,
     ) {}
 
     public function index(Request $request): View
     {
-        if (OpacPlan::count() === 0) {
+        // Production tidak pernah menanam data contoh; plan dibuat oleh ProductionBootstrapSeeder.
+        if (OpacPlan::count() === 0 && ! app()->isProduction()) {
             app(OpacSeeder::class)->run();
         }
 
@@ -39,21 +43,18 @@ class OpacKpiController extends Controller
             'plan' => $plan,
             'activeTab' => $activeTab,
             'syncLogs' => $syncLogs,
-            'masterConfigured' => $this->syncService->isConfigured(),
-            'masterConfig' => [
-                'host' => config('database.connections.epindo_master.host'),
-                'database' => config('database.connections.epindo_master.database'),
-                'port' => config('database.connections.epindo_master.port'),
-            ],
             'canEdit' => $request->user()->levelValue() >= 2,
+            'syncWarning' => SyncFreshness::warning($plan->last_synced_at),
         ]);
     }
 
     public function syncMaster(Request $request, OpacPlan $opacPlan): RedirectResponse
     {
+        // Production menarik data lewat jadwal otomatis (opac:sync-master), bukan tombol.
+        abort_if(app()->isProduction(), 404);
         abort_unless($request->user()->levelValue() >= 2, 403);
 
-        $result = $this->syncService->syncFromMaster($opacPlan->year);
+        $result = $this->aggregation->aggregate($opacPlan->year);
 
         return redirect()
             ->route('opac.kpi.index', ['tab' => 'sync'])
@@ -80,7 +81,7 @@ class OpacKpiController extends Controller
             'created_by' => $request->user()->id,
         ]);
 
-        $this->syncService->recalculateLocalSubsystems($opacPlan);
+        $this->subsystems->recalculate($opacPlan);
         $this->audit->record("Menambahkan Cost Down Bulan {$record->month}: {$record->title} (Rp {$record->saving_juta} Juta)");
 
         return redirect()->route('opac.kpi.index', ['tab' => 'cost-down'])
@@ -93,7 +94,7 @@ class OpacKpiController extends Controller
         abort_unless($costDown->opac_plan_id === $opacPlan->id, 404);
 
         $costDown->delete();
-        $this->syncService->recalculateLocalSubsystems($opacPlan);
+        $this->subsystems->recalculate($opacPlan);
 
         return redirect()->route('opac.kpi.index', ['tab' => 'cost-down'])
             ->with('success', 'Data Cost Down dihapus & OPAC diperbarui.');
@@ -128,7 +129,7 @@ class OpacKpiController extends Controller
             ]
         );
 
-        $this->syncService->recalculateLocalSubsystems($opacPlan);
+        $this->subsystems->recalculate($opacPlan);
         $this->audit->record("Menyimpan Audit 5S Line {$validated['line']} Bulan {$validated['month']} (Skor: {$avg})");
 
         return redirect()->route('opac.kpi.index', ['tab' => '5s'])
@@ -141,7 +142,7 @@ class OpacKpiController extends Controller
         abort_unless($fiveS->opac_plan_id === $opacPlan->id, 404);
 
         $fiveS->delete();
-        $this->syncService->recalculateLocalSubsystems($opacPlan);
+        $this->subsystems->recalculate($opacPlan);
 
         return redirect()->route('opac.kpi.index', ['tab' => '5s'])
             ->with('success', 'Data Audit 5S dihapus & OPAC diperbarui.');
@@ -178,7 +179,7 @@ class OpacKpiController extends Controller
             ]
         );
 
-        $this->syncService->recalculateLocalSubsystems($opacPlan);
+        $this->subsystems->recalculate($opacPlan);
         $this->audit->record("Menyimpan Laporan Safety K3 Line {$validated['line']} Bulan {$validated['month']} (Skor: {$score}%)");
 
         return redirect()->route('opac.kpi.index', ['tab' => 'safety'])
@@ -191,7 +192,7 @@ class OpacKpiController extends Controller
         abort_unless($safety->opac_plan_id === $opacPlan->id, 404);
 
         $safety->delete();
-        $this->syncService->recalculateLocalSubsystems($opacPlan);
+        $this->subsystems->recalculate($opacPlan);
 
         return redirect()->route('opac.kpi.index', ['tab' => 'safety'])
             ->with('success', 'Data Safety dihapus & OPAC diperbarui.');
@@ -219,7 +220,7 @@ class OpacKpiController extends Controller
             'created_by' => $request->user()->id,
         ]);
 
-        $this->syncService->recalculateLocalSubsystems($opacPlan);
+        $this->subsystems->recalculate($opacPlan);
         $this->audit->record("Input Suggestion System Bulan {$rec->month}: {$rec->title} ({$rec->idea_count} ide, {$rec->status})");
 
         return redirect()->route('opac.kpi.index', ['tab' => 'ss'])
@@ -232,7 +233,7 @@ class OpacKpiController extends Controller
         abort_unless($suggestion->opac_plan_id === $opacPlan->id, 404);
 
         $suggestion->delete();
-        $this->syncService->recalculateLocalSubsystems($opacPlan);
+        $this->subsystems->recalculate($opacPlan);
 
         return redirect()->route('opac.kpi.index', ['tab' => 'ss'])
             ->with('success', 'Data Suggestion System dihapus & OPAC diperbarui.');

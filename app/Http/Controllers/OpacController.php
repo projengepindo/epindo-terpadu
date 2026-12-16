@@ -16,6 +16,7 @@ use App\Services\AuditTrailService;
 use App\Services\OeeCalculatorService;
 use App\Services\OpacExportService;
 use App\Services\OpacReportService;
+use App\Support\OpacPolicyFilter;
 use Database\Seeders\OpacSeeder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -35,7 +36,7 @@ class OpacController extends Controller
 
     public function index(Request $request): View
     {
-        if (OpacPlan::count() === 0) {
+        if (OpacPlan::count() === 0 && ! app()->isProduction()) {
             app(OpacSeeder::class)->run();
         }
 
@@ -147,7 +148,7 @@ class OpacController extends Controller
                 'dibuat' => $dibuat,
             ],
             'oee' => $oee,
-            'headerTexts' => \App\Support\OpacPolicyFilter::forScope($plan, $division, $department),
+            'headerTexts' => OpacPolicyFilter::forScope($plan, $division, $department),
             'canEdit' => $this->canEditOpac($request),
         ]);
     }

@@ -49,7 +49,7 @@
     </div>
 
     {{-- Laporan Audit Teknis --}}
-    <a href="{{ asset('audit/EPINDO-Laporan-Audit.pdf') }}" target="_blank" rel="noopener"
+    <a href="{{ route('guide.audit-report') }}" target="_blank" rel="noopener"
        class="inline-flex items-center gap-2.5 px-6 py-4 rounded-2xl border border-slate-200 bg-white shadow-sm hover:border-blue-500 hover:shadow-md transition text-slate-900 font-bold text-sm sm:text-base">
         <i data-lucide="file-text" class="w-5 h-5 text-blue-600"></i>
         <span>Laporan Audit Teknis &amp; Peta Hubungan Tabel (PDF)</span>

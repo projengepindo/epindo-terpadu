@@ -11,7 +11,7 @@
             <div>
                 <h1 class="text-lg font-extrabold text-slate-800 flex items-center gap-2">
                     <i data-lucide="users" class="w-5 h-5 text-[#4e73df]"></i>
-                    <span>Modul HRD &amp; Karyawan (`epindo_master`)</span>
+                    <span>Modul HRD &amp; Karyawan</span>
                 </h1>
                 <p class="text-xs text-slate-500 mt-0.5">
                     Dikelompokkan berdasarkan <b>Divisi › Departemen › Bagian</b>. Jumlah karyawan aktif tiap bulan disesuaikan tanggal masuk &amp; tanggal keluar/resign/pensiun.

@@ -1309,7 +1309,7 @@ class PreventiveMaintenanceService
      *
      * @return array<int, array<int, string>>
      */
-    private function buildBalancedMonthlySchedule(Collection $plans, Carbon $periodStart, Carbon $periodEnd): array
+    public function buildBalancedMonthlySchedule(Collection $plans, Carbon $periodStart, Carbon $periodEnd): array
     {
         // Untuk setiap plan yang sudah pernah di-generate (memiliki baris di `maintenance_pm_schedules`),
         // gunakan HANYA jadwal tersimpan tersebut + realisasi eksekusi (jadwal sintetis lama tidak dimunculkan lagi).
@@ -1834,7 +1834,7 @@ class PreventiveMaintenanceService
         }
 
         try {
-            $m = DB::connection('epindo_master');
+            $m = MasterReplica::connection();
 
             $machines = $m->table('listmesin_mtc as lm')
                 ->whereIn('lm.id', function ($sub) {

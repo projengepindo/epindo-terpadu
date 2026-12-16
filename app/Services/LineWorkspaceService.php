@@ -10,6 +10,7 @@ use App\Models\OpacPlan;
 use App\Models\PartReturn;
 use App\Models\ProductionLine;
 use App\Models\RepairOrder;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -311,8 +312,7 @@ class LineWorkspaceService
      * Build detail inspeksi per hanger/lot.
      * Dikelompokkan berdasarkan Shift dan Tanggal terlebih dahulu,
      * lalu di dalamnya dikelompokkan berdasarkan ID Part (nama_part) dan Warna.
-     * Data dari loading_shifts + loading_items. Jika belum ada data real, diisi dummy data
-     * agar tampilan muncul.
+     * Data dari loading_shifts + loading_items; kosong bila belum ada data dari ERP/input.
      *
      * Kolom: Part ID, Nama Part, Warna, Hanger/Lot, Shift, Jam Loading, Jam Inspeksi, Qty/DM, Status.
      * Catatan: 'jam_inspeksi' belum tersedia di tabel loading_items/loading_shifts,
@@ -456,12 +456,12 @@ class LineWorkspaceService
      */
     private function buildForecastList(string $lineCode): array
     {
-        if (! ((bool) env('EPINDO_MASTER_ENABLED', false) && ! empty(config('database.connections.epindo_master.username')))) {
+        if (! MasterReplica::isAvailable()) {
             return [];
         }
 
         try {
-            $m = DB::connection('epindo_master');
+            $m = MasterReplica::connection();
             $aliases = array_map('strtoupper', config("epindo.lines.{$lineCode}.aliases", [$lineCode]));
 
             $cap = $m->table('kapasitas_mesin')
@@ -531,12 +531,12 @@ class LineWorkspaceService
         $unit = 'KG';
         $prosesName = "Proses #{$prosesId}";
 
-        if (! ((bool) env('EPINDO_MASTER_ENABLED', false) && ! empty(config('database.connections.epindo_master.username')))) {
+        if (! MasterReplica::isAvailable()) {
             return compact('days', 'conc', 'rutin', 'extra', 'mtc', 'stdMin', 'stdMax', 'satuan', 'unit', 'prosesName', 'chemical');
         }
 
         try {
-            $m = DB::connection('epindo_master');
+            $m = MasterReplica::connection();
             $aliases = array_map('strtoupper', config("epindo.lines.{$lineCode}.aliases", [$lineCode]));
 
             $prosesName = (string) ($m->table('proses_chemical')->where('id', $prosesId)->value('nama_proses') ?? $prosesName);
@@ -684,12 +684,12 @@ class LineWorkspaceService
 
     private function buildLabData(string $lineCode, int $year, int $month, ?int $labId = null): array
     {
-        if (! ((bool) env('EPINDO_MASTER_ENABLED', false) && ! empty(config('database.connections.epindo_master.username')))) {
+        if (! MasterReplica::isAvailable()) {
             return ['sessions' => [], 'detail' => null, 'summary' => [], 'analysis' => ['suggestions' => []]];
         }
 
         try {
-            $m = DB::connection('epindo_master');
+            $m = MasterReplica::connection();
             $aliases = array_map('strtoupper', config("epindo.lines.{$lineCode}.aliases", [$lineCode]));
             $prosesMap = $m->table('proses_chemical')
                 ->whereIn(DB::raw('UPPER(line)'), $aliases)
@@ -843,12 +843,12 @@ class LineWorkspaceService
 
     private function buildChemicalData(string $lineCode, int $year, int $month, array $qcpcChem): array
     {
-        if (! ((bool) env('EPINDO_MASTER_ENABLED', false) && ! empty(config('database.connections.epindo_master.username')))) {
+        if (! MasterReplica::isAvailable()) {
             return ['days' => Carbon::create($year, $month, 1)->daysInMonth, 'standar' => [], 'aktual' => [], 'ekstra' => [], 'mtc' => [], 'summary' => [], 'kuras_schedule' => [], 'analysis' => []];
         }
 
         try {
-            $m = DB::connection('epindo_master');
+            $m = MasterReplica::connection();
             $aliases = array_map('strtoupper', config("epindo.lines.{$lineCode}.aliases", [$lineCode]));
             $daysInMonth = Carbon::create($year, $month, 1)->daysInMonth;
 
@@ -1059,14 +1059,13 @@ class LineWorkspaceService
 
     private function buildPlanningProduksiList(string $lineCode): array
     {
-        if (! ((bool) env('EPINDO_MASTER_ENABLED', false) && ! empty(config('database.connections.epindo_master.username')))) {
+        if (! MasterReplica::isAvailable()) {
             return [];
         }
 
         try {
-            $m = DB::connection('epindo_master');
+            $m = MasterReplica::connection();
             $aliases = array_map('strtoupper', config("epindo.lines.{$lineCode}.aliases", [$lineCode]));
-            $usersMap = $m->table('users')->pluck('name', 'id');
 
             return $m->table('planning_all')
                 ->whereIn(DB::raw('UPPER(line)'), $aliases)
@@ -1076,10 +1075,10 @@ class LineWorkspaceService
                 ->get(['id', 'tgl_shift', 'tgl_selesai', 'jam_mulai', 'jam_selesai', 'leader', 'created_by', 'catatan'])
                 ->map(fn ($r) => [
                     'id' => $r->id,
-                    'leader' => (string) ($usersMap[$r->leader] ?? "Leader #{$r->leader}"),
+                    'leader' => "Leader #{$r->leader}",
                     'tgl_shift' => (string) $r->tgl_shift,
                     'jam_shift' => trim("{$r->jam_mulai} - {$r->jam_selesai}"),
-                    'created_by' => (string) ($usersMap[$r->created_by] ?? "User #{$r->created_by}"),
+                    'created_by' => "User #{$r->created_by}",
                     'catatan' => $r->catatan,
                 ])
                 ->all();
@@ -1090,19 +1089,18 @@ class LineWorkspaceService
 
     private function buildPlanningDetail(string $lineCode, int $planId): ?array
     {
-        if (! ((bool) env('EPINDO_MASTER_ENABLED', false) && ! empty(config('database.connections.epindo_master.username')))) {
+        if (! MasterReplica::isAvailable()) {
             return null;
         }
 
         try {
-            $m = DB::connection('epindo_master');
+            $m = MasterReplica::connection();
             $aliases = array_map('strtoupper', config("epindo.lines.{$lineCode}.aliases", [$lineCode]));
             $plan = $m->table('planning_all')->where('id', $planId)->first();
             if (! $plan) {
                 return null;
             }
 
-            $usersMap = $m->table('users')->pluck('name', 'id');
             $items = $m->table('item_planning_all as ip')
                 ->leftJoin('part_all as p', 'p.part_id', '=', 'ip.part_id')
                 ->leftJoin('mstcustomer as c', 'c.cus_id', '=', 'ip.cus_id')
@@ -1236,8 +1234,8 @@ class LineWorkspaceService
                 'id' => $plan->id,
                 'tgl_shift' => (string) $plan->tgl_shift,
                 'jam_shift' => trim("{$plan->jam_mulai} - {$plan->jam_selesai}"),
-                'leader' => (string) ($usersMap[$plan->leader] ?? "Leader #{$plan->leader}"),
-                'created_by' => (string) ($usersMap[$plan->created_by] ?? "User #{$plan->created_by}"),
+                'leader' => "Leader #{$plan->leader}",
+                'created_by' => "User #{$plan->created_by}",
                 'catatan' => $plan->catatan,
                 'items' => $analyzedItems,
                 'analysis' => [
@@ -1263,12 +1261,12 @@ class LineWorkspaceService
 
     private function buildIncomingList(string $lineCode, int $year, int $month): array
     {
-        if (! ((bool) env('EPINDO_MASTER_ENABLED', false) && ! empty(config('database.connections.epindo_master.username')))) {
+        if (! MasterReplica::isAvailable()) {
             return [];
         }
 
         try {
-            $m = DB::connection('epindo_master');
+            $m = MasterReplica::connection();
             $aliases = array_map('strtoupper', config("epindo.lines.{$lineCode}.aliases", [$lineCode]));
 
             return $m->table('incoming as inc')
@@ -1304,12 +1302,12 @@ class LineWorkspaceService
 
     private function buildTipeJig(string $lineCode): array
     {
-        if (! ((bool) env('EPINDO_MASTER_ENABLED', false) && ! empty(config('database.connections.epindo_master.username')))) {
+        if (! MasterReplica::isAvailable()) {
             return ['ada' => [], 'belum' => []];
         }
 
         try {
-            $m = DB::connection('epindo_master');
+            $m = MasterReplica::connection();
             $aliases = array_map('strtoupper', config("epindo.lines.{$lineCode}.aliases", [$lineCode]));
 
             $jigs = $m->table('tipe_jig')
@@ -1376,12 +1374,12 @@ class LineWorkspaceService
 
     private function buildJigRepairs(string $lineCode, int $year, bool $openOnly): array
     {
-        if (! ((bool) env('EPINDO_MASTER_ENABLED', false) && ! empty(config('database.connections.epindo_master.username')))) {
+        if (! MasterReplica::isAvailable()) {
             return [];
         }
 
         try {
-            $m = DB::connection('epindo_master');
+            $m = MasterReplica::connection();
             $aliases = array_map('strtoupper', config("epindo.lines.{$lineCode}.aliases", [$lineCode]));
 
             return $m->table('repair_jig as rj')
@@ -1410,12 +1408,12 @@ class LineWorkspaceService
 
     private function buildStandarLoading(string $lineCode, bool $includeDiscontinue = false): array
     {
-        if (! ((bool) env('EPINDO_MASTER_ENABLED', false) && ! empty(config('database.connections.epindo_master.username')))) {
+        if (! MasterReplica::isAvailable()) {
             return [];
         }
 
         try {
-            $m = DB::connection('epindo_master');
+            $m = MasterReplica::connection();
             $aliases = array_map('strtoupper', config("epindo.lines.{$lineCode}.aliases", [$lineCode]));
 
             $jigMap = $m->table('item_tipe_jig as itj')
@@ -1465,11 +1463,11 @@ class LineWorkspaceService
     private function buildCustomerReturns(string $lineCode, int $year, int $month): array
     {
         $rows = [];
-        $liveMaster = (bool) env('EPINDO_MASTER_ENABLED', false) && ! empty(config('database.connections.epindo_master.username'));
+        $liveMaster = MasterReplica::isAvailable();
 
         if ($liveMaster) {
             try {
-                $m = DB::connection('epindo_master');
+                $m = MasterReplica::connection();
                 $aliases = array_map('strtoupper', config("epindo.lines.{$lineCode}.aliases", [$lineCode]));
 
                 $masterRows = $m->table('qc_balikan as qb')
@@ -1560,10 +1558,6 @@ class LineWorkspaceService
                     'line_code' => $line?->code ?: $lineCode,
                 ];
             }
-
-            if (empty($rows)) {
-                $rows = $this->dummyCustomerReturns($lineCode, $year, $month);
-            }
         }
 
         // Kelompokkan: Tanggal → Nama Part → Customer
@@ -1623,11 +1617,8 @@ class LineWorkspaceService
     {
         if ($customerId) {
             try {
-                if ((bool) env('EPINDO_MASTER_ENABLED', true)
-                    && config('database.connections.epindo_master.host')
-                    && config('database.connections.epindo_master.database')
-                    && config('database.connections.epindo_master.username')) {
-                    $name = DB::connection('epindo_master')
+                if (MasterReplica::isAvailable()) {
+                    $name = MasterReplica::connection()
                         ->table('mstcustomer')
                         ->where('cus_id', $customerId)
                         ->value('cus_name');
@@ -1648,45 +1639,6 @@ class LineWorkspaceService
         }
 
         return 'Tanpa Data Customer';
-    }
-
-    /**
-     * Data dummy claim / balikan customer untuk demo tampilan.
-     */
-    private function dummyCustomerReturns(string $lineCode, int $year, int $month): array
-    {
-        $today = Carbon::create($year, $month, 1)->startOfMonth();
-        $dummy = [
-            ['days' => 2, 'part_code' => 'DUMMY-P001', 'nama_part' => 'Sepatu Plating Nikel', 'customer' => 'PT Sinar Baja Nusantara', 'sj' => 'DUMMY-SJ001', 'pcs' => 120, 'dm2' => 1800.0, 'ng_type' => 'coating', 'desc' => 'Kerat coating tidak merata'],
-            ['days' => 2, 'part_code' => 'DUMMY-P002', 'nama_part' => 'Krak Plating Emas', 'customer' => 'PT Surya Logam', 'sj' => 'DUMMY-SJ002', 'pcs' => 80, 'dm2' => 1600.0, 'ng_type' => 'thickness', 'desc' => 'Ketebalan plating di bawah standar'],
-            ['days' => 5, 'part_code' => 'DUMMY-P003', 'nama_part' => 'Kunci Plating Perak', 'customer' => 'PT Sinar Baja Nusantara', 'sj' => 'DUMMY-SJ003', 'pcs' => 45, 'dm2' => 360.0, 'ng_type' => 'appearance', 'desc' => 'Permukaan buram dan tidak rata'],
-            ['days' => 8, 'part_code' => 'DUMMY-P004', 'nama_part' => 'Kran Plating Chrome', 'customer' => 'PT Mitra Presisi', 'sj' => 'DUMMY-SJ004', 'pcs' => 60, 'dm2' => 1800.0, 'ng_type' => 'adhesion', 'desc' => 'Lapisan chrome mudah terlepas'],
-            ['days' => 8, 'part_code' => 'DUMMY-P001', 'nama_part' => 'Sepatu Plating Nikel', 'customer' => 'PT Mitra Presisi', 'sj' => 'DUMMY-SJ005', 'pcs' => 25, 'dm2' => 375.0, 'ng_type' => 'dimension', 'desc' => 'Dimensi di luar toleransi'],
-            ['days' => 12, 'part_code' => 'DUMMY-P005', 'nama_part' => 'Pipa Plating Tembaga', 'customer' => 'PT Surya Logam', 'sj' => 'DUMMY-SJ006', 'pcs' => 30, 'dm2' => 360.0, 'ng_type' => 'other', 'desc' => 'Cacat lain - perlu investigasi'],
-        ];
-
-        $rows = [];
-        foreach ($dummy as $d) {
-            $rows[] = [
-                'return_date' => $today->copy()->addDays($d['days'])->format('d-m-Y'),
-                'return_date_iso' => $today->copy()->addDays($d['days'])->format('Y-m-d'),
-                'nama_part' => $d['nama_part'],
-                'part_code' => $d['part_code'],
-                'customer_name' => $d['customer'],
-                'customer_id' => null,
-                'nomor_surat_jalan' => $d['sj'],
-                'tanggal_surat_jalan' => $today->copy()->addDays($d['days'] - 2)->format('d-m-Y'),
-                'qty_pcs' => (float) $d['pcs'],
-                'qty_dm2' => (float) $d['dm2'],
-                'ng_type' => $d['ng_type'],
-                'ng_description' => $d['desc'],
-                'status' => 'received',
-                'barcode' => 'DUMMY-PR-'.$d['sj'],
-                'line_code' => $lineCode,
-            ];
-        }
-
-        return $rows;
     }
 
     private function buildWiAndOplDocs(string $lineCode, array $profile): array
@@ -1742,13 +1694,13 @@ class LineWorkspaceService
 
     private function loadAutonomousMtc(array $aliases): array
     {
-        if (! (bool) env('EPINDO_MASTER_ENABLED', true) || empty(config('database.connections.epindo_master.database'))) {
+        if (! MasterReplica::isAvailable()) {
             return [];
         }
         try {
             $upper = array_map('strtoupper', $aliases);
 
-            return DB::connection('epindo_master')
+            return MasterReplica::connection()
                 ->table('autonomous_mtc_line')
                 ->whereNull('deleted_at')
                 ->whereIn(DB::raw('UPPER(line)'), $upper)

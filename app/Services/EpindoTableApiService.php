@@ -7,6 +7,7 @@ use App\Models\MasterLineMetric;
 use App\Models\OpacPlan;
 use App\Models\ProductionLine;
 use App\Models\RepairOrder;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Collection;
@@ -17,14 +18,11 @@ use Throwable;
 /**
  * Modular Per-Table REST API Service for EPINDO OEE, Performance, QCPC Quality & OPAC Analysis.
  *
- * Each table endpoint queries live `project_epindo` MySQL (`epindo_master`) when reachable,
+ * Each table endpoint queries the local replica of `project_epindo` when available,
  * and seamlessly falls back to local synchronized tables (`master_line_metrics`, `opac_items`, `repair_orders`)
- * while transparently reporting `data_source` (`epindo_master_live` vs `local_synced`).
  */
 class EpindoTableApiService
 {
-    private ?bool $masterAvailable = null;
-
     /**
      * Tabel inspeksi per line. Sumber utama config/epindo.php agar sama dengan
      * penamaan tabel eksisting project_epindo.
@@ -62,14 +60,9 @@ class EpindoTableApiService
      */
     public function catalog(): array
     {
-        $live = $this->canQueryMaster();
-
         return [
             'ok' => true,
             'service' => 'EPINDO OEE & QCPC Per-Table Analytics API v1',
-            'data_source' => $live ? 'epindo_master_live' : 'local_synced',
-            'master_host' => config('database.connections.epindo_master.host'),
-            'master_database' => config('database.connections.epindo_master.database'),
             'generated_at' => now()->toIso8601String(),
             'endpoints' => [
                 [
@@ -162,10 +155,9 @@ class EpindoTableApiService
     public function forecastAndHours(int $year, int $month, string $line = 'ALL'): array
     {
         $lines = $this->scopedLines($line);
-        $source = 'local_synced';
         $records = [];
 
-        if ($this->canQueryMaster()) {
+        if (MasterReplica::isAvailable()) {
             try {
                 $rows = $this->master()->table('laporan_spv as l')
                     ->join('isi_laporan_spv as i', 'i.id_laporan', '=', 'l.id')
@@ -186,7 +178,6 @@ class EpindoTableApiService
                     ->keyBy('line_code');
 
                 if ($rows->isNotEmpty()) {
-                    $source = 'epindo_master_live';
                     $localByLine = $this->localMetrics($year, $month, $lines);
                     foreach ($lines as $ln) {
                         $r = $rows->get($ln);
@@ -238,7 +229,6 @@ class EpindoTableApiService
             'Forecast & Jam Kerja (Laporan SPV)',
             'Performance',
             ['laporan_spv', 'isi_laporan_spv'],
-            $source,
             ['year' => $year, 'month' => $month, 'line' => $this->normalizeFilter($line)],
             [
                 'total_forecast_dm' => round((float) $col->sum('forecast_dm'), 0),
@@ -266,10 +256,9 @@ class EpindoTableApiService
     public function customerIncoming(int $year, int $month, string $line = 'ALL'): array
     {
         $lines = $this->scopedLines($line);
-        $source = 'local_synced';
         $records = [];
 
-        if ($this->canQueryMaster()) {
+        if (MasterReplica::isAvailable()) {
             try {
                 $rows = $this->master()->table('laporan_cso as c')
                     ->join('incoming_laporan_cso as ic', 'ic.id_laporan_cso', '=', 'c.id')
@@ -287,7 +276,6 @@ class EpindoTableApiService
                     ->keyBy('line_code');
 
                 if ($rows->isNotEmpty()) {
-                    $source = 'epindo_master_live';
                     foreach ($lines as $ln) {
                         $r = $rows->get($ln);
                         $pct = (float) ($r->incoming_pct ?? 0);
@@ -326,7 +314,6 @@ class EpindoTableApiService
             'Kedatangan Material Customer (Laporan CSO)',
             'Performance',
             ['laporan_cso', 'incoming_laporan_cso'],
-            $source,
             ['year' => $year, 'month' => $month, 'line' => $this->normalizeFilter($line)],
             [
                 'avg_incoming_pct' => round((float) $col->avg('incoming_pct'), 1),
@@ -353,7 +340,6 @@ class EpindoTableApiService
     public function productionCapacity(int $year, int $month, string $line = 'ALL'): array
     {
         $lines = $this->scopedLines($line);
-        $source = 'local_synced';
         $local = $this->localMetrics($year, $month, $lines);
         $plan = OpacPlan::with('items')->where('year', $year)->first();
         $prodItems = $plan
@@ -362,7 +348,7 @@ class EpindoTableApiService
 
         $capLive = collect();
         $effLive = collect();
-        if ($this->canQueryMaster()) {
+        if (MasterReplica::isAvailable()) {
             try {
                 $capLive = $this->master()->table('kapasitas_mesin')
                     ->selectRaw("CASE WHEN UPPER(line) = 'PHC1' THEN 'PHC' ELSE UPPER(line) END AS line_code")
@@ -379,7 +365,6 @@ class EpindoTableApiService
                     ->pluck('eff', 'line_code');
 
                 if ($capLive->isNotEmpty()) {
-                    $source = 'epindo_master_live';
                 }
             } catch (Throwable) {
                 $capLive = collect();
@@ -420,7 +405,6 @@ class EpindoTableApiService
             'Kemampuan Produksi & Kapasitas Mesin',
             'Performance',
             ['kapasitas_mesin', 'efesiensi_per_line', 'kapasitas_target_productivity'],
-            $source,
             ['year' => $year, 'month' => $month, 'line' => $this->normalizeFilter($line)],
             [
                 'total_cap_dm_per_hour' => round((float) $col->sum('capacity_dm_per_hour'), 0),
@@ -448,12 +432,11 @@ class EpindoTableApiService
     public function jigAvailability(int $year, int $month, string $line = 'ALL'): array
     {
         $lines = $this->scopedLines($line);
-        $source = 'local_synced';
         $local = $this->localMetrics($year, $month, $lines);
         $jigLive = collect();
         $repLive = collect();
 
-        if ($this->canQueryMaster()) {
+        if (MasterReplica::isAvailable()) {
             try {
                 $jigLive = $this->master()->table('tipe_jig as tj')
                     ->leftJoin('rincian_tipe_jig as rtj', fn ($j) => $j->on('rtj.id_tipe_jig', '=', 'tj.id')->whereNull('rtj.deleted_at'))
@@ -474,7 +457,6 @@ class EpindoTableApiService
                     ->pluck('cnt', 'line_code');
 
                 if ($jigLive->isNotEmpty()) {
-                    $source = 'epindo_master_live';
                 }
             } catch (Throwable) {
                 $jigLive = collect();
@@ -512,7 +494,6 @@ class EpindoTableApiService
             'Ketersediaan Jig terhadap Part',
             'Performance',
             ['tipe_jig', 'rincian_tipe_jig', 'item_tipe_jig', 'repair_jig'],
-            $source,
             ['year' => $year, 'month' => $month, 'line' => $this->normalizeFilter($line)],
             [
                 'total_jig_units' => (int) $col->sum('jig_total'),
@@ -541,14 +522,13 @@ class EpindoTableApiService
     public function manpower(int $year, int $month, string $line = 'ALL'): array
     {
         $lines = $this->scopedLines($line);
-        $source = 'local_synced';
         $local = $this->localMetrics($year, $month, $lines);
         $plan = OpacPlan::where('year', $year)->first();
         $headcount = (int) ($plan?->active_headcount ?: 292);
 
         $mpStdLive = collect();
         $mpActLive = collect();
-        if ($this->canQueryMaster()) {
+        if (MasterReplica::isAvailable()) {
             try {
                 $mpStdLive = $this->master()->table('kapasitas_man_power')
                     ->selectRaw("CASE WHEN UPPER(line) = 'PHC1' THEN 'PHC' ELSE UPPER(line) END AS line_code")
@@ -566,7 +546,6 @@ class EpindoTableApiService
                     ->pluck('avg_mp', 'line_code');
 
                 if ($mpStdLive->isNotEmpty()) {
-                    $source = 'epindo_master_live';
                 }
             } catch (Throwable) {
                 $mpStdLive = collect();
@@ -598,7 +577,6 @@ class EpindoTableApiService
             'Kehadiran Manpower vs Standar',
             'Performance',
             ['kapasitas_man_power', 'isi_laporan_spv', 'karyawan_all'],
-            $source,
             ['year' => $year, 'month' => $month, 'line' => $this->normalizeFilter($line)],
             [
                 'active_headcount' => $headcount,
@@ -624,7 +602,6 @@ class EpindoTableApiService
     public function maintenanceDowntime(int $year, int $month, string $line = 'ALL', ?string $dateFrom = null, ?string $dateTo = null): array
     {
         $lines = $this->scopedLines($line);
-        $source = 'local_synced';
         $local = $this->localMetrics($year, $month, $lines);
         $ordersQuery = RepairOrder::with(['jobs', 'reschedules'])
             ->whereIn(DB::raw('UPPER(dari_line)'), $lines);
@@ -639,7 +616,7 @@ class EpindoTableApiService
         $today = Carbon::now()->startOfDay();
 
         $mtcLive = collect();
-        if ($this->canQueryMaster()) {
+        if (MasterReplica::isAvailable()) {
             try {
                 $mtcLive = $this->master()->table('mtc_mesin as m')
                     ->leftJoin('listmesin_mtc as lm', 'lm.id', '=', 'm.id_mesin')
@@ -654,7 +631,6 @@ class EpindoTableApiService
                     ->keyBy('line_code');
 
                 if ($mtcLive->isNotEmpty()) {
-                    $source = 'epindo_master_live';
                 }
             } catch (Throwable) {
                 $mtcLive = collect();
@@ -693,7 +669,6 @@ class EpindoTableApiService
             'Maintenance Mesin & Downtime SPP',
             'Availability',
             ['mtc_mesin', 'listmesin_mtc', 'repair_orders'],
-            $source,
             ['year' => $year, 'month' => $month, 'line' => $this->normalizeFilter($line), 'date_from' => $dateFrom, 'date_to' => $dateTo],
             [
                 'avg_availability_pct' => round((float) $col->avg('availability_pct'), 1),
@@ -720,14 +695,13 @@ class EpindoTableApiService
     public function qualityNg(int $year, int $month, string $line = 'ALL'): array
     {
         $lines = $this->scopedLines($line);
-        $source = 'local_synced';
         $plan = OpacPlan::with('items')->where('year', $year)->first();
         $ngItems = $plan
             ? $plan->items->where('section_code', 'ng_internal')->whereNotNull('production_line')->keyBy(fn ($i) => strtoupper($i->production_line))
             : collect();
 
         $liveNg = [];
-        if ($this->canQueryMaster()) {
+        if (MasterReplica::isAvailable()) {
             try {
                 foreach ($lines as $ln) {
                     $tbl = $this->inspeksiTables()[$ln] ?? null;
@@ -743,7 +717,6 @@ class EpindoTableApiService
                         ->first();
                     if ($r && $r->ng_pct !== null) {
                         $liveNg[$ln] = $r;
-                        $source = 'epindo_master_live';
                     }
                 }
             } catch (Throwable) {
@@ -778,7 +751,6 @@ class EpindoTableApiService
             'Inspeksi Kualitas & NG Internal (OPAC)',
             'Quality',
             array_merge(array_values($this->inspeksiTables()), ['kapasitas_target_ng']),
-            $source,
             ['year' => $year, 'month' => $month, 'line' => $this->normalizeFilter($line)],
             [
                 'avg_quality_oee_pct' => round((float) $col->avg('quality_oee_pct'), 2),
@@ -803,12 +775,11 @@ class EpindoTableApiService
     public function qcpcChemical(int $year, int $month, string $line = 'ALL'): array
     {
         $lines = $this->scopedLines($line);
-        $source = 'local_synced';
         $local = $this->localMetrics($year, $month, $lines);
         $records = [];
         $oosItems = [];
 
-        if ($this->canQueryMaster()) {
+        if (MasterReplica::isAvailable()) {
             try {
                 $rows = $this->master()->table('item_hasil_analisa as i')
                     ->join('hasil_analisa as h', 'h.id', '=', 'i.id_hasil_analisa')
@@ -827,7 +798,6 @@ class EpindoTableApiService
                     ->keyBy('line_code');
 
                 if ($rows->isNotEmpty()) {
-                    $source = 'epindo_master_live';
                     foreach ($lines as $ln) {
                         $r = $rows->get($ln);
                         $tot = (int) ($r->total_checks ?? 0);
@@ -912,7 +882,6 @@ class EpindoTableApiService
                 'QCPC Konsentrasi Chemical (Hasil Analisa Lab)',
                 'Quality',
                 ['hasil_analisa', 'item_hasil_analisa', 'analisa_dan_proses'],
-                $source,
                 ['year' => $year, 'month' => $month, 'line' => $this->normalizeFilter($line)],
                 [
                     'total_checks' => $totChecks,
@@ -940,14 +909,13 @@ class EpindoTableApiService
     public function qcpcParameters(int $year, int $month, string $line = 'ALL'): array
     {
         $lines = $this->scopedLines($line);
-        $source = 'local_synced';
         $local = $this->localMetrics($year, $month, $lines);
 
         $tempLive = collect();
         $phLive = collect();
         $ampLive = collect();
 
-        if ($this->canQueryMaster()) {
+        if (MasterReplica::isAvailable()) {
             try {
                 $tempLive = $this->master()->table('monitor_temperatures')
                     ->selectRaw("CASE WHEN UPPER(line) = 'PHC1' THEN 'PHC' ELSE UPPER(line) END AS line_code")
@@ -971,7 +939,6 @@ class EpindoTableApiService
                     ->groupBy('line_code')->get()->keyBy('line_code');
 
                 if ($tempLive->isNotEmpty() || $phLive->isNotEmpty() || $ampLive->isNotEmpty()) {
-                    $source = 'epindo_master_live';
                 }
             } catch (Throwable) {
                 $tempLive = collect();
@@ -1020,7 +987,6 @@ class EpindoTableApiService
                 'QCPC Temperature, pH & Ampere Checksheet (Form 4.2-1D-4)',
                 'Quality',
                 ['monitor_temperatures', 'checksheet_ph', 'checksheet_ampere'],
-                $source,
                 ['year' => $year, 'month' => $month, 'line' => $this->normalizeFilter($line)],
                 [
                     'avg_ph_pct' => round((float) $col->avg('ph_pct'), 1),
@@ -1066,7 +1032,6 @@ class EpindoTableApiService
         return [
             'ok' => true,
             'endpoint' => 'oee-analytics',
-            'data_source' => $this->canQueryMaster() ? 'epindo_master_live' : 'local_synced',
             'generated_at' => now()->toIso8601String(),
             'api_endpoints' => $this->catalog()['endpoints'],
             'oee' => $oee,
@@ -1097,7 +1062,6 @@ class EpindoTableApiService
         string $title,
         string $pillar,
         array $sourceTables,
-        string $dataSource,
         array $filters,
         array $summary,
         array $columns,
@@ -1109,7 +1073,6 @@ class EpindoTableApiService
             'title' => $title,
             'pillar' => $pillar,
             'source_tables' => $sourceTables,
-            'data_source' => $dataSource,
             'filters' => $filters,
             'generated_at' => now()->toIso8601String(),
             'summary' => $summary,
@@ -1152,7 +1115,7 @@ class EpindoTableApiService
 
     private function master(): ConnectionInterface
     {
-        return DB::connection('epindo_master');
+        return MasterReplica::connection();
     }
 
     private function localMetrics(int $year, int $month, array $lines): Collection

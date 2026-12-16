@@ -13,6 +13,7 @@ use App\Models\ProcurementStock;
 use App\Models\ProcurementStockMovement;
 use App\Models\ProcurementSupplier;
 use App\Services\AuditLogger;
+use App\Support\MasterReplica;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -93,41 +94,38 @@ class ProcurementController extends Controller
         $kpiWaitingUser = $receipts->where('status', 'waiting_user_check')->count();
         $kpiStockCount = $stocks->count();
 
-        // ERP Master reference
-        $erpMasterEnabled = $this->isErpMasterEnabled();
+        // ERP reference
         $erpDepts = collect();
         $erpBudgets = collect();
         $erpCatalog = collect();
 
-        if ($erpMasterEnabled) {
-            try {
-                $m = DB::connection('epindo_master');
-                $erpDepts = $m->table('departemen_purch')->whereNull('deleted_at')->orderBy('departemen')->pluck('departemen');
+        try {
+            $m = MasterReplica::connection();
+            $erpDepts = $m->table('departemen_purch')->whereNull('deleted_at')->orderBy('departemen')->pluck('departemen');
 
-                if ($tab === 'erp-ref') {
-                    $erpBudgets = $m->table('item_budget_purch as ib')
-                        ->join('budget_purch as bp', 'bp.id', '=', 'ib.id_budget_purch')
-                        ->whereNull('ib.deleted_at')
-                        ->whereNull('bp.deleted_at')
-                        ->where('bp.tahun', $erpYear)
-                        ->where('bp.bulan', $erpMonth)
-                        ->when($deptFilter !== '', fn ($q) => $q->where('bp.departemen', $deptFilter))
-                        ->orderByDesc('bp.tgl_input')
-                        ->limit(80)
-                        ->get([
-                            'bp.tgl_input', 'bp.departemen', 'bp.keterangan as jenis_budget', 'bp.status as header_status',
-                            'ib.item', 'ib.merk', 'ib.satuan', 'ib.qty_acc', 'ib.qty_blm_pp', 'ib.total_harga_acc',
-                        ]);
+            if ($tab === 'erp-ref') {
+                $erpBudgets = $m->table('item_budget_purch as ib')
+                    ->join('budget_purch as bp', 'bp.id', '=', 'ib.id_budget_purch')
+                    ->whereNull('ib.deleted_at')
+                    ->whereNull('bp.deleted_at')
+                    ->where('bp.tahun', $erpYear)
+                    ->where('bp.bulan', $erpMonth)
+                    ->when($deptFilter !== '', fn ($q) => $q->where('bp.departemen', $deptFilter))
+                    ->orderByDesc('bp.tgl_input')
+                    ->limit(80)
+                    ->get([
+                        'bp.tgl_input', 'bp.departemen', 'bp.keterangan as jenis_budget', 'bp.status as header_status',
+                        'ib.item', 'ib.merk', 'ib.satuan', 'ib.qty_acc', 'ib.qty_blm_pp', 'ib.total_harga_acc',
+                    ]);
 
-                    $erpCatalog = $m->table('harga_purch')
-                        ->whereNull('deleted_at')
-                        ->when($search !== '', fn ($q) => $q->where('item', 'like', "%{$search}%"))
-                        ->orderByDesc('id')
-                        ->limit(60)
-                        ->get(['id', 'item', 'merk', 'model', 'ukuran', 'satuan', 'harga']);
-                }
-            } catch (\Throwable) {
+                $erpCatalog = $m->table('harga_purch')
+                    ->whereNull('deleted_at')
+                    ->when($search !== '', fn ($q) => $q->where('item', 'like', "%{$search}%"))
+                    ->orderByDesc('id')
+                    ->limit(60)
+                    ->get(['id', 'item', 'merk', 'model', 'ukuran', 'satuan', 'harga']);
             }
+        } catch (\Throwable) {
         }
 
         $departments = collect(['Produksi Plating', 'Maintenance', 'QA / QC', 'Engineering & WWTP', 'PPIC', 'GA', 'HRD', 'IT', 'Warehouse'])
@@ -160,7 +158,7 @@ class ProcurementController extends Controller
             'budgets', 'approvedBudgets', 'pps', 'openPpItems', 'pos',
             'openPosForWarehouse', 'receipts', 'stocks', 'stockMovements', 'suppliers',
             'kpiBudgetTotal', 'kpiBudgetPending', 'kpiPpOpen', 'kpiPoOpen', 'kpiWaitingUser', 'kpiStockCount',
-            'erpMasterEnabled', 'erpBudgets', 'erpCatalog', 'departments',
+            'erpBudgets', 'erpCatalog', 'departments',
             'defaultBudgetMonth', 'defaultBudgetYear', 'analysis'
         ));
     }
@@ -250,6 +248,7 @@ class ProcurementController extends Controller
 
         if ($stage === 'reject') {
             $budget->update(['status' => 'rejected']);
+
             return back()->with('success', "Budget {$budget->budget_number} ditolak.");
         }
 
@@ -688,307 +687,5 @@ class ProcurementController extends Controller
 
         return redirect()->route('procurement.index', ['tab' => 'erp-ref'])
             ->with('success', "Supplier {$sup->name} ditambahkan.");
-    }
-
-    public function syncFromErp(Request $request): RedirectResponse
-    {
-        if (! $this->isErpMasterEnabled()) {
-            return back()->with('error', 'Koneksi epindo_master belum aktif.');
-        }
-
-        $minDate = (string) config('epindo.sync_start_date', '2026-01-01');
-        $minYear = (int) date('Y', strtotime($minDate));
-        $year = max($minYear, (int) $request->input('erp_year', 2026));
-        $month = (int) $request->input('erp_month', 12);
-        $m = DB::connection('epindo_master');
-
-        // 1. Sync Suppliers (epindo_master.supplier)
-        $supCount = 0;
-        foreach ($m->table('supplier')->get() as $s) {
-            $sup = ProcurementSupplier::firstOrCreate(
-                ['code' => 'ERP-SUP-'.$s->id],
-                [
-                    'name' => trim((string) $s->nama),
-                    'category' => 'ERP Existing',
-                    'phone' => trim((string) ($s->no_hp ?? '')) ?: null,
-                    'address' => trim((string) ($s->alamat ?? '')) ?: null,
-                    'is_active' => true,
-                ]
-            );
-            if ($sup->wasRecentlyCreated) {
-                $supCount++;
-            }
-        }
-
-        // 2. Sync Non-Chemical Stocks (epindo_master.nonchemical_and_stok)
-        $stkCount = 0;
-        foreach ($m->table('nonchemical_and_stok')->get() as $nc) {
-            $code = 'STK-ERP-'.str_pad((string) $nc->id, 4, '0', STR_PAD_LEFT);
-            $stock = ProcurementStock::updateOrCreate(
-                ['kode_barang' => $code],
-                [
-                    'nama_barang' => substr(trim((string) $nc->nama_barang), 0, 255),
-                    'spesifikasi' => 'Stok Min: '.$nc->min_stok.' / Aman: '.$nc->stok_aman.' / Max: '.$nc->max_stok,
-                    'departemen' => 'Produksi Plating',
-                    'satuan' => substr(trim((string) ($nc->satuan_harga ?: 'PCS')), 0, 30),
-                    'stok_aktual' => (float) ($nc->stok ?? 0),
-                    'qty_min' => (float) ($nc->min_stok ?? 0),
-                    'harga_terakhir' => (float) ($nc->harga ?? 0),
-                ]
-            );
-            if ($stock->wasRecentlyCreated) {
-                $stkCount++;
-            }
-        }
-
-        // 3. Sync Budgets (budget_purch + item_budget_purch for selected year/month)
-        $bdgCount = 0;
-        $budgetItemMap = []; // erp_item_budget_id => ProcurementBudgetItem
-        $headers = $m->table('budget_purch')
-            ->whereNull('deleted_at')
-            ->where('tahun', $year)
-            ->where('bulan', $month)
-            ->whereDate('tgl_input', '>=', $minDate)
-            ->orderByDesc('id')
-            ->get();
-
-        foreach ($headers as $bp) {
-            $bdgNum = 'BDG-ERP-'.$bp->id;
-            $items = $m->table('item_budget_purch')
-                ->whereNull('deleted_at')
-                ->where('id_budget_purch', $bp->id)
-                ->get();
-
-            if ($items->isEmpty()) {
-                continue;
-            }
-
-            $stRaw = strtolower((string) ($bp->status ?? ''));
-            $isApproved = str_contains($stRaw, 'approve');
-            $budget = ProcurementBudget::firstOrCreate(
-                ['budget_number' => $bdgNum],
-                [
-                    'departemen' => substr(trim((string) ($bp->departemen ?: 'Umum')), 0, 80),
-                    'periode_bulan' => (int) $bp->bulan,
-                    'periode_tahun' => (int) $bp->tahun,
-                    'status' => $isApproved ? 'approved' : 'signed_maker',
-                    'total_budget' => round((float) $items->sum(fn ($i) => (float) ($i->total_harga_acc ?: $i->total_harga ?: 0)), 2),
-                    'maker_name' => 'ERP Existing',
-                    'maker_signed_at' => $bp->tgl_input ?: now(),
-                    'divhead_name' => $isApproved ? 'Manager / Kadiv' : null,
-                    'divhead_signed_at' => $isApproved ? ($bp->tgl_input ?: now()) : null,
-                    'director_name' => $isApproved ? 'Direksi' : null,
-                    'director_signed_at' => $isApproved ? ($bp->tgl_input ?: now()) : null,
-                    'notes' => 'Sinkron epindo_master.budget_purch #'.$bp->id.' ('.$bp->keterangan.')',
-                ]
-            );
-            if ($budget->wasRecentlyCreated) {
-                $bdgCount++;
-                foreach ($items as $it) {
-                    $qty = (float) ($it->qty_acc ?: $it->qty ?: 1);
-                    $qtyBlm = (float) ($it->qty_blm_pp ?? $qty);
-                    $qtyUsed = max(0.0, round($qty - $qtyBlm, 2));
-                    $spek = trim(($it->merk ?? '').' '.($it->model ?? '').' '.($it->ukuran ?? ''));
-                    $bi = $budget->items()->create([
-                        'nama_barang' => substr(trim((string) $it->item), 0, 255),
-                        'spesifikasi' => $spek !== '' ? substr($spek, 0, 255) : null,
-                        'satuan' => substr(trim((string) ($it->satuan ?: 'Pcs')), 0, 30),
-                        'qty_budget' => $qty,
-                        'qty_used_pp' => $qtyUsed,
-                        'harga_estimasi' => (float) ($it->harga ?? 0),
-                        'subtotal' => (float) ($it->total_harga_acc ?: $it->total_harga ?: 0),
-                        'keterangan' => $it->keterangan ? substr(trim((string) $it->keterangan), 0, 255) : null,
-                    ]);
-                    $budgetItemMap[$it->id] = $bi;
-                }
-            } else {
-                // Map existing items for PP linkage
-                foreach ($budget->items as $idx => $bi) {
-                    if (isset($items[$idx])) {
-                        $budgetItemMap[$items[$idx]->id] = $bi;
-                    }
-                }
-            }
-        }
-
-        // 4. Sync PP (item_pp for selected year/month)
-        $ppCount = 0;
-        $ppItemMap = []; // erp_item_pp_id => ProcurementPpItem
-        $erpPpRows = $m->table('item_pp')
-            ->whereNull('deleted_at')
-            ->whereDate('waktu_pp', '>=', $minDate)
-            ->whereYear('waktu_pp', $year)
-            ->whereMonth('waktu_pp', $month)
-            ->orderByDesc('id')
-            ->limit(300)
-            ->get()
-            ->groupBy('id_pp');
-
-        foreach ($erpPpRows as $erpPpId => $group) {
-            $first = $group->first();
-            $ppNum = 'PP-ERP-'.$erpPpId;
-            $linkedBudgetItem = $budgetItemMap[$first->id_item_budget] ?? null;
-            if (! $linkedBudgetItem) {
-                $fallbackBudget = ProcurementBudget::first();
-                if (! $fallbackBudget) {
-                    continue;
-                }
-                $linkedBudgetItem = $fallbackBudget->items()->first();
-                if (! $linkedBudgetItem) {
-                    continue;
-                }
-            }
-
-            $allFullPo = $group->every(fn ($r) => (float) ($r->qty_sisa ?? 0) <= 0);
-            $anyPo = $group->some(fn ($r) => (float) ($r->qty_pp ?? 0) > (float) ($r->qty_sisa ?? 0));
-
-            $pp = ProcurementPp::firstOrCreate(
-                ['pp_number' => $ppNum],
-                [
-                    'procurement_budget_id' => $linkedBudgetItem->procurement_budget_id,
-                    'departemen' => substr(trim((string) ($first->departemen_dituju ?: $linkedBudgetItem->budget->departemen ?? 'Umum')), 0, 80),
-                    'tanggal_pp' => substr((string) ($first->waktu_pp ?: now()->toDateString()), 0, 10),
-                    'tanggal_pemakaian' => $first->tgl_pemakaian ?: now()->toDateString(),
-                    'status' => $allFullPo ? 'full_po' : ($anyPo ? 'partial_po' : 'open'),
-                    'requester_name' => 'ERP User',
-                    'notes' => 'Sinkron epindo_master.item_pp #'.$erpPpId,
-                ]
-            );
-
-            if ($pp->wasRecentlyCreated) {
-                $ppCount++;
-                foreach ($group as $r) {
-                    $bItem = $budgetItemMap[$r->id_item_budget] ?? $linkedBudgetItem;
-                    $qtyPp = (float) ($r->qty_pp ?: 1);
-                    $qtySisa = (float) ($r->qty_sisa ?? 0);
-                    $qtyPo = max(0.0, round($qtyPp - $qtySisa, 2));
-                    $spek = trim(($r->merk ?? '').' '.($r->model ?? '').' '.($r->ukuran ?? ''));
-                    $pi = $pp->items()->create([
-                        'procurement_budget_item_id' => $bItem->id,
-                        'nama_barang' => substr(trim((string) $r->item), 0, 255),
-                        'spesifikasi' => $spek !== '' ? substr($spek, 0, 255) : null,
-                        'satuan' => substr(trim((string) ($r->satuan ?: 'Pcs')), 0, 30),
-                        'qty_pp' => $qtyPp,
-                        'qty_po' => $qtyPo,
-                        'harga_estimasi' => (float) ($r->harga ?? 0),
-                        'tanggal_pemakaian' => $r->tgl_pemakaian ?: $pp->tanggal_pemakaian,
-                        'keterangan' => $r->keterangan ? substr(trim((string) $r->keterangan), 0, 255) : null,
-                    ]);
-                    $ppItemMap[$r->id] = $pi;
-                }
-            } else {
-                foreach ($pp->items as $idx => $pi) {
-                    if (isset($group[$idx])) {
-                        $ppItemMap[$group[$idx]->id] = $pi;
-                    }
-                }
-            }
-        }
-
-        // 5. Sync PO & Receipts (transaksi_pp for selected year/month)
-        $poCount = 0;
-        $rcCount = 0;
-        $erpPoRows = $m->table('transaksi_pp')
-            ->whereNull('deleted_at')
-            ->whereNotNull('no_po')
-            ->where('no_po', '!=', '')
-            ->whereDate('waktu_po', '>=', $minDate)
-            ->whereYear('waktu_po', $year)
-            ->whereMonth('waktu_po', $month)
-            ->orderByDesc('id')
-            ->limit(300)
-            ->get()
-            ->groupBy('no_po');
-
-        foreach ($erpPoRows as $poNo => $group) {
-            $first = $group->first();
-            $poNumber = substr(trim((string) $poNo), 0, 60);
-            $fallbackPpItem = ProcurementPpItem::first();
-            if (! $fallbackPpItem) {
-                continue;
-            }
-
-            $allAccepted = $group->every(fn ($r) => ! empty($r->waktu_terima));
-            $allArrived = $group->every(fn ($r) => ! empty($r->waktu_datang) || ! empty($r->waktu_terima));
-            $poStatus = $allAccepted ? 'completed' : ($allArrived ? 'received_warehouse' : 'issued');
-
-            $po = ProcurementPo::firstOrCreate(
-                ['po_number' => $poNumber],
-                [
-                    'supplier_name' => substr(trim((string) ($first->supplier ?: 'Supplier ERP')), 0, 150),
-                    'tanggal_po' => substr((string) ($first->waktu_po ?: now()->toDateString()), 0, 10),
-                    'tanggal_kedatangan' => substr((string) ($first->waktu_datang ?: ($first->waktu_po ?: now()->toDateString())), 0, 10),
-                    'status' => $poStatus,
-                    'total_po' => round((float) $group->sum('total_harga_transaksi'), 2),
-                    'notes' => 'Sinkron epindo_master.transaksi_pp',
-                ]
-            );
-
-            if ($po->wasRecentlyCreated) {
-                $poCount++;
-                $createdPoItems = [];
-                foreach ($group as $tr) {
-                    $ppItem = $ppItemMap[$tr->id_item_pp] ?? $fallbackPpItem;
-                    $qtyTr = (float) ($tr->qty_transaksi ?: 1);
-                    $spek = trim(($tr->merk ?? '').' '.($tr->model ?? '').' '.($tr->ukuran ?? ''));
-                    $poi = $po->items()->create([
-                        'procurement_pp_item_id' => $ppItem->id,
-                        'nama_barang' => substr(trim((string) $tr->item), 0, 255),
-                        'spesifikasi' => $spek !== '' ? substr($spek, 0, 255) : null,
-                        'satuan' => substr(trim((string) ($tr->satuan ?: 'Pcs')), 0, 30),
-                        'qty_po' => $qtyTr,
-                        'qty_received_warehouse' => (! empty($tr->waktu_datang) || ! empty($tr->waktu_terima)) ? $qtyTr : 0,
-                        'qty_accepted_user' => ! empty($tr->waktu_terima) ? $qtyTr : 0,
-                        'harga_satuan' => (float) ($tr->harga ?? 0),
-                        'subtotal' => (float) ($tr->total_harga_transaksi ?? 0),
-                        'tanggal_kedatangan' => substr((string) ($tr->waktu_datang ?: ($tr->waktu_po ?: now()->toDateString())), 0, 10),
-                    ]);
-                    $createdPoItems[] = [$poi, $tr];
-                }
-
-                // Jika sudah ada waktu_datang atau waktu_terima, buat record penerimaan Gudang & Cek User
-                if ($allArrived && ! empty($createdPoItems)) {
-                    $grnNum = 'GRN-ERP-'.$first->id;
-                    $rc = ProcurementReceipt::firstOrCreate(
-                        ['receipt_number' => $grnNum],
-                        [
-                            'procurement_po_id' => $po->id,
-                            'no_sj_supplier' => $po->po_number,
-                            'tanggal_terima_gudang' => substr((string) ($first->waktu_datang ?: $first->waktu_terima), 0, 10),
-                            'status' => $allAccepted ? 'accepted_by_user' : 'waiting_user_check',
-                            'warehouse_pic' => 'Gudang ERP',
-                            'user_checker_name' => $allAccepted ? 'User PP ERP' : null,
-                            'user_checked_at' => $allAccepted ? ($first->waktu_terima ?: now()) : null,
-                            'catatan_gudang' => 'Sinkron kedatangan ERP',
-                        ]
-                    );
-                    if ($rc->wasRecentlyCreated) {
-                        $rcCount++;
-                        foreach ($createdPoItems as [$poi, $tr]) {
-                            $rc->items()->create([
-                                'procurement_po_item_id' => $poi->id,
-                                'nama_barang' => $poi->nama_barang,
-                                'spesifikasi' => $poi->spesifikasi,
-                                'satuan' => $poi->satuan,
-                                'qty_diterima' => $poi->qty_po,
-                                'hasil_cek_user' => ! empty($tr->waktu_terima) ? 'sesuai' : 'pending',
-                            ]);
-                        }
-                    }
-                }
-            }
-        }
-
-        AuditLogger::log('sync', null, "Sinkron ERP Pengadaan {$month}/{$year}: {$supCount} supplier, {$stkCount} stok, {$bdgCount} budget, {$ppCount} PP, {$poCount} PO");
-
-        return back()->with('success', "Sinkronisasi ERP {$month}/{$year} selesai: {$bdgCount} Budget, {$ppCount} PP, {$poCount} PO, {$rcCount} Penerimaan, {$stkCount} Stok Non-Chemical, {$supCount} Supplier.");
-    }
-
-    private function isErpMasterEnabled(): bool
-    {
-        return (bool) env('EPINDO_MASTER_ENABLED', true)
-            && ! empty(config('database.connections.epindo_master.host'))
-            && ! empty(config('database.connections.epindo_master.database'))
-            && ! empty(config('database.connections.epindo_master.username'));
     }
 }

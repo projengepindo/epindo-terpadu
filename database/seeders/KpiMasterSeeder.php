@@ -57,7 +57,11 @@ class KpiMasterSeeder extends Seeder
 
             $this->productionLines();
             $this->kpis();
-            $this->users();
+
+            // Akun demo dengan password tetap hanya untuk lingkungan non-production.
+            if (! app()->isProduction()) {
+                $this->users();
+            }
         });
     }
 

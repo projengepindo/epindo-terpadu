@@ -18,7 +18,7 @@ class DivisionPerformanceController extends Controller
      * — All Lines & Per Line — sesuai EAiSY, langsung dari `project_epindo`.
      * Hanya dapat diakses oleh Kepala Divisi, Manajemen, dan Super Admin.
      */
-    public function index(Request $request): View
+    public function index(Request $request, InvoiceRevenueService $invoices): View
     {
         $user = $request->user();
 

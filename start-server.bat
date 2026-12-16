@@ -9,8 +9,8 @@ rem  Menjalankan Laravel, Reverb (WebSocket), dan queue worker sekaligus.
 rem  Double-click file ini untuk menyalakan seluruh layanan.
 rem ------------------------------------------------------------------
 
-if exist "C:\Users\sudad\tools\php84\php.exe" (
-    set "PHP=C:\Users\sudad\tools\php84\php.exe"
+if exist "C:\Users\sudad\tools\php85\php.exe" (
+    set "PHP=C:\Users\sudad\tools\php85\php.exe"
 ) else (
     set "PHP=php"
 )

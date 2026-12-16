@@ -1,5 +1,11 @@
 <?php
 
+// Opsi curl dilewati bila ekstensi curl tidak aktif, agar config tetap bisa dimuat (artisan, test).
+$insecureCurlOptions = defined('CURLOPT_SSL_VERIFYPEER') ? [
+    CURLOPT_SSL_VERIFYPEER => false,
+    CURLOPT_SSL_VERIFYHOST => false,
+] : [];
+
 return [
 
     /*

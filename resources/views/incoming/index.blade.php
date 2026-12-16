@@ -17,17 +17,6 @@
                     Input SJ Customer (SLA &le; 1 Hari Kerja) → Verifikasi Nama &amp; Qty Aktual → Line Produksi / Subcont Buffing → Inspeksi Buffing (Loop OK / NG Rework / NG Material) → Check Card Loading.
                 </p>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
-                @if($erpMasterEnabled)
-                    <form method="POST" action="{{ route('incoming.sync-erp') }}">
-                        @csrf
-                        <button type="submit" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-[#d1d3e2] flex items-center gap-1.5">
-                            <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-[#4e73df]"></i>
-                            Sinkron Data ERP
-                        </button>
-                    </form>
-                @endif
-            </div>
         </div>
 
         {{-- Filter Periode Tanggal, Line & Pencarian --}}
@@ -543,7 +532,7 @@
     @else
         <div class="bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden">
             <div class="px-4 py-3 border-b border-[#e3e6f0]">
-                <h2 class="text-sm font-extrabold text-slate-800">Referensi Data Incoming ERP Existing (`epindo_master.incoming` — 80 Terbaru)</h2>
+                <h2 class="text-sm font-extrabold text-slate-800">Referensi Data Incoming ERP Existing (80 Terbaru)</h2>
             </div>
             <div class="overflow-x-auto">
                 <table class="w-full text-left border-collapse text-xs">

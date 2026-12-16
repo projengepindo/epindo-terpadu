@@ -24,7 +24,7 @@ Antarmuka sepenuhnya berbahasa Indonesia.
 - **Skor otomatis** — skor = bobot × pencapaian, cap 120%, grade A–E.
 - **Dashboard** — skor perusahaan/divisi/departemen, tren 6 periode, peringkat divisi, kelengkapan input, status sinkronisasi ERP.
 - **Laporan & export CSV/PDF** — filter periode, divisi, departemen, dan dasar penilaian (semua input / hanya disetujui). PDF memakai layout landscape A4 siap cetak.
-- **Integrasi ERP real-time** - jalur utama REST API ERP EPINDO (`/api/v1/epindo/*`, header `X-API-Key`) dengan fallback koneksi read-only ke database ERP `project_epindo`, pemetaan KPI per endpoint/field, sinkronisasi otomatis tiap 15 menit, tombol uji koneksi & sinkron manual, status pemetaan, serta fallback manual/CSV.
+- **Integrasi ERP real-time** - jalur utama REST API ERP EPINDO (`/api/v1/epindo/*`, header `X-API-Key`) dengan fallback koneksi read-only ke database ERP `project_epindo`, pemetaan KPI per endpoint/field, sinkron otomatis lewat penjadwal (tiap jam; tombol manual hanya di luar production), uji koneksi, status pemetaan, serta fallback manual/CSV.
 - **Integrasi mesin/PLC/API** — endpoint ingest dengan token Bearer yang disimpan sebagai hash.
 - **Audit log** — pencatatan aksi penting (input, approval, perubahan master, ingest, sinkron ERP).
 - **Target penjualan bulanan (Marketing/Sales)** — target penjualan ditetapkan di awal tahun pada departemen Sales & Marketing, lalu dibagi ke masing-masing bulan (`sales-target` di halaman Input Realisasi) sebagai acuan target KPI MKT-01 (Pertumbuhan Penjualan vs Target) per periode.
@@ -62,36 +62,28 @@ Ada dua jalur integrasi:
 
 | Driver | Sumber | Kegunaan |
 |---|---|---|
-| `api` (disarankan) | REST API ERP EPINDO di `http://127.0.0.1:8000/api/v1/epindo/*` | Agregat siap pakai: OEE, NG, QCPC, incoming, downtime, produktivitas OPAC per line |
+| `api` (disarankan) | Tabel ERP lokal (replika) lewat `ErpApiService` → `EpindoTableApiService`, tanpa HTTP | Agregat siap pakai: OEE, NG, QCPC, incoming, downtime, produktivitas OPAC per line |
 | `database` | MySQL ERP `project_epindo` (`192.168.1.121:3306`) | Query tabel/kolom langsung (read-only) |
 | `auto` | Keduanya | Menjalankan pemetaan `api` dan `sql` yang aktif |
 
-Aplikasi KPI **hanya membaca** data ERP. Jangan pernah memakai akun ERP dengan hak tulis. Untuk driver API, buat `EPINDO_API_KEY` di aplikasi ERP; untuk driver database gunakan user read-only atau read-replica.
+Aplikasi KPI **hanya membaca** data ERP. Jangan pernah memakai akun ERP dengan hak tulis. Driver `api` tidak memerlukan API key; untuk driver database gunakan user read-only atau read-replica.
 
 ### Konfigurasi `.env`
 
 ```dotenv
 ERP_ENABLED=true
 ERP_DRIVER=api
-ERP_API_BASE_URL=http://127.0.0.1:8000/api/v1/epindo
-ERP_API_KEY=********
 ERP_API_TIMEOUT=20
 ERP_API_VERIFY=true
 
-# Fallback bila memakai driver database
-ERP_CONNECTION=erp
-ERP_DB_HOST=192.168.1.121
-ERP_DB_PORT=3306
-ERP_DB_DATABASE=project_epindo
-ERP_DB_USERNAME=kpi_readonly
-ERP_DB_PASSWORD=********
+# Driver database membaca replika master di database lokal (DB_*); tidak ada kredensial server master.
 
 ERP_SYNC_ON_DASHBOARD=false
 ERP_SYNC_TTL=900
 ERP_SYNC_STATUS=submitted
 ```
 
-API key dikirim sebagai header `X-API-Key` (atau `Authorization: Bearer`). Endpoint yang boleh dipanggil dibatasi allowlist di `config/erp.php` (`catalog`, `forecast-hours`, `customer-incoming`, `production-capacity`, `jig-availability`, `manpower`, `maintenance-downtime`, `quality-ng`, `qcpc-chemical`, `qcpc-parameters`, `oee-analytics`).
+Klien eksternal (Power BI, AI) memanggil `/api/v1/epindo/*` dan `/api/v1/ai/*` dengan header `X-API-Key` (atau `Authorization: Bearer`) berisi nilai `EPINDO_API_KEY`, atau dengan sesi login. Endpoint `/api/v1/kpi/*`, `/api/v1/master/*`, `/api/v1/report/*`, `/api/v1/sales-target`, dan `/api/v1/surat-perintaan-perbaikan` hanya menerima sesi login. Allowlist endpoint ERP ada di `config/erp.php` (`catalog`, `forecast-hours`, `customer-incoming`, `production-capacity`, `jig-availability`, `manpower`, `maintenance-downtime`, `quality-ng`, `qcpc-chemical`, `qcpc-parameters`, `oee-analytics`).
 
 Jika `ERP_ENABLED=false` atau koneksi gagal, seluruh KPI tetap dapat diisi manual atau lewat import CSV. Nilai realisasi menyimpan `source` (`erp`, `manual`, `import`, `machine`, `api`) dan halaman Integrasi menampilkan nilai terakhir, waktu sinkron, serta error per pemetaan.
 
@@ -108,7 +100,7 @@ Dengan pemetaan ini, KPI dan OPAC membaca sumber yang sama dengan ERP: `laporan_
 ### Sinkronisasi
 
 ```powershell
-$php = 'C:\Users\sudad\tools\php84\php.exe'
+$php = 'C:\Users\sudad\tools\php85\php.exe'
 
 # periode berjalan
 & $php artisan erp:sync
@@ -121,7 +113,7 @@ $php = 'C:\Users\sudad\tools\php84\php.exe'
 & $php artisan erp:sync 2026-12 --approve
 ```
 
-- Scheduler `routes/console.php` menjalankan `erp:sync` setiap 15 menit tanpa tumpang tindih.
+- Penjadwal (`routes/console.php`) menjalankan `opac:sync-master` tiap jam menit 0 dan `erp:sync` menit 10, dengan `withoutOverlapping`. `kpi:sync-system` tidak dijadwalkan karena menulis realisasi berstatus Approved dan melewati review. Di production sinkron hanya berjalan lewat jadwal; tombol sinkron manual dan route-nya mengembalikan 404. Di luar production tombol di halaman Integrasi tetap tersedia.
 - Realisasi yang sudah **disetujui** (manual maupun hasil ERP) tidak ditimpa kecuali memakai `--force`; ini menjaga integritas approval.
 - Periode **tertutup/terkunci** tidak menerima sinkronisasi.
 - Setiap sinkronisasi dicatat di `integration_logs` dan audit log.
@@ -173,11 +165,11 @@ Satu KPI memiliki satu pemetaan. Kolom `source_type` menentukan jalur: `api` ata
 
 | Komponen | Versi / pilihan |
 |---|---|
-| Framework | Laravel 13.45 |
-| PHP | 8.4.28 |
-| Database | SQLite (default; mudah diganti ke MySQL/PostgreSQL) |
-| Frontend | Blade + Tailwind CDN + Alpine.js CDN + Chart.js CDN |
-| Build tool | Tidak perlu npm/Vite |
+| Framework | Laravel 13 (terkunci di 13.45) |
+| PHP | 8.5 atau lebih baru (samakan dengan eaisy-v2; `config/database.php` memakai `Pdo\Mysql`) |
+| Database | SQLite untuk lokal; MySQL untuk production (`DB_CONNECTION=mysql`) |
+| Frontend | Blade; Tailwind (Vite), Alpine.js, Chart.js, dan pustaka lain disajikan dari `public/` (tanpa CDN); Echo (Reverb) lewat Vite |
+| Build tool | Vite (`npm run build`). Nilai `VITE_*` dibakar saat build |
 
 ---
 
@@ -185,7 +177,7 @@ Satu KPI memiliki satu pemetaan. Kolom `source_type` menentukan jalur: `api` ata
 
 Toolchain yang dipakai di mesin ini:
 
-- PHP 8.4: `C:\Users\sudad\tools\php84\php.exe`
+- PHP 8.5: `C:\Users\sudad\tools\php85\php.exe`
 - Composer: `C:\Users\sudad\tools\composer.phar`
 
 ```powershell
@@ -193,10 +185,10 @@ Set-Location 'C:\Users\sudad\epindo-terpadu'
 
 # 1. Siapkan environment
 Copy-Item .env.example .env
-C:\Users\sudad\tools\php84\php.exe artisan key:generate
+C:\Users\sudad\tools\php85\php.exe artisan key:generate
 
-# 2. Migrasi + data demo
-C:\Users\sudad\tools\php84\php.exe artisan migrate:fresh --seed
+# 2. Migrasi + data demo (LOKAL SAJA: perintah ini menghapus seluruh tabel)
+C:\Users\sudad\tools\php85\php.exe artisan migrate:fresh --seed
 
 # 3. Jalankan seluruh layanan (Laravel + Reverb + queue)
 .\start-server.bat
@@ -209,16 +201,18 @@ Atau jalankan manual di terminal terpisah:
 
 ```powershell
 # Terminal 1 - Laravel
-C:\Users\sudad\tools\php84\php.exe artisan serve --host=127.0.0.1 --port=8000
+C:\Users\sudad\tools\php85\php.exe artisan serve --host=127.0.0.1 --port=8000
 
 # Terminal 2 - Reverb (WebSocket real-time)
-C:\Users\sudad\tools\php84\php.exe artisan reverb:start --host=127.0.0.1 --port=8080
+C:\Users\sudad\tools\php85\php.exe artisan reverb:start --host=127.0.0.1 --port=8080
 
 # Terminal 3 - Queue worker
-C:\Users\sudad\tools\php84\php.exe artisan queue:work --tries=1
+C:\Users\sudad\tools\php85\php.exe artisan queue:work --tries=1
 ```
 
 Buka **http://127.0.0.1:8000**.
+
+Perintah di atas untuk pengembangan. Di production jangan memakai `artisan serve`, `migrate:fresh`, atau `db:seed`; ikuti bagian **Deploy produksi**.
 
 `start-server.bat` otomatis menyalakan Reverb dan tidak akan menjalankan ulang
 layanan yang sudah aktif (port `8000`/`8080` terpakai, atau queue worker sudah
@@ -245,11 +239,62 @@ composer dev
 
 Perintah itu menjalankan server, queue, Reverb, dan Vite sekaligus.
 
-> Jika `php` di `PATH` sudah versi 8.2+, cukup gunakan `php artisan ...`.
+> Jika `php` di `PATH` sudah versi 8.5+, cukup gunakan `php artisan ...`.
+
+---
+
+## Deploy produksi
+
+Database production dipakai bersama aplikasi eaisy-v2, jadi aturan berikut wajib diikuti:
+
+- Gunakan PHP 8.5 (sama dengan eaisy-v2) dengan ekstensi di bawah ini.
+- Atur `APP_ENV=production` dan `APP_DEBUG=false`. Dalam mode ini aplikasi menolak perintah destruktif dan seeder demo.
+- **Aset tanpa internet.** Build dilakukan di mesin dev, bukan di server: `npm ci && npm run build` dengan nilai `VITE_REVERB_*` final. Salin `public/build`, `public/vendor`, dan `public/assets` bersama kode. Aplikasi tidak memuat resource dari CDN; test `ViewAssetsAreLocalTest` menjaga aturan ini.
+- **Tidak ada queue worker.** Tidak ada job yang dikirim ke antrean; `start-server.bat` hanya untuk pengembangan.
+- **Laporan audit** disimpan di `docs/audit/` (di luar `public/`) dan hanya diunduh pengguna yang sudah login, lewat menu Panduan.
+- Migrasi dengan `php artisan migrate --force`. Bootstrap master data hanya sekali, lalu buat super admin pertama:
+
+  ```powershell
+  php artisan db:seed --class=ProductionBootstrapSeeder --force
+  php artisan epindo:create-admin
+  ```
+
+  Bootstrap menolak berjalan bila katalog KPI sudah berisi.
+- Web server: IIS dengan `public/web.config` (URL Rewrite). Reverb berjalan sebagai layanan terpisah: `php artisan reverb:start --host=0.0.0.0 --port=8080` (mis. lewat NSSM). Batasi port dengan firewall.
+- Variabel penting: `REVERB_SERVER_HOST`, `REVERB_ALLOWED_ORIGINS` (origin situs, dipisah koma), `VITE_REVERB_HOST` (nama host yang diketik pengguna; dibakar saat `npm run build`), dan `SESSION_SECURE_COOKIE=false` untuk akses HTTP.
+- **Penjadwal wajib aktif.** Laravel scheduler perlu dipicu tiap menit. Pilih salah satu:
+  - Windows Task Scheduler: tugas tiap 1 menit, program path lengkap `php.exe` (alias `php8` tidak dikenali), argumen `artisan schedule:run`, folder kerja folder proyek, centang *Run whether user is logged on or not*, dan *Do not start a new instance*.
+  - NSSM: layanan `php.exe artisan schedule:work` (mirip layanan Reverb), startup *Automatic*.
+  - Cek dengan `php artisan schedule:list` (harus memuat dua perintah sinkron di atas: opac:sync-master dan erp:sync).
+- Lihat juga bagian **Sinkronisasi**: penarikan data tidak lagi lewat tombol di production.
+- Sebelum migrasi: cadangkan database (`migrate` menambah kolom ke tabel `users` milik bersama). Pastikan tabel `migrations` sudah mencatat tiga migrasi dasar `0001_01_01_*` (dicatat oleh eaisy-v2; migrasi dasar kini melewati tabel yang sudah ada). Bandingkan tabel yang akan dibuat migrasi (`database/migrations`) dengan `information_schema.TABLES`, lalu jalankan `php artisan migrate:status` serta `php artisan migrate --pretend --force`.
+- Isi `.env` production minimal sebagai berikut. Aplikasi menolak boot bila `APP_DEBUG=true` atau `REVERB_APP_SECRET` masih `epindo-secret`.
+
+  ```dotenv
+  APP_ENV=production
+  APP_DEBUG=false
+  DB_CONNECTION=mysql
+  LOG_STACK=daily
+  LOG_LEVEL=warning
+  ERP_ENABLED=true                    # tanpa ini, penarikan data ERP tidak berjalan
+  ERP_SYNC_ON_DASHBOARD=false         # penarikan dilakukan jadwal, bukan saat dashboard dibuka
+  CACHE_PREFIX=epindo-terpadu-
+  SESSION_LIFETIME=120                # minimal sama dengan eaisy-v2
+  REVERB_APP_SECRET=<acak, minimal 32 karakter>
+  REVERB_ALLOWED_ORIGINS=<origin situs, dipisah koma>
+  EPINDO_API_KEY=<acak; hanya bila ada klien Power BI/AI>
+  ```
+
+- Jangan jalankan `cache:clear` atau `optimize:clear`: keduanya menghapus tabel `cache` yang dipakai eaisy-v2. Pakai `config:clear` bila perlu.
+
+- Setelah `.env` final, jalankan `php artisan config:cache`. Gunakan `config:clear` untuk membatalkannya. Jangan jalankan `route:cache`: `routes/web.php` memiliki route closure (`/`) yang membuat perintah itu gagal.
+- Ekstensi PHP yang harus aktif di IIS: `curl`, `pdo_mysql`, `mbstring`, `openssl`, `fileinfo`, `zip`, dan `gd`.
 
 ---
 
 ## Akun demo
+
+Hanya untuk lokal/dev. Akun ini dibuat `KpiMasterSeeder` (lewat `migrate:fresh --seed`) dan tidak dibuat di production.
 
 Semua password: **`password`**
 
@@ -354,16 +399,15 @@ Alternatif header token: `X-Ingest-Token: <token>`.
 ## Perintah berguna
 
 ```powershell
-$php = 'C:\Users\sudad\tools\php84\php.exe'
+$php = 'C:\Users\sudad\tools\php85\php.exe'
 
-& $php artisan migrate:fresh --seed    # reset + seed data demo
-& $php artisan db:seed                 # seed ulang jika perlu
-& $php artisan erp:sync                # tarik realisasi dari ERP
-& $php artisan test                    # jalankan test suite
-& $php artisan schedule:work           # jalankan scheduler lokal
+& $php artisan erp:sync                # tarik realisasi dari ERP (manual)
+& $php artisan test                    # jalankan test suite (lokal)
 & $php artisan route:list              # daftar route
-& $php artisan optimize:clear          # bersihkan cache
+& $php artisan config:clear            # bersihkan cache konfigurasi
 ```
+
+**Dilarang di production**, karena database dipakai bersama aplikasi lain: `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback`, `db:wipe`, dan `db:seed` (selain `ProductionBootstrapSeeder`). Aplikasi memblokir sebagian besar perintah itu. `cache:clear` dan `optimize:clear` juga tidak boleh dipakai, karena menghapus tabel `cache` yang dipakai eaisy-v2.
 
 ---
 
@@ -398,7 +442,7 @@ tests/Unit/              rumus pencapaian, cap, grade
 
 ## Verifikasi
 
-- **35 test** lulus (**123 assertions**), mencakup:
+- **110 test** lulus (**382 assertions**) pada `main` (11 Desember 2026), mencakup:
   - alur simpan → ajukan → setujui,
   - penolakan akses lintas departemen,
   - larangan menyetujui pengajuan sendiri,

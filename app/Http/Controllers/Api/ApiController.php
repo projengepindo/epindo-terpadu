@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\ActualStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Department;
 use App\Models\Division;
@@ -12,6 +13,7 @@ use App\Models\KpiTarget;
 use App\Models\SalesTargetMonthly;
 use App\Models\SuratPermintaanPerbaikan;
 use App\Models\User;
+use App\Services\AuditLogger;
 use App\Services\ErpSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -43,6 +45,12 @@ class ApiController extends Controller
 
         if (! Auth::attempt($request->only('email', 'password'))) {
             return response()->json(['ok' => false, 'message' => 'Email atau password salah.'], 401);
+        }
+
+        if (! Auth::user()->is_active) {
+            Auth::logout();
+
+            return response()->json(['ok' => false, 'message' => 'Akun Anda dinonaktifkan. Hubungi administrator.'], 403);
         }
 
         $request->session()->regenerate();
@@ -152,34 +160,64 @@ class ApiController extends Controller
         ]);
     }
 
+    /**
+     * Menyimpan realisasi KPI dengan aturan yang sama seperti input web:
+     * penginput departemen sendiri, periode terbuka, dan realisasi yang sudah diajukan/disetujui tidak ditimpa.
+     * Status hanya boleh draft atau submitted; persetujuan tetap lewat alur approval.
+     */
     public function kpiActualStore(Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
             'kpi_id' => ['required', 'exists:kpis,id'],
             'kpi_period_id' => ['required', 'exists:kpi_periods,id'],
             'actual_value' => ['required', 'numeric'],
-            'note' => ['nullable', 'string'],
-            'status' => ['nullable', Rule::in(['draft', 'submitted', 'approved', 'rejected'])],
+            'note' => ['nullable', 'string', 'max:1000'],
+            'status' => ['nullable', Rule::in([ActualStatus::Draft->value, ActualStatus::Submitted->value])],
         ]);
 
         if ($validator->fails()) {
             return response()->json(['ok' => false, 'errors' => $validator->errors()], 422);
         }
 
+        $user = $request->user();
+        $kpi = Kpi::findOrFail($request->integer('kpi_id'));
+        $period = KpiPeriod::findOrFail($request->integer('kpi_period_id'));
+
+        if (! $user->canInputFor($kpi->department_id)) {
+            return response()->json(['ok' => false, 'message' => 'Anda tidak berhak menginput KPI departemen ini.'], 403);
+        }
+
+        if (! $period->allowsInput()) {
+            return response()->json(['ok' => false, 'message' => 'Periode sudah ditutup/terkunci. Realisasi tidak dapat diubah.'], 422);
+        }
+
+        $existing = KpiActual::where('kpi_id', $kpi->id)->where('kpi_period_id', $period->id)->first();
+
+        if ($existing && ! $existing->isEditable()) {
+            return response()->json(['ok' => false, 'message' => 'Realisasi sudah diajukan atau disetujui dan tidak dapat diubah.'], 409);
+        }
+
+        $submit = $request->input('status') === ActualStatus::Submitted->value;
+
         $actual = KpiActual::updateOrCreate(
             [
-                'kpi_id' => $request->kpi_id,
-                'kpi_period_id' => $request->kpi_period_id,
+                'kpi_id' => $kpi->id,
+                'kpi_period_id' => $period->id,
             ],
             [
                 'actual_value' => $request->actual_value,
                 'note' => $request->note,
                 'source' => 'api',
-                'status' => $request->status ?? 'draft',
-                'submitted_by' => Auth::id(),
-                'submitted_at' => $request->status === 'submitted' ? now() : null,
+                'status' => $submit ? ActualStatus::Submitted : ActualStatus::Draft,
+                'submitted_by' => $submit ? $user->id : null,
+                'submitted_at' => $submit ? now() : null,
+                'reviewed_by' => null,
+                'reviewed_at' => null,
+                'review_note' => null,
             ]
         );
+
+        AuditLogger::log('update', $period, "Menyimpan realisasi KPI {$kpi->code} periode {$period->label} melalui API");
 
         return response()->json([
             'ok' => true,
@@ -497,6 +535,9 @@ class ApiController extends Controller
 
     public function erpSyncNow(Request $request): JsonResponse
     {
+        // Production menarik data lewat jadwal otomatis, bukan lewat pemicu manual.
+        abort_if(app()->isProduction(), 404);
+
         $periodId = $request->integer('period_id');
         $period = $periodId ? KpiPeriod::find($periodId) : KpiPeriod::resolve();
 

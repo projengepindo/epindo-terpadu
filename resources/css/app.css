@@ -6,7 +6,7 @@
 @source '../../app/Services/*.php';
 
 @theme {
-    --font-sans: 'Nunito', 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 

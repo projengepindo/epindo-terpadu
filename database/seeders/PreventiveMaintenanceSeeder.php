@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Models\MaintenanceMachine;
 use App\Models\MaintenancePmExecution;
 use App\Models\MaintenancePmPlan;
+use App\Services\PreventiveMaintenanceService;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Artisan;
@@ -19,7 +20,7 @@ use Illuminate\Support\Facades\Artisan;
  */
 class PreventiveMaintenanceSeeder extends Seeder
 {
-    public function run(): void
+    public function run(PreventiveMaintenanceService $pmService): void
     {
         $checksheetDir = storage_path('app/pm-checksheets');
         $excelFiles = is_dir($checksheetDir)
@@ -87,7 +88,7 @@ class PreventiveMaintenanceSeeder extends Seeder
         $checklists = [
             'Pengecekan Pelekatan & Baut' => ['Periksa baut rak & jig', 'Cek kekencangan baut', 'Bersihkan sisa logam', 'Foto kondisi mesin'],
             'Pembersihan Bak & Filter' => ['Kosongkan bak', 'Cuci filter', 'Periksa kondisi lining bak', 'Uji konsentrasi awal'],
-            'Pelumasan & Greasing' => ['Grease bearing', 'Periksa level oli', 'Bersihkan-Breathing', 'Cek suara mesin'],
+            'Pelumasan & Greasing' => ['Grease bearing', 'Periksa level oli', 'Bersihkan breather', 'Cek suara mesin'],
             'Pemeriksaan Level Oli & Coolant' => ['Cek level oli', 'Cek level coolant', 'Cek kebocoran', 'Catat pembacaan gauge'],
             'Kalibrasi Instrumen & Sensor' => ['Kalibrasi sensor suhu', 'Kalibrasi amperemeter', 'Verifikasi reading', 'Simpan sertifikat kalibrasi'],
         ];
@@ -120,7 +121,7 @@ class PreventiveMaintenanceSeeder extends Seeder
                 $templates = array_slice($planTemplates, $mIdx % 2, 3);
 
                 foreach ($templates as $tpl) {
-                    $plan = MaintenancePmPlan::updateOrCreate(
+                    MaintenancePmPlan::updateOrCreate(
                         [
                             'maintenance_machine_id' => $machine->id,
                             'name' => $tpl['name'],
@@ -134,46 +135,69 @@ class PreventiveMaintenanceSeeder extends Seeder
                             'is_active' => true,
                         ]
                     );
+                }
+            }
+        }
 
-                    // Riwayat eksekusi pada bulan berjalan.
-                    $dates = $plan->scheduledDates($periodStart->format('Y-m-d'), $periodEnd->format('Y-m-d'));
-                    foreach ($dates as $date) {
-                        $scheduled = Carbon::parse($date);
-                        $isPast = $scheduled->lessThanOrEqualTo($now->copy()->startOfDay());
+        $activePlans = MaintenancePmPlan::query()
+            ->where('is_active', true)
+            ->with('machine')
+            ->orderBy('id')
+            ->get();
 
-                        if (! $isPast) {
-                            continue;
-                        }
+        $this->seedExecutionsForYear($pmService, $activePlans, (int) now()->year, $findingsPool, $executorNames);
+    }
 
-                        // 80% PM lampaui, sisanya terlambat (tanpa eksekusi).
-                        $skip = (($mIdx + $tpl['frequency_days']) % 10) === 0;
-                        if ($skip) {
-                            continue;
-                        }
+    /**
+     * Riwayat eksekusi untuk setiap tanggal jadwal 12 bulan pada tahun berjalan.
+     *
+     * @param  Collection<int, MaintenancePmPlan>  $activePlans
+     * @param  array<int, string>  $findingsPool
+     * @param  array<int, string>  $executorNames
+     */
+    private function seedExecutionsForYear(PreventiveMaintenanceService $pmService, Collection $activePlans, int $year, array $findingsPool, array $executorNames): void
+    {
+        $scheduledIndex = 0;
 
-                        $hasFinding = (($mIdx + $scheduled->day) % 4) === 0;
+        for ($month = 1; $month <= 12; $month++) {
+            $monthStart = Carbon::create($year, $month, 1)->startOfMonth();
+            $monthEnd = $monthStart->copy()->endOfMonth();
+            $scheduleByPlan = $pmService->buildBalancedMonthlySchedule($activePlans, $monthStart, $monthEnd);
 
-                        MaintenancePmExecution::updateOrCreate(
-                            [
-                                'maintenance_pm_plan_id' => $plan->id,
-                                'scheduled_date' => $scheduled->format('Y-m-d'),
-                            ],
-                            [
-                                'maintenance_machine_id' => $machine->id,
-                                'line_code' => $lineCode,
-                                'execution_date' => $scheduled->copy()->addHours(rand(1, 6))->format('Y-m-d'),
-                                'status' => 'selesai',
-                                'checklist_result' => collect($checklists[$tpl['name']] ?? [])->map(fn ($c) => ['item' => $c, 'hasil' => 'OK'])->all(),
-                                'findings' => $hasFinding ? $findingsPool[($scheduled->day + $mIdx) % count($findingsPool)] : null,
-                                'action_taken' => $hasFinding ? 'Tindakan korektif langsung dan pencatatan pada log maintenance.' : null,
-                                'executor_name' => $executorNames[($scheduled->day + $mIdx) % count($executorNames)],
-                                'verified_by' => 'Supervisor MTC',
-                                'verified_at' => $scheduled->copy()->addHours(8),
-                                'actual_hours' => $tpl['estimated_hours'] + round(rand(0, 4) / 10, 1),
-                                'downtime_hours' => $hasFinding ? round(rand(5, 40) / 10, 1) : 0,
-                            ]
-                        );
+            foreach ($activePlans as $plan) {
+                foreach ($scheduleByPlan[$plan->id] ?? [] as $date) {
+                    $scheduledIndex++;
+
+                    // Sekitar 10% jadwal dibiarkan belum dikerjakan (tampil sebagai planning).
+                    if ($scheduledIndex % 10 === 0) {
+                        continue;
                     }
+
+                    $scheduled = Carbon::parse($date);
+                    $isPartial = $scheduledIndex % 7 === 3;
+                    $hasFinding = (($plan->id + $scheduled->day) % 4) === 0;
+                    $checklist = is_array($plan->checklist) ? $plan->checklist : [];
+
+                    MaintenancePmExecution::updateOrCreate(
+                        [
+                            'maintenance_pm_plan_id' => $plan->id,
+                            'scheduled_date' => $scheduled->format('Y-m-d'),
+                        ],
+                        [
+                            'maintenance_machine_id' => $plan->maintenance_machine_id,
+                            'line_code' => $plan->machine->line_code,
+                            'execution_date' => $scheduled->format('Y-m-d'),
+                            'status' => $isPartial ? 'sebagian' : 'selesai',
+                            'checklist_result' => collect($checklist)->map(fn ($item) => ['item' => $item, 'hasil' => 'OK'])->all(),
+                            'findings' => $hasFinding ? $findingsPool[($scheduled->day + $plan->id) % count($findingsPool)] : null,
+                            'action_taken' => $hasFinding ? 'Tindakan korektif langsung dan pencatatan pada log maintenance.' : null,
+                            'executor_name' => $executorNames[($scheduled->day + $plan->id) % count($executorNames)],
+                            'verified_by' => 'Supervisor MTC',
+                            'verified_at' => $scheduled->copy()->addHours(8)->format('Y-m-d'),
+                            'actual_hours' => $plan->estimated_hours + round(rand(0, 4) / 10, 1),
+                            'downtime_hours' => $hasFinding ? round(rand(5, 40) / 10, 1) : 0,
+                        ]
+                    );
                 }
             }
         }

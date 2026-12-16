@@ -11,6 +11,7 @@ use App\Models\KpiActual;
 use App\Models\KpiPeriod;
 use App\Services\ErpSyncService;
 use App\Services\KpiScoringService;
+use App\Support\SyncFreshness;
 use Illuminate\Http\Request;
 use Throwable;
 
@@ -39,7 +40,7 @@ class DashboardController extends Controller
             $user->role->hasCompanyWideView() => 'company',
             $user->isDivisionHead() && $user->division_id !== null => 'division',
             $user->department_id !== null => 'department',
-            default => 'company',
+            default => 'unassigned',
         };
 
         $erpError = null;
@@ -50,6 +51,9 @@ class DashboardController extends Controller
         }
 
         $erpLastSync = IntegrationSource::where('name', config('erp.source_name'))->value('last_synced_at');
+        $erpWarning = config('erp.enabled')
+            ? SyncFreshness::warning($erpLastSync)
+            : 'Integrasi ERP nonaktif (ERP_ENABLED=false): data KPI tidak ditarik otomatis.';
 
         $visibleDeptIds = $user->visibleDepartmentIds();
 
@@ -97,7 +101,7 @@ class DashboardController extends Controller
 
         return view('dashboard', compact(
             'user', 'periods', 'period', 'scope', 'company', 'division', 'department', 'trend', 'pending',
-            'erpLastSync', 'erpError'
+            'erpLastSync', 'erpError', 'erpWarning'
         ));
     }
 

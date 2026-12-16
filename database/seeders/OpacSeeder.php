@@ -9,7 +9,7 @@ use App\Models\OpacFiveSAudit;
 use App\Models\OpacPlan;
 use App\Models\OpacSafetyRecord;
 use App\Models\OpacSuggestion;
-use App\Services\EpindoMasterSyncService;
+use App\Services\OpacSubsystemService;
 use Illuminate\Database\Seeder;
 
 class OpacSeeder extends Seeder
@@ -220,8 +220,12 @@ class OpacSeeder extends Seeder
             ],
         ];
 
-        // Upsert OPAC items cleanly so re-running seeder updates 2026 actuals from project_epindo
+        // Di production aktual tidak ditulis: diisi "Sync master" dari ERP, dan seeder ulang tidak menimpanya.
         foreach ($items as $itemData) {
+            if (app()->isProduction()) {
+                unset($itemData['monthly_actuals']);
+            }
+
             $plan->items()->updateOrCreate(
                 ['sort_order' => $itemData['sort_order']],
                 $itemData
@@ -378,70 +382,73 @@ class OpacSeeder extends Seeder
             'PZIR' => [1750000, 1820000, 1890000, 1850000, 1900000, 1950000, 1910000, 1686882, 1921479, 1890681, 2047442, 1980000],
         ];
 
-        foreach ($lineJamKerja as $line => $jkArr) {
-            $prof = $lineProfiles[$line];
-            for ($mo = 1; $mo <= 12; $mo++) {
-                $fcTotal = $lineForecastDm[$line][$mo - 1];
-                [$incPct, $planInc, $actInc, $incDays, $slowDays] = $lineIncomingReal[$line][$mo - 1];
-                [$cTot, $cOk, $pTot, $pOk, $tTot, $tOk, $aTot, $aOk] = $lineQcpcMonthly[$line][$mo - 1];
+        // Production: master_line_metrics hanya berasal dari sinkron OPAC, tidak dari data contoh ini.
+        if (! app()->isProduction()) {
+            foreach ($lineJamKerja as $line => $jkArr) {
+                $prof = $lineProfiles[$line];
+                for ($mo = 1; $mo <= 12; $mo++) {
+                    $fcTotal = $lineForecastDm[$line][$mo - 1];
+                    [$incPct, $planInc, $actInc, $incDays, $slowDays] = $lineIncomingReal[$line][$mo - 1];
+                    [$cTot, $cOk, $pTot, $pOk, $tTot, $tOk, $aTot, $aOk] = $lineQcpcMonthly[$line][$mo - 1];
 
-                $cPct = $cTot > 0 ? round(($cOk / $cTot) * 100, 1) : 95.0;
-                $pPct = $pTot > 0 ? round(($pOk / $pTot) * 100, 1) : 95.0;
-                $tPct = $tTot > 0 ? round(($tOk / $tTot) * 100, 1) : 95.0;
-                $aPct = $aTot > 0 ? round(($aOk / $aTot) * 100, 1) : 96.0;
-                $qAllTot = $cTot + $pTot + $tTot + $aTot;
-                $qAllOk = $cOk + $pOk + $tOk + $aOk;
-                $qOverall = $qAllTot > 0 ? round(($qAllOk / $qAllTot) * 100, 1) : 95.0;
+                    $cPct = $cTot > 0 ? round(($cOk / $cTot) * 100, 1) : 95.0;
+                    $pPct = $pTot > 0 ? round(($pOk / $pTot) * 100, 1) : 95.0;
+                    $tPct = $tTot > 0 ? round(($tOk / $tTot) * 100, 1) : 95.0;
+                    $aPct = $aTot > 0 ? round(($aOk / $aTot) * 100, 1) : 96.0;
+                    $qAllTot = $cTot + $pTot + $tTot + $aTot;
+                    $qAllOk = $cOk + $pOk + $tOk + $aOk;
+                    $qOverall = $qAllTot > 0 ? round(($qAllOk / $qAllTot) * 100, 1) : 95.0;
 
-                $realDm = round($fcTotal * min(1.05, max(0.38, ($incPct / 100.0) * 0.52)), 1);
+                    $realDm = round($fcTotal * min(1.05, max(0.38, ($incPct / 100.0) * 0.52)), 1);
 
-                MasterLineMetric::updateOrCreate(
-                    ['year' => 2026, 'month' => $mo, 'line' => $line],
-                    [
-                        'jam_kerja_hours' => $jkArr[$mo - 1],
-                        'abnormality_hours' => $lineAbnormal[$line][$mo - 1],
-                        'forecast_dm_total' => $fcTotal,
-                        'running_target_dm' => round($fcTotal / 21.0, 1),
-                        'forecast_dmh' => $prof['fc_dmh'],
-                        'std_jam_kerja_hari' => $prof['std_jk'],
-                        'incoming_achievement_pct' => $incPct,
-                        'incoming_plan_dm' => $planInc,
-                        'incoming_actual_dm' => $actInc,
-                        'incoming_days_count' => $incDays,
-                        'incoming_slow_days' => $slowDays,
-                        'realisasi_dm_total' => $realDm,
-                        'realisasi_dmh' => $prof['real_dmh'],
-                        'take_time_min' => $prof['take_time'],
-                        'dm_per_hanger' => $prof['dm_hgr'],
-                        'capacity_efficiency_pct' => $prof['eff'],
-                        'jig_total_units' => $prof['jig_tot'],
-                        'jig_ready_units' => $prof['jig_rdy'],
-                        'jig_repair_cases' => $prof['jig_rep'],
-                        'parts_mapped_jig' => $prof['parts_jig'],
-                        'mp_actual_avg' => $prof['mp_act'],
-                        'mp_standard' => $prof['mp_std'],
-                        'jam_lembur_hours' => 0,
-                        'qcpc_chem_checks' => $cTot,
-                        'qcpc_chem_ok' => $cOk,
-                        'qcpc_chem_pct' => $cPct,
-                        'qcpc_ph_checks' => $pTot,
-                        'qcpc_ph_ok' => $pOk,
-                        'qcpc_ph_pct' => $pPct,
-                        'qcpc_temp_checks' => $tTot,
-                        'qcpc_temp_ok' => $tOk,
-                        'qcpc_temp_pct' => $tPct,
-                        'qcpc_amp_checks' => $aTot,
-                        'qcpc_amp_ok' => $aOk,
-                        'qcpc_amp_pct' => $aPct,
-                        'qcpc_overall_pct' => $qOverall,
-                        'qcpc_top_violations' => $lineQcpcViolations[$line] ?? [],
-                    ]
-                );
+                    MasterLineMetric::updateOrCreate(
+                        ['year' => 2026, 'month' => $mo, 'line' => $line],
+                        [
+                            'jam_kerja_hours' => $jkArr[$mo - 1],
+                            'abnormality_hours' => $lineAbnormal[$line][$mo - 1],
+                            'forecast_dm_total' => $fcTotal,
+                            'running_target_dm' => round($fcTotal / 21.0, 1),
+                            'forecast_dmh' => $prof['fc_dmh'],
+                            'std_jam_kerja_hari' => $prof['std_jk'],
+                            'incoming_achievement_pct' => $incPct,
+                            'incoming_plan_dm' => $planInc,
+                            'incoming_actual_dm' => $actInc,
+                            'incoming_days_count' => $incDays,
+                            'incoming_slow_days' => $slowDays,
+                            'realisasi_dm_total' => $realDm,
+                            'realisasi_dmh' => $prof['real_dmh'],
+                            'take_time_min' => $prof['take_time'],
+                            'dm_per_hanger' => $prof['dm_hgr'],
+                            'capacity_efficiency_pct' => $prof['eff'],
+                            'jig_total_units' => $prof['jig_tot'],
+                            'jig_ready_units' => $prof['jig_rdy'],
+                            'jig_repair_cases' => $prof['jig_rep'],
+                            'parts_mapped_jig' => $prof['parts_jig'],
+                            'mp_actual_avg' => $prof['mp_act'],
+                            'mp_standard' => $prof['mp_std'],
+                            'jam_lembur_hours' => 0,
+                            'qcpc_chem_checks' => $cTot,
+                            'qcpc_chem_ok' => $cOk,
+                            'qcpc_chem_pct' => $cPct,
+                            'qcpc_ph_checks' => $pTot,
+                            'qcpc_ph_ok' => $pOk,
+                            'qcpc_ph_pct' => $pPct,
+                            'qcpc_temp_checks' => $tTot,
+                            'qcpc_temp_ok' => $tOk,
+                            'qcpc_temp_pct' => $tPct,
+                            'qcpc_amp_checks' => $aTot,
+                            'qcpc_amp_ok' => $aOk,
+                            'qcpc_amp_pct' => $aPct,
+                            'qcpc_overall_pct' => $qOverall,
+                            'qcpc_top_violations' => $lineQcpcViolations[$line] ?? [],
+                        ]
+                    );
+                }
             }
         }
 
-        // Seed initial records for the 4 built-in OPAC Subsystems (only if empty)
-        if ($plan->costDowns()->count() === 0) {
+        // Seed initial records for the 4 built-in OPAC Subsystems (only if empty, never in production)
+        if (! app()->isProduction() && $plan->costDowns()->count() === 0) {
             $costSeeds = [
                 [1, 'ALL', 'Chemical', 'Optimasi dosis additive plating Line PZ6 & PBR', 31.64, 'Sudadi'],
                 [2, 'ALL', 'Chemical', 'Substitusi bahan cleaner & drag-out recovery', 95.55, 'Sudadi'],
@@ -463,7 +470,7 @@ class OpacSeeder extends Seeder
             }
         }
 
-        if ($plan->fiveSAudits()->count() === 0) {
+        if (! app()->isProduction() && $plan->fiveSAudits()->count() === 0) {
             foreach (['PZ6', 'PZIR', 'PN1', 'PBR', 'PHC', 'PEN'] as $ln) {
                 for ($mo = 1; $mo <= 11; $mo++) {
                     $score = $mo >= 9 ? 4.2 : 4.0;
@@ -477,7 +484,7 @@ class OpacSeeder extends Seeder
             }
         }
 
-        if ($plan->safetyRecords()->count() === 0) {
+        if (! app()->isProduction() && $plan->safetyRecords()->count() === 0) {
             foreach (['PZ6', 'PZIR', 'PN1', 'PBR', 'PHC', 'PEN'] as $ln) {
                 for ($mo = 1; $mo <= 11; $mo++) {
                     OpacSafetyRecord::create([
@@ -490,7 +497,7 @@ class OpacSeeder extends Seeder
             }
         }
 
-        if ($plan->suggestions()->count() === 0) {
+        if (! app()->isProduction() && $plan->suggestions()->count() === 0) {
             $ssCounts = [1 => 62, 2 => 92, 3 => 120, 4 => 146, 5 => 152, 6 => 158, 7 => 176, 8 => 170, 9 => 181, 10 => 187, 11 => 178];
             foreach ($ssCounts as $mo => $cnt) {
                 OpacSuggestion::create([
@@ -502,9 +509,9 @@ class OpacSeeder extends Seeder
             }
         }
 
-        app(EpindoMasterSyncService::class)->recalculateLocalSubsystems($plan->fresh('items'));
+        app(OpacSubsystemService::class)->recalculate($plan->fresh('items'));
 
-        if (MasterSyncLog::count() === 0) {
+        if (! app()->isProduction() && MasterSyncLog::count() === 0) {
             MasterSyncLog::create([
                 'source' => '192.168.1.121/project_epindo',
                 'year' => 2026,

@@ -1911,7 +1911,7 @@
                                         <td colspan="13" class="py-6 text-center text-slate-400">
                                             <i data-lucide="search" class="w-5 h-5 mx-auto mb-1 opacity-40"></i>
                                             <div>Belum ada data inspeksi hanger/lot untuk Line {{ $prof['display'] }} bulan ini.</div>
-                                            <div class="text-[10px] text-slate-400 mt-1">Data akan muncul setelah input loading item atau gunakan data dummy untuk demo.</div>
+                                            <div class="text-[10px] text-slate-400 mt-1">Data akan muncul setelah input loading item tersimpan.</div>
                                         </td>
                                     </tr>
                                 @endforelse
@@ -1951,7 +1951,7 @@
                         <div class="space-y-3" id="mat-monitor">
                             <div class="flex flex-wrap items-center justify-between gap-2">
                                 <h3 class="text-xs font-extrabold text-[#4e73df]">Monitoring Material per Part — Line {{ $prof['display'] }}</h3>
-                                <span class="text-[10px] text-slate-500">Per {{ \Carbon\Carbon::parse($mat['as_of'])->format('d/m/Y') }} · hari kerja {{ $mat['elapsed_workdays'] }}/{{ $mat['workdays'] }} · satuan pcs · <span class="px-1.5 py-0.5 rounded {{ $mat['data_source'] === 'epindo_master_live' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800' }} font-bold">{{ $mat['data_source'] === 'epindo_master_live' ? 'live ERP' : 'data contoh' }}</span></span>
+                                <span class="text-[10px] text-slate-500">Per {{ \Carbon\Carbon::parse($mat['as_of'])->format('d/m/Y') }} · hari kerja {{ $mat['elapsed_workdays'] }}/{{ $mat['workdays'] }} · satuan pcs</span>
                             </div>
 
                             <form method="GET" action="{{ url()->current() }}" class="grid grid-cols-2 md:grid-cols-6 gap-2 items-end">
@@ -2027,7 +2027,7 @@
                                                 <td class="py-1.5 px-2 text-center"><button type="button" class="mat-trace px-2 py-0.5 rounded bg-blue-50 text-[#4e73df] font-bold border border-blue-200" data-part="{{ $r['id'] }}">Lacak</button></td>
                                             </tr>
                                         @empty
-                                            <tr><td colspan="13" class="py-6 text-center text-slate-400">Tidak ada part yang cocok dengan filter.</td></tr>
+                                            <tr><td colspan="13" class="py-6 text-center text-slate-400">{{ count($mat['customers']) ? 'Tidak ada part yang cocok dengan filter.' : 'Data tidak tersedia.' }}</td></tr>
                                         @endforelse
                                     </tbody>
                                     @if(count($mat['rows']))

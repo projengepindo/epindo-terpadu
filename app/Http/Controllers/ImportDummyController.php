@@ -6,8 +6,8 @@ use App\Models\KpiActual;
 use App\Models\SalesTargetMonthly;
 use App\Services\AuditLogger;
 use App\Services\DummyDataCleanerService;
+use App\Support\MasterReplica;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Manajemen Data Dummy & Import Data Sesungguhnya.
@@ -24,6 +24,8 @@ class ImportDummyController extends Controller
 
     public function index()
     {
+        $this->abortInProduction();
+
         $counts = $this->dummyCleaner->count();
         $stats = [
             'parts' => $counts['parts'],
@@ -45,6 +47,8 @@ class ImportDummyController extends Controller
 
     public function deleteDummy(Request $request)
     {
+        $this->abortInProduction();
+
         $deleted = $this->dummyCleaner->purge('Hapus manual oleh admin');
 
         AuditLogger::log('delete', null, 'Menghapus seluruh data dummy proses & KPI');
@@ -54,11 +58,13 @@ class ImportDummyController extends Controller
 
     public function importReal(Request $request)
     {
+        $this->abortInProduction();
+
         $erpConnected = $this->checkErpConnection();
 
         if (! $erpConnected) {
             return back()->withErrors([
-                'import' => 'Database ERP belum terkoneksi. Aktifkan EPINDO_MASTER_ENABLED dan isi kredensial MySQL di .env sebelum impor data sesungguhnya.',
+                'import' => 'Impor data sesungguhnya belum dapat dijalankan.',
             ]);
         }
 

@@ -17,17 +17,6 @@
                     Alur ERP: <b>1. Budget (sebelum bulan berjalan &amp; TTD 3 jenjang)</b> → <b>2. PP (Tgl Pakai)</b> → <b>3–4. Split/Merge PO</b> → <b>5. Gudang Terima</b> → <b>6. User Cek</b> → <b>7. Stok &amp; Pemakaian</b>.
                 </p>
             </div>
-            @if($erpMasterEnabled)
-                <form method="POST" action="{{ route('procurement.sync-erp') }}">
-                    @csrf
-                    <input type="hidden" name="erp_year" value="{{ $erpYear }}">
-                    <input type="hidden" name="erp_month" value="{{ $erpMonth }}">
-                    <button type="submit" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-[#d1d3e2] flex items-center gap-1.5">
-                        <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-[#4e73df]"></i>
-                        Sinkron Data ERP Existing ({{ $erpMonth }}/{{ $erpYear }})
-                    </button>
-                </form>
-            @endif
         </div>
 
         {{-- Navigation Tabs --}}
@@ -631,7 +620,7 @@
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             <div class="lg:col-span-8 bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden">
                 <div class="px-4 py-3 border-b border-[#e3e6f0] flex flex-wrap items-center justify-between gap-2">
-                    <h2 class="text-sm font-extrabold text-slate-800">Referensi Budget ERP Existing (`epindo_master`) — {{ $erpMonth }}/{{ $erpYear }}</h2>
+                    <h2 class="text-sm font-extrabold text-slate-800">Referensi Budget ERP Existing — {{ $erpMonth }}/{{ $erpYear }}</h2>
                     <form method="GET" action="{{ route('procurement.index') }}" class="flex gap-1.5 text-xs">
                         <input type="hidden" name="tab" value="erp-ref">
                         <select name="erp_month" class="px-2 py-1 border border-[#d1d3e2] rounded">

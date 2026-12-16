@@ -17,17 +17,6 @@
                     Monitoring biaya utilitas: Air, Listrik, Solar, dan CNG per line produksi.
                 </p>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
-                @if($erpEnabled)
-                    <form method="POST" action="{{ route('incoming.sync-erp') }}">
-                        @csrf
-                        <button type="submit" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-[#d1d3e2] flex items-center gap-1.5">
-                            <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-[#4e73df]"></i>
-                            Sinkron Data ERP
-                        </button>
-                    </form>
-                @endif
-            </div>
         </div>
 
         {{-- Filter Bulan, Tahun, Line --}}
@@ -498,7 +487,7 @@
 </div>
 @endsection
 @push('scripts')
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="{{ asset('vendor/chartjs/chart-4.4.4.umd.min.js') }}"></script>
 <script>
     (function () {
         const canvas = document.getElementById('airDailyChart');

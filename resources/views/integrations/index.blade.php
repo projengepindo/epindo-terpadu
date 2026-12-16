@@ -33,13 +33,6 @@
         @endif
     @endif
 
-    @if ($erpDriver === 'api' && ! $erpApiConfigured)
-        <div class="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            <p class="font-semibold">API key ERP belum dikonfigurasi</p>
-            <p class="mt-1 text-xs">Isi <span class="font-mono">ERP_API_KEY</span> di <span class="font-mono">.env</span> dengan kunci dari aplikasi ERP EPINDO, lalu jalankan <span class="font-mono">php artisan config:clear</span>.</p>
-        </div>
-    @endif
-
     <div class="mb-5 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200"
          x-data="{ showMapping: false }">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
@@ -77,6 +70,7 @@
             </div>
         </div>
 
+        @unless (app()->isProduction())
         <form method="POST" action="{{ route('integrations.erp.sync') }}" class="flex flex-wrap items-end gap-3 px-5 py-4">
             @csrf
             <div>
@@ -103,10 +97,15 @@
                 Sinkron sekarang
             </button>
             <p class="pb-2 text-[11px] text-slate-400">
-                Jadwal otomatis tiap 15 menit bila <span class="font-mono">ERP_ENABLED=true</span> dan <span class="font-mono">ERP_DRIVER=api</span>.
+                Tombol ini hanya tersedia di luar production. Di production sinkron berjalan otomatis lewat jadwal.
                 Perubahan data lokal (simpan/ubah/hapus) langsung dikirim ke semua klien melalui WebSocket.
             </p>
         </form>
+        @else
+        <p class="px-5 py-4 text-xs text-slate-500">
+            Sinkron berjalan otomatis tiap jam lewat jadwal (<span class="font-mono">opac:sync-master</span>, <span class="font-mono">erp:sync</span>, <span class="font-mono">kpi:sync-system</span>), bila <span class="font-mono">ERP_ENABLED=true</span>.
+        </p>
+        @endunless
 
         <div id="erp-sync-badge" class="mx-5 mb-4 hidden" role="status" aria-live="polite">
             <span id="erp-sync-msg"></span>
@@ -171,13 +170,13 @@
         </div>
     </div>
 
-    {{-- KAMUS DATA ERP: pemetaan line & tabel eksisting project_epindo --}}
+    {{-- KAMUS DATA ERP: pemetaan line & tabel eksisting ERP --}}
     <div class="mb-5 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
             <div>
                 <p class="text-sm font-semibold text-slate-800">
                     Kamus Data ERP
-                    <span class="font-mono text-xs font-normal text-slate-400">{{ config('database.connections.epindo_master.database', 'project_epindo') }}</span>
+                    <span class="font-mono text-xs font-normal text-slate-400">{{ config('database.connections.'.config('erp.connection').'.database') }}</span>
                 </p>
                 <p class="mt-1 text-xs text-slate-500">
                     Pemetaan line aplikasi ke tabel eksisting ERP. Kode <span class="font-mono">PHC1</span> selalu dinormalisasi menjadi <span class="font-mono">PHC</span>.
@@ -223,7 +222,7 @@
 
         <div class="grid gap-5 border-t border-slate-200 px-5 py-4 sm:grid-cols-2">
             <div>
-                <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Master Data ERP</p>
+                <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Data ERP</p>
                 <ul class="mt-2 space-y-1 text-xs text-slate-600">
                     @foreach ($erpMasterTables as $key => $meta)
                         <li>
