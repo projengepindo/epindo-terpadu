@@ -27,6 +27,12 @@
     .analysis-report .line-title td { background: #dcdcdc; font-weight: bold; text-transform: uppercase; }
     .analysis-report .sign td { height: 46px; vertical-align: bottom; text-align: center; font-size: 9px; }
     .analysis-report .form-footer { font-size: 8px; margin-top: 4px; text-align: right; }
+    .analysis-report .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 auto; }
+    .analysis-report .status-pass { background: #1cc88a; }
+    .analysis-report .status-fail { background: #e74a3b; }
+    .analysis-report .status-warning { background: #f6c23e; }
+    .analysis-report .status-pending { background: #4e73df; }
+    .analysis-report .status-skipped { background: #858796; }
     @media print { .no-print, .sidebar, header, nav, .btn-epindo-green { display: none !important; } }
 </style>
 
@@ -51,7 +57,7 @@
     @forelse($schedules as $schedule)
         <table style="margin-bottom:10px;">
             <tr class="line-title">
-                <td colspan="7">
+                <td colspan="8">
                     {{ $schedule->line_code }} — {{ $schedule->process_group }} — {{ $schedule->process_name }}
                 </td>
             </tr>
@@ -61,6 +67,7 @@
                 <th style="width:120px;">Standar</th>
                 <th style="width:80px;">Hasil</th>
                 <th style="width:55px;">Verdict</th>
+                <th style="width:50px;">Status</th>
                 <th style="width:90px;">Waktu</th>
                 <th style="width:110px;">Keterangan</th>
             </tr>
@@ -73,6 +80,31 @@
                     $standardMax = $parameter['max'] ?? $schedule->max_value;
                     $standardUnit = $parameter['unit'] ?? $schedule->unit;
                     $checkPointLabel = $item->parameter ?: $schedule->check_point;
+                    
+                    // Status dot class
+                    $statusClass = 'status-skipped';
+                    $statusTitle = 'Belum dilaksanakan';
+                    if ($item->status === 'done') {
+                        if ($item->verdict === 'pass') {
+                            $statusClass = 'status-pass';
+                            $statusTitle = 'PASS - Dalam standar';
+                        } elseif ($item->verdict === 'fail') {
+                            $statusClass = 'status-fail';
+                            $statusTitle = 'FAIL - Di luar standar';
+                        } elseif ($item->verdict === 'warning') {
+                            $statusClass = 'status-warning';
+                            $statusTitle = 'WARNING - Mendekati batas';
+                        } else {
+                            $statusClass = 'status-pass';
+                            $statusTitle = 'Selesai';
+                        }
+                    } elseif ($item->status === 'pending') {
+                        $statusClass = 'status-pending';
+                        $statusTitle = 'Pending';
+                    } elseif ($item->status === 'skipped') {
+                        $statusClass = 'status-skipped';
+                        $statusTitle = 'Dilewati';
+                    }
                 @endphp
                 <tr>
                     <td class="center">{{ $index + 1 }}</td>
@@ -85,6 +117,9 @@
                     </td>
                     <td class="center">{{ $item->actual_value !== null ? rtrim(rtrim(number_format((float) $item->actual_value, 4, ',', ''), '0'), ',') : '' }}</td>
                     <td class="center">{{ $item->verdict ? strtoupper($item->verdict) : '' }}</td>
+                    <td class="center">
+                        <span class="status-dot {{ $statusClass }}" title="{{ $statusTitle }}"></span>
+                    </td>
                     <td class="center">{{ $item->executed_at?->format('H:i') ?? '' }}</td>
                     <td>{{ $item->notes ?? '' }}</td>
                 </tr>
