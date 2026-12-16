@@ -82,6 +82,44 @@
         </div>
     </div>
 
+    @php $standardParameters = collect($schedule->standard_parameters ?? []); @endphp
+    <div class="bg-white rounded-xl border border-[#e3e6f0] overflow-hidden">
+        <div class="border-b border-[#eef0f6] px-4 py-2.5 flex items-center justify-between">
+            <span class="text-xs font-bold uppercase text-slate-500">Standar Parameter (Checksheet ERP)</span>
+            <span class="text-[10px] font-mono text-slate-400">{{ $standardParameters->count() }} parameter</span>
+        </div>
+        @if($standardParameters->isEmpty())
+            <div class="px-4 py-3 text-[11px] text-slate-500">
+                Belum ada standar tersinkron. Jalankan "Sinkron Standar ERP" dari admin QA.
+            </div>
+        @else
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-[11px]">
+                    <thead>
+                        <tr class="text-slate-500 font-bold bg-white border-b border-[#eef0f6]">
+                            <th class="py-1.5 px-3">Parameter</th>
+                            <th class="py-1.5 px-3 text-right">Min</th>
+                            <th class="py-1.5 px-3 text-right">Max</th>
+                            <th class="py-1.5 px-3">Satuan</th>
+                            <th class="py-1.5 px-3 text-right">ERP</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-[#eef0f6]">
+                        @foreach($standardParameters as $parameter)
+                            <tr class="hover:bg-blue-25">
+                                <td class="py-1.5 px-3 font-semibold text-slate-700">{{ $parameter['chemical'] ?? '-' }}</td>
+                                <td class="py-1.5 px-3 text-right font-mono text-slate-600">{{ $parameter['min'] ?? '-' }}</td>
+                                <td class="py-1.5 px-3 text-right font-mono text-slate-600">{{ $parameter['max'] ?? '-' }}</td>
+                                <td class="py-1.5 px-3 text-slate-600">{{ $parameter['unit'] ?? '-' }}</td>
+                                <td class="py-1.5 px-3 text-right font-mono text-slate-400">#{{ $parameter['analisa_id'] ?? '-' }}</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endif
+    </div>
+
     <div class="bg-white rounded-xl border border-[#e3e6f0] p-4">
         <h3 class="text-xs font-extrabold uppercase text-slate-500 mb-3">Pola Hari</h3>
         <div class="flex flex-wrap gap-2">
@@ -118,6 +156,7 @@
                         <tr class="text-slate-500 font-bold bg-white border-b border-[#eef0f6]">
                             <th class="py-1.5 px-3">Tanggal</th>
                             <th class="py-1.5 px-3">Sesi</th>
+                            <th class="py-1.5 px-3">Parameter</th>
                             <th class="py-1.5 px-3 text-right">Hasil</th>
                             <th class="py-1.5 px-3 text-center">Verdict</th>
                             <th class="py-1.5 px-3 text-center">Status</th>
@@ -130,6 +169,7 @@
                             <tr class="hover:bg-blue-25">
                                 <td class="py-1.5 px-3 font-mono whitespace-nowrap">{{ $item->test_date->format('d-m-Y') }}</td>
                                 <td class="py-1.5 px-3">{{ $item->shift ?? '-' }}</td>
+                                <td class="py-1.5 px-3 text-slate-700">{{ $item->parameter ?? $schedule->check_point }}</td>
                                 <td class="py-1.5 px-3 text-right font-mono font-bold text-slate-800">
                                     {{ $item->actual_value !== null ? rtrim(rtrim(number_format((float) $item->actual_value, 4, ',', ''), '0'), ',') : '—' }}
                                 </td>

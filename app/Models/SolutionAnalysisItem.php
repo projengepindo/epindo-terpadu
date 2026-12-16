@@ -10,6 +10,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'solution_analysis_schedule_id',
     'test_date',
     'shift',
+    'parameter',
+    'erp_analisa_id',
     'status',
     'actual_value',
     'verdict',

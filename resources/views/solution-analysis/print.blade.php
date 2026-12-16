@@ -65,14 +65,23 @@
                 <th style="width:110px;">Keterangan</th>
             </tr>
             @foreach($schedule->items as $index => $item)
+                @php
+                    $parameters = collect($schedule->standard_parameters ?? []);
+                    $parameter = $parameters->firstWhere('analisa_id', (int) $item->erp_analisa_id)
+                        ?? $parameters->first();
+                    $standardMin = $parameter['min'] ?? $schedule->min_value;
+                    $standardMax = $parameter['max'] ?? $schedule->max_value;
+                    $standardUnit = $parameter['unit'] ?? $schedule->unit;
+                    $checkPointLabel = $item->parameter ?: $schedule->check_point;
+                @endphp
                 <tr>
                     <td class="center">{{ $index + 1 }}</td>
                     <td class="param">
-                        {{ $schedule->check_point }}
+                        {{ $checkPointLabel }}
                         @if($schedule->items->count() > 1)<span style="font-size:8px;"> ({{ $item->shift }})</span>@endif
                     </td>
                     <td class="center">
-                        {{ $schedule->min_value ?? '-' }} – {{ $schedule->max_value ?? '-' }} {{ $schedule->unit }}
+                        {{ $standardMin ?? '-' }} – {{ $standardMax ?? '-' }} {{ $standardUnit }}
                     </td>
                     <td class="center">{{ $item->actual_value !== null ? rtrim(rtrim(number_format((float) $item->actual_value, 4, ',', ''), '0'), ',') : '' }}</td>
                     <td class="center">{{ $item->verdict ? strtoupper($item->verdict) : '' }}</td>

@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'max_value',
     'unit',
     'notes',
+    'standard_parameters',
     'is_active',
     'sort_order',
     'created_by',
@@ -32,6 +33,7 @@ class SolutionAnalysisSchedule extends Model
     {
         return [
             'schedule_days' => 'array',
+            'standard_parameters' => 'array',
             'min_value' => 'float',
             'max_value' => 'float',
             'is_active' => 'boolean',

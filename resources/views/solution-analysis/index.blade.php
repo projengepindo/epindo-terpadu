@@ -194,9 +194,16 @@
                             @foreach($lineItems as $item)
                                 @php
                                     $schedule = $item->schedule;
-                                    $standard = ($schedule?->min_value !== null || $schedule?->max_value !== null)
-                                        ? trim(($schedule->min_value ?? '-').' s.d. '.($schedule->max_value ?? '-').' '.($schedule->unit ?? ''))
+                                    $parameters = collect($schedule?->standard_parameters ?? []);
+                                    $parameter = $parameters->firstWhere('analisa_id', (int) $item->erp_analisa_id)
+                                        ?? $parameters->first();
+                                    $standardMin = $parameter['min'] ?? $schedule?->min_value;
+                                    $standardMax = $parameter['max'] ?? $schedule?->max_value;
+                                    $standardUnit = $parameter['unit'] ?? $schedule?->unit;
+                                    $standard = ($standardMin !== null || $standardMax !== null)
+                                        ? trim(($standardMin ?? '-').' s.d. '.($standardMax ?? '-').' '.($standardUnit ?? ''))
                                         : '-';
+                                    $checkPointLabel = $item->parameter ?: ($schedule?->check_point ?? '-');
                                 @endphp
                                 <tr class="hover:bg-blue-25">
                                     <td class="py-1.5 px-3">
@@ -207,8 +214,11 @@
                                     </td>
                                     <td class="py-1.5 px-3 font-mono text-slate-700">
                                         <a href="{{ route('solution-analysis.show', $schedule) }}" class="hover:text-[#4e73df] hover:underline">
-                                            {{ $schedule?->check_point ?? '-' }}
+                                            {{ $checkPointLabel }}
                                         </a>
+                                        @if($item->parameter && $item->parameter !== $schedule?->check_point)
+                                            <div class="text-[10px] text-slate-400">{{ $schedule?->check_point }}</div>
+                                        @endif
                                     </td>
                                     <td class="py-1.5 px-3 text-slate-600">{{ $schedule?->frequency_label ?? $schedule?->frequency_code ?? '-' }}</td>
                                     <td class="py-1.5 px-3 text-right font-mono text-slate-600">{{ $standard }}</td>

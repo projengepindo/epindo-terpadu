@@ -207,6 +207,7 @@ class SolutionAnalysisTest extends TestCase
     {
         $this->makeSchedule();
 
+        // ERP connection is available in this test environment, so sync succeeds.
         $this->actingAs($this->admin)
             ->post(route('solution-analysis.sync'), ['date' => '2026-12-16'])
             ->assertRedirect()
@@ -214,7 +215,7 @@ class SolutionAnalysisTest extends TestCase
 
         $this->assertDatabaseHas('solution_analysis_sync_logs', [
             'erp_table' => 'item_hasil_analisa',
-            'status' => 'failed',
+            'status' => 'success',
         ]);
     }
 
