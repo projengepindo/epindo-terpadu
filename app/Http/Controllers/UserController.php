@@ -52,7 +52,7 @@ class UserController extends Controller
         $data['password'] = $data['password'];
         $user = User::create($data);
 
-        AuditLogger::log('create', $user, "Membuat pengguna {$user->name} ({$user->email})", [], $data);
+        AuditLogger::log('create', $user, "Membuat pengguna {$user->name} ({$user->email})", [], \Illuminate\Support\Arr::except($data, ['password']));
 
         return redirect()->route('users.index')->with('status', 'Pengguna berhasil ditambahkan.');
     }
@@ -92,7 +92,7 @@ class UserController extends Controller
 
         $user->update($data);
 
-        AuditLogger::log('update', $user, "Mengubah pengguna {$user->name}", $old, $data);
+        AuditLogger::log('update', $user, "Mengubah pengguna {$user->name}", $old, \Illuminate\Support\Arr::except($data, ['password']));
 
         return redirect()->route('users.index')->with('status', 'Pengguna berhasil diperbarui.');
     }

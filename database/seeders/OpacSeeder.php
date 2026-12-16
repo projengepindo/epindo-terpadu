@@ -518,7 +518,10 @@ class OpacSeeder extends Seeder
             }
         }
 
-        app(OpacSubsystemService::class)->recalculate($plan->fresh('items'));
+        // Di production aktual subsistem berasal dari sinkron ERP, bukan dari rekap snapshot seeder.
+        if (! app()->isProduction()) {
+            app(OpacSubsystemService::class)->recalculate($plan->fresh('items'));
+        }
 
         if (! app()->isProduction() && MasterSyncLog::count() === 0) {
             MasterSyncLog::create([

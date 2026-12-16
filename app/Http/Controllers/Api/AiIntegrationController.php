@@ -331,34 +331,55 @@ class AiIntegrationController extends Controller
 
     public function kpiTargetStore(Request $request): JsonResponse
     {
+        $user = $request->user();
+        if ($user) {
+            abort_unless(
+                $user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove(),
+                403,
+                'Anda tidak memiliki izin mengubah target KPI.'
+            );
+        }
+
         $validated = $request->validate([
             'year' => ['required', 'integer', 'min:2024', 'max:2035'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.kpi_code' => ['required', 'string'],
-            'items.*.unit' => ['nullable', 'string', 'max:40'],
+            'items.*.department_code' => ['nullable', 'string'],
+            'items.*.unit' => ['nullable', 'string', 'max:30'],
             'items.*.monthly_targets' => ['required', 'array'],
         ]);
 
         $year = (int) $validated['year'];
+        $visibleDeptIds = $user?->visibleDepartmentIds();
         $updated = 0;
 
-        DB::transaction(function () use ($validated, $year, &$updated) {
+        DB::transaction(function () use ($validated, $year, $visibleDeptIds, &$updated) {
             $periods = [];
             for ($m = 1; $m <= 12; $m++) {
                 $periods[$m] = KpiPeriod::forDate($year, $m);
             }
 
             foreach ($validated['items'] as $item) {
-                $kpi = Kpi::where('code', $item['kpi_code'])->first();
+                $kpiQuery = Kpi::where('code', $item['kpi_code']);
+                if (! empty($item['department_code'])) {
+                    $kpiQuery->whereHas('department', fn ($q) => $q->where('code', $item['department_code']));
+                }
+                $kpi = $kpiQuery->first();
                 if (! $kpi) {
                     continue;
                 }
+                if ($visibleDeptIds !== null && ! in_array($kpi->department_id, $visibleDeptIds, true)) {
+                    abort(403, 'Anda tidak berhak mengubah target KPI departemen lain.');
+                }
                 if (! empty($item['unit'])) {
-                    $kpi->update(['unit' => $item['unit']]);
+                    $kpi->update(['unit' => mb_substr((string) $item['unit'], 0, 30)]);
                 }
                 foreach ($item['monthly_targets'] as $m => $val) {
                     $month = (int) $m;
                     if ($month < 1 || $month > 12 || $val === null || $val === '') {
+                        continue;
+                    }
+                    if ($periods[$month]->status === \App\Enums\PeriodStatus::Locked) {
                         continue;
                     }
                     KpiTarget::updateOrCreate(

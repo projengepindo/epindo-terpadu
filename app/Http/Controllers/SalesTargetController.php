@@ -56,9 +56,10 @@ class SalesTargetController extends Controller
         $kpiTargets = [];
         $mktKpi = $department->kpis()->where('code', 'MKT-01')->first();
         if ($mktKpi) {
-            $periods = KpiPeriod::where('year', $year)->orderBy('month')->get()->keyBy('month');
-            foreach ($mktKpi->targets as $target) {
-                $period = $target->period;
+            $periods = KpiPeriod::where('year', $year)->orderBy('month')->get()->keyBy('id');
+            $targets = $mktKpi->targets()->whereIn('kpi_period_id', $periods->keys())->get();
+            foreach ($targets as $target) {
+                $period = $periods->get($target->kpi_period_id);
                 $month = $period?->month;
                 if ($month === null) {
                     continue;
@@ -182,16 +183,24 @@ class SalesTargetController extends Controller
                 );
             }
 
-            // Salin target bulanan ke KPI MKT-01 pada setiap periode bulan ini.
+            // Salin target bulanan ke KPI MKT-01 untuk setiap periode yang tidak terkunci.
+            // KPI bersatuan persen memakai target capaian (default 100%), bukan nominal rupiah.
             $mktKpi = $department->kpis()->where('code', 'MKT-01')->first();
 
             if ($mktKpi) {
+                $kpiTargetValue = trim((string) $mktKpi->unit) === '%'
+                    ? (float) ($mktKpi->default_target ?? 100)
+                    : $monthly;
+
                 foreach (range(1, 12) as $month) {
                     $period = KpiPeriod::forDate($data['year'], $month);
+                    if ($period->status === \App\Enums\PeriodStatus::Locked) {
+                        continue;
+                    }
 
                     KpiTarget::updateOrCreate(
                         ['kpi_id' => $mktKpi->id, 'kpi_period_id' => $period->id],
-                        ['target_value' => $monthly],
+                        ['target_value' => $kpiTargetValue],
                     );
                 }
             }

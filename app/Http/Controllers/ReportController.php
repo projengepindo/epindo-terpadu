@@ -191,6 +191,7 @@ class ReportController extends Controller
 
         $departments = Department::with('division')
             ->whereIn('division_id', $divisions->pluck('id'))
+            ->when($visibleIds !== null, fn ($q) => $q->whereIn('id', $visibleIds))
             ->when($division, fn ($q) => $q->where('division_id', $division->id))
             ->ordered()
             ->get();

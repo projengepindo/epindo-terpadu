@@ -68,6 +68,18 @@ class DigitalSignatureController extends Controller
         ]);
 
         $user = $request->user();
+        abort_unless($user && $user->is_active && $user->role !== Role::Viewer, 403, 'Anda tidak memiliki izin menandatangani dokumen.');
+
+        $slotKey = strtolower(trim($validated['slot_key']));
+        if (in_array($slotKey, ['diketahui', 'disetujui'], true)) {
+            $canSignExecutive = in_array($user->role, [Role::SuperAdmin, Role::Management, Role::DivisionHead], true)
+                || $user->levelValue() >= 3;
+            abort_unless($canSignExecutive, 403, 'Hanya Manajemen / Kepala Divisi / Admin yang berhak menandatangani kolom '.$validated['slot_label'].'.');
+        } elseif ($slotKey === 'diperiksa') {
+            $canSignReviewer = ($user->role?->canApprove() ?? false) || $user->levelValue() >= 2;
+            abort_unless($canSignReviewer, 403, 'Hanya Supervisor / Kepala Departemen / Manajemen yang berhak menandatangani kolom '.$validated['slot_label'].'.');
+        }
+
         $img = $validated['signature_image'] ?? null;
         if ($img && ! str_starts_with($img, 'data:image/png;base64,')) {
             $img = null;

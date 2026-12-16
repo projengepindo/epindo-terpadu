@@ -15,47 +15,61 @@ class OpacSubsystemService
      */
     public function recalculate(OpacPlan $plan): void
     {
-        $plan->loadMissing(['items', 'costDowns', 'fiveSAudits', 'safetyRecords', 'suggestions']);
+        $plan->load(['items', 'costDowns', 'fiveSAudits', 'safetyRecords', 'suggestions']);
         $headcount = max(1, (int) ($plan->active_headcount ?: 292));
 
         // 3. Cost Down (SUM saving_juta per month)
         $costItem = $plan->items->firstWhere('section_code', 'cost_down');
-        if ($costItem && $plan->costDowns->isNotEmpty()) {
-            $actuals = $costItem->monthly_actuals ?? [];
-            foreach ($plan->costDowns->groupBy('month') as $m => $rows) {
-                $actuals[(string) $m] = round((float) $rows->sum('saving_juta'), 2);
+        if ($costItem) {
+            $grouped = $plan->costDowns->groupBy('month');
+            $actuals = [];
+            for ($m = 1; $m <= 12; $m++) {
+                $rows = $grouped->get($m);
+                $actuals[(string) $m] = ($rows && $rows->isNotEmpty())
+                    ? round((float) $rows->sum('saving_juta'), 2)
+                    : null;
             }
             $costItem->update(['monthly_actuals' => $actuals]);
         }
 
         // 4. 5S (AVG avg_score per month)
         $fiveSItem = $plan->items->firstWhere('section_code', '5s');
-        if ($fiveSItem && $plan->fiveSAudits->isNotEmpty()) {
-            $actuals = $fiveSItem->monthly_actuals ?? [];
-            foreach ($plan->fiveSAudits->groupBy('month') as $m => $rows) {
-                $actuals[(string) $m] = round((float) $rows->avg('avg_score'), 2);
+        if ($fiveSItem) {
+            $grouped = $plan->fiveSAudits->groupBy('month');
+            $actuals = [];
+            for ($m = 1; $m <= 12; $m++) {
+                $rows = $grouped->get($m);
+                $actuals[(string) $m] = ($rows && $rows->isNotEmpty())
+                    ? round((float) $rows->avg('avg_score'), 2)
+                    : null;
             }
             $fiveSItem->update(['monthly_actuals' => $actuals]);
         }
 
         // 5. Safety (%) (AVG safety_score_pct per month)
         $safetyItem = $plan->items->firstWhere('section_code', 'safety');
-        if ($safetyItem && $plan->safetyRecords->isNotEmpty()) {
-            $actuals = $safetyItem->monthly_actuals ?? [];
-            foreach ($plan->safetyRecords->groupBy('month') as $m => $rows) {
-                $actuals[(string) $m] = round((float) $rows->avg('safety_score_pct'), 1);
+        if ($safetyItem) {
+            $grouped = $plan->safetyRecords->groupBy('month');
+            $actuals = [];
+            for ($m = 1; $m <= 12; $m++) {
+                $rows = $grouped->get($m);
+                $actuals[(string) $m] = ($rows && $rows->isNotEmpty())
+                    ? round((float) $rows->avg('safety_score_pct'), 1)
+                    : null;
             }
             $safetyItem->update(['monthly_actuals' => $actuals]);
         }
 
         // 6. Suggestion System (SUM idea_count of Approved/Implemented / active_headcount)
         $ssItem = $plan->items->firstWhere('section_code', 'ss');
-        if ($ssItem && $plan->suggestions->isNotEmpty()) {
-            $actuals = $ssItem->monthly_actuals ?? [];
-            $valid = $plan->suggestions->whereIn('status', ['Approved', 'Implemented']);
-            foreach ($valid->groupBy('month') as $m => $rows) {
-                $ideas = (int) $rows->sum('idea_count');
-                $actuals[(string) $m] = round($ideas / $headcount, 2);
+        if ($ssItem) {
+            $grouped = $plan->suggestions->whereIn('status', ['Approved', 'Implemented'])->groupBy('month');
+            $actuals = [];
+            for ($m = 1; $m <= 12; $m++) {
+                $rows = $grouped->get($m);
+                $actuals[(string) $m] = ($rows && $rows->isNotEmpty())
+                    ? round(((int) $rows->sum('idea_count')) / $headcount, 2)
+                    : null;
             }
             $ssItem->update(['monthly_actuals' => $actuals]);
         }

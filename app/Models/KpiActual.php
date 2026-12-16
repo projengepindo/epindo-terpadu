@@ -66,7 +66,12 @@ class KpiActual extends Model
         $visible = $user->visibleDepartmentIds();
 
         return $query->where('status', ActualStatus::Submitted)
-            ->where('submitted_by', '!=', $user->id)
+            ->when(! $user->isSuperAdmin(), function ($q) use ($user) {
+                $q->where(function ($sub) use ($user) {
+                    $sub->whereNull('submitted_by')
+                        ->orWhere('submitted_by', '!=', $user->id);
+                });
+            })
             ->whereHas('kpi.department', function ($q) use ($visible) {
                 if ($visible !== null) {
                     $q->whereIn('id', $visible);

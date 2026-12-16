@@ -173,23 +173,30 @@ class OpacController extends Controller
         $year = (int) $validated['year'];
         $userId = $request->user()?->id;
         // Prioritas ERP: sumber default 'erp' kecuali user memilih manual.
+        $user = $request->user();
+        $visibleDeptIds = $user->visibleDepartmentIds();
+        $canManageWeights = (bool) ($user->role?->canManageMaster() ?? false);
+        $canAutoApprove = (bool) ($user->role?->canApprove() ?? false);
         $source = ($validated['data_source'] ?? 'erp') === 'manual' ? 'manual' : 'erp';
         $saved = 0;
         $weightsUpdated = 0;
 
-        DB::transaction(function () use ($validated, $year, $userId, $source, &$saved, &$weightsUpdated) {
-            foreach (($validated['weights'] ?? []) as $kpiId => $wVal) {
-                if ($wVal === null || $wVal === '') {
-                    continue;
-                }
-                $kpi = Kpi::find($kpiId);
-                if (! $kpi) {
-                    continue;
-                }
-                $newW = round((float) $wVal, 2);
-                if ((float) $kpi->weight !== $newW) {
-                    $kpi->update(['weight' => $newW]);
-                    $weightsUpdated++;
+        DB::transaction(function () use ($validated, $year, $user, $userId, $visibleDeptIds, $canManageWeights, $canAutoApprove, $source, &$saved, &$weightsUpdated) {
+            if ($canManageWeights) {
+                $weightKpis = Kpi::whereIn('id', array_keys($validated['weights'] ?? []))->get()->keyBy('id');
+                foreach (($validated['weights'] ?? []) as $kpiId => $wVal) {
+                    if ($wVal === null || $wVal === '') {
+                        continue;
+                    }
+                    $kpi = $weightKpis->get((int) $kpiId);
+                    if (! $kpi) {
+                        continue;
+                    }
+                    $newW = round((float) $wVal, 2);
+                    if ((float) $kpi->weight !== $newW) {
+                        $kpi->update(['weight' => $newW]);
+                        $weightsUpdated++;
+                    }
                 }
             }
 
@@ -197,6 +204,31 @@ class OpacController extends Controller
             for ($m = 1; $m <= 12; $m++) {
                 $periods[$m] = KpiPeriod::forDate($year, $m);
             }
+
+            $persistCell = function (Kpi $kpi, int $m, float $val, string $src, string $note) use ($periods, $user, $userId, $canAutoApprove, &$saved): void {
+                $period = $periods[$m];
+                if (! $period->allowsInput()) {
+                    return;
+                }
+                $existing = KpiActual::where('kpi_id', $kpi->id)->where('kpi_period_id', $period->id)->first();
+                if ($existing && $existing->status === \App\Enums\ActualStatus::Approved && ! $user->isSuperAdmin()) {
+                    return;
+                }
+                KpiActual::updateOrCreate(
+                    ['kpi_id' => $kpi->id, 'kpi_period_id' => $period->id],
+                    [
+                        'actual_value' => $val,
+                        'source' => $src,
+                        'status' => $canAutoApprove ? \App\Enums\ActualStatus::Approved : \App\Enums\ActualStatus::Submitted,
+                        'submitted_by' => $userId,
+                        'submitted_at' => now(),
+                        'reviewed_by' => $canAutoApprove ? $userId : null,
+                        'reviewed_at' => $canAutoApprove ? now() : null,
+                        'note' => $note,
+                    ]
+                );
+                $saved++;
+            };
 
             if ($source === 'erp') {
                 // Tarik nilai ERP untuk seluruh KPI dalam scope terpilih;
@@ -210,26 +242,16 @@ class OpacController extends Controller
 
                 foreach ($report['rows'] as $row) {
                     $kpi = $row['kpi'];
+                    if ($visibleDeptIds !== null && ! in_array($kpi->department_id, $visibleDeptIds, true)) {
+                        continue;
+                    }
                     $posted = $validated['actuals'][$kpi->id] ?? [];
 
                     foreach ($row['months'] as $m => $cell) {
                         $erpVal = $cell['erp_actual'] ?? null;
 
                         if ($erpVal !== null) {
-                            KpiActual::updateOrCreate(
-                                ['kpi_id' => $kpi->id, 'kpi_period_id' => $periods[$m]->id],
-                                [
-                                    'actual_value' => (float) $erpVal,
-                                    'source' => 'erp',
-                                    'status' => 'approved',
-                                    'submitted_by' => $userId,
-                                    'submitted_at' => now(),
-                                    'reviewed_by' => $userId,
-                                    'reviewed_at' => now(),
-                                    'note' => 'Sinkron ERP OPAC',
-                                ]
-                            );
-                            $saved++;
+                            $persistCell($kpi, (int) $m, (float) $erpVal, 'erp', 'Sinkron ERP OPAC');
 
                             continue;
                         }
@@ -238,47 +260,25 @@ class OpacController extends Controller
                         if ($raw === null || $raw === '') {
                             continue;
                         }
-                        KpiActual::updateOrCreate(
-                            ['kpi_id' => $kpi->id, 'kpi_period_id' => $periods[$m]->id],
-                            [
-                                'actual_value' => (float) str_replace(',', '.', (string) $raw),
-                                'source' => 'manual',
-                                'status' => 'approved',
-                                'submitted_by' => $userId,
-                                'submitted_at' => now(),
-                                'reviewed_by' => $userId,
-                                'reviewed_at' => now(),
-                                'note' => 'Input kontrol OPAC',
-                            ]
-                        );
-                        $saved++;
+                        $persistCell($kpi, (int) $m, (float) str_replace(',', '.', (string) $raw), 'manual', 'Input kontrol OPAC');
                     }
                 }
             } else {
-                foreach ($validated['actuals'] as $kpiId => $monthsData) {
-                    $kpi = Kpi::find($kpiId);
+                $manualKpis = Kpi::whereIn('id', array_keys($validated['actuals'] ?? []))->get()->keyBy('id');
+                foreach (($validated['actuals'] ?? []) as $kpiId => $monthsData) {
+                    $kpi = $manualKpis->get((int) $kpiId);
                     if (! $kpi) {
                         continue;
+                    }
+                    if ($visibleDeptIds !== null && ! in_array($kpi->department_id, $visibleDeptIds, true)) {
+                        abort(403, 'Anda tidak berhak mengubah realisasi KPI departemen lain.');
                     }
                     foreach ($monthsData as $month => $val) {
                         $m = (int) $month;
                         if ($m < 1 || $m > 12 || $val === null || $val === '') {
                             continue;
                         }
-                        KpiActual::updateOrCreate(
-                            ['kpi_id' => $kpi->id, 'kpi_period_id' => $periods[$m]->id],
-                            [
-                                'actual_value' => (float) $val,
-                                'source' => 'manual',
-                                'status' => 'approved',
-                                'submitted_by' => $userId,
-                                'submitted_at' => now(),
-                                'reviewed_by' => $userId,
-                                'reviewed_at' => now(),
-                                'note' => 'Input kontrol OPAC',
-                            ]
-                        );
-                        $saved++;
+                        $persistCell($kpi, $m, (float) $val, 'manual', 'Input kontrol OPAC');
                     }
                 }
             }
@@ -340,10 +340,16 @@ class OpacController extends Controller
             }
         }
 
-        $kpisByCode = Kpi::all()->keyBy(fn ($k) => strtoupper($k->code));
+        $user = $request->user();
+        $visibleDeptIds = $user->visibleDepartmentIds();
+        $canAutoApprove = (bool) ($user->role?->canApprove() ?? false);
+        $kpisByCode = Kpi::query()
+            ->when($visibleDeptIds !== null, fn ($q) => $q->whereIn('department_id', $visibleDeptIds))
+            ->get()
+            ->keyBy(fn ($k) => strtoupper($k->code));
         $updated = 0;
 
-        DB::transaction(function () use ($lines, $delim, $monthCols, $kpisByCode, $year, $userId, &$updated) {
+        DB::transaction(function () use ($lines, $delim, $monthCols, $kpisByCode, $year, $user, $userId, $canAutoApprove, &$updated) {
             $periods = [];
             for ($m = 1; $m <= 12; $m++) {
                 $periods[$m] = KpiPeriod::forDate($year, $m);
@@ -351,15 +357,22 @@ class OpacController extends Controller
 
             foreach ($lines as $line) {
                 $cols = str_getcsv($line, $delim);
-                $code = strtoupper(trim((string) ($cols[0] ?? '')));
+                $code = strtoupper(trim((string) preg_replace('/^\xEF\xBB\xBF/', '', (string) ($cols[0] ?? ''))));
                 $kpi = $kpisByCode->get($code);
                 if (! $kpi) {
                     continue;
                 }
 
                 foreach ($monthCols as $colIdx => $m) {
+                    if (! $periods[$m]->allowsInput()) {
+                        continue;
+                    }
                     $raw = trim((string) ($cols[$colIdx] ?? ''));
-                    if ($raw === '') {
+                    if ($raw === '' || ! is_numeric(str_replace(',', '.', $raw))) {
+                        continue;
+                    }
+                    $existing = KpiActual::where('kpi_id', $kpi->id)->where('kpi_period_id', $periods[$m]->id)->first();
+                    if ($existing && $existing->status === \App\Enums\ActualStatus::Approved && ! $user->isSuperAdmin()) {
                         continue;
                     }
                     $num = (float) str_replace(',', '.', $raw);
@@ -368,11 +381,11 @@ class OpacController extends Controller
                         [
                             'actual_value' => $num,
                             'source' => 'upload',
-                            'status' => 'approved',
+                            'status' => $canAutoApprove ? \App\Enums\ActualStatus::Approved : \App\Enums\ActualStatus::Submitted,
                             'submitted_by' => $userId,
                             'submitted_at' => now(),
-                            'reviewed_by' => $userId,
-                            'reviewed_at' => now(),
+                            'reviewed_by' => $canAutoApprove ? $userId : null,
+                            'reviewed_at' => $canAutoApprove ? now() : null,
                             'note' => 'Upload CSV OPAC',
                         ]
                     );
@@ -388,7 +401,12 @@ class OpacController extends Controller
 
     public function updatePlan(Request $request, OpacPlan $opacPlan): RedirectResponse
     {
-        abort_unless($this->canEditOpac($request), 403, 'Hanya Level 2, 3, atau Admin ISO yang dapat mengubah header/policy OPAC.');
+        $user = $request->user();
+        $canEditHeader = $user && (
+            in_array($user->role, [\App\Enums\Role::SuperAdmin, \App\Enums\Role::Management, \App\Enums\Role::DivisionHead], true)
+            || ($user->role !== \App\Enums\Role::Viewer && $user->levelValue() >= 3)
+        );
+        abort_unless($canEditHeader, 403, 'Hanya Manajemen, Kepala Divisi, atau Admin yang dapat mengubah header/policy OPAC.');
 
         $validated = $request->validate([
             'revision' => ['required', 'string', 'max:20'],
@@ -510,7 +528,12 @@ class OpacController extends Controller
     private function canEditOpac(Request $request): bool
     {
         $user = $request->user();
+        if (! $user || ! $user->is_active || $user->role === \App\Enums\Role::Viewer) {
+            return false;
+        }
 
-        return $user && $user->levelValue() >= 2;
+        return ($user->role?->canManageMaster() ?? false)
+            || ($user->role?->canApprove() ?? false)
+            || $user->levelValue() >= 2;
     }
 }

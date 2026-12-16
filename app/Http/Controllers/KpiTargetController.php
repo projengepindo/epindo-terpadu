@@ -156,6 +156,13 @@ class KpiTargetController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
+        $user = $request->user();
+        abort_unless(
+            $user && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove()),
+            403,
+            'Anda tidak memiliki izin mengubah target KPI.'
+        );
+
         $validated = $request->validate([
             'year' => ['required', 'integer', 'min:2024', 'max:2035'],
             'division_id' => ['nullable', 'integer'],
@@ -165,14 +172,30 @@ class KpiTargetController extends Controller
             'targets.*' => ['array'],
             'targets.*.*' => ['nullable', 'numeric'],
             'units' => ['nullable', 'array'],
-            'units.*' => ['nullable', 'string', 'max:40'],
+            'units.*' => ['nullable', 'string', 'max:30'],
             'custom_units' => ['nullable', 'array'],
-            'custom_units.*' => ['nullable', 'string', 'max:40'],
+            'custom_units.*' => ['nullable', 'string', 'max:30'],
         ]);
 
         $year = (int) $validated['year'];
+        $visibleDeptIds = $user->visibleDepartmentIds();
+        $kpiIds = array_keys($validated['targets']);
+        $kpis = Kpi::whereIn('id', $kpiIds)->get()->keyBy('id');
 
-        DB::transaction(function () use ($validated, $year) {
+        if ($visibleDeptIds !== null) {
+            foreach ($kpis as $kpi) {
+                abort_unless(
+                    in_array($kpi->department_id, $visibleDeptIds, true),
+                    403,
+                    'Anda tidak berhak mengubah target KPI departemen lain.'
+                );
+            }
+        }
+
+        $savedCells = 0;
+        $skippedLocked = 0;
+
+        DB::transaction(function () use ($validated, $year, $kpis, $user, &$savedCells, &$skippedLocked) {
             $periods = [];
             for ($m = 1; $m <= 12; $m++) {
                 $periods[$m] = KpiPeriod::forDate($year, $m);
@@ -182,7 +205,7 @@ class KpiTargetController extends Controller
             $customUnits = $validated['custom_units'] ?? [];
 
             foreach ($validated['targets'] as $kpiId => $monthsData) {
-                $kpi = Kpi::find($kpiId);
+                $kpi = $kpis->get((int) $kpiId);
                 if (! $kpi) {
                     continue;
                 }
@@ -190,13 +213,17 @@ class KpiTargetController extends Controller
                 $unitChoice = trim((string) ($units[$kpiId] ?? ''));
                 $customUnit = trim((string) ($customUnits[$kpiId] ?? ''));
                 $finalUnit = $unitChoice === '__custom__' ? $customUnit : $unitChoice;
-                if ($finalUnit !== '' && $finalUnit !== $kpi->unit) {
-                    $kpi->update(['unit' => $finalUnit]);
+                if ($finalUnit !== '' && $finalUnit !== $kpi->unit && ($user->role?->canManageMaster() || $user->canInputFor($kpi->department_id))) {
+                    $kpi->update(['unit' => mb_substr($finalUnit, 0, 30)]);
                 }
 
                 foreach ($monthsData as $month => $value) {
                     $m = (int) $month;
                     if ($m < 1 || $m > 12 || $value === null || $value === '') {
+                        continue;
+                    }
+                    if ($periods[$m]->status === \App\Enums\PeriodStatus::Locked) {
+                        $skippedLocked++;
                         continue;
                     }
 
@@ -209,9 +236,17 @@ class KpiTargetController extends Controller
                             'target_value' => (float) $value,
                         ]
                     );
+                    $savedCells++;
                 }
             }
         });
+
+        \App\Services\AuditLogger::log('update', $user, "Memperbarui {$savedCells} target KPI tahun {$year}");
+
+        $msg = "Target KPI 12 bulan tahun {$year} beserta satuan berhasil disimpan ({$savedCells} sel).";
+        if ($skippedLocked > 0) {
+            $msg .= " {$skippedLocked} sel pada periode terkunci dilewati.";
+        }
 
         return redirect()
             ->route('kpi-target.index', [
@@ -220,7 +255,7 @@ class KpiTargetController extends Controller
                 'department_id' => $validated['department_id'] ?? null,
                 'production_line_id' => $validated['production_line_id'] ?? null,
             ])
-            ->with('success', "Target KPI 12 bulan tahun {$year} beserta satuan berhasil disimpan.");
+            ->with('success', $msg);
     }
 
     public function printOpac(Request $request): View
@@ -528,10 +563,13 @@ class KpiTargetController extends Controller
     public function activitiesStore(Request $request, Kpi $kpi): JsonResponse
     {
         $user = $request->user();
+        $visibleDeptIds = $user?->visibleDepartmentIds();
         abort_unless(
-            $user && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove()),
+            $user
+                && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove())
+                && ($visibleDeptIds === null || in_array($kpi->department_id, $visibleDeptIds, true)),
             403,
-            'Anda tidak memiliki izin menambah detail activity.'
+            'Anda tidak memiliki izin menambah detail activity pada departemen ini.'
         );
 
         $data = $request->validate([
@@ -568,10 +606,14 @@ class KpiTargetController extends Controller
     public function activitiesUpdate(Request $request, KpiActivity $activity): JsonResponse
     {
         $user = $request->user();
+        $visibleDeptIds = $user?->visibleDepartmentIds();
+        $kpiDeptId = $activity->kpi?->department_id;
         abort_unless(
-            $user && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove()),
+            $user
+                && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove())
+                && ($visibleDeptIds === null || ($kpiDeptId !== null && in_array($kpiDeptId, $visibleDeptIds, true))),
             403,
-            'Anda tidak memiliki izin mengubah detail activity.'
+            'Anda tidak memiliki izin mengubah detail activity pada departemen ini.'
         );
 
         $data = $request->validate([
@@ -604,10 +646,14 @@ class KpiTargetController extends Controller
     public function activitiesDestroy(Request $request, KpiActivity $activity): JsonResponse
     {
         $user = $request->user();
+        $visibleDeptIds = $user?->visibleDepartmentIds();
+        $kpiDeptId = $activity->kpi?->department_id;
         abort_unless(
-            $user && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove()),
+            $user
+                && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove())
+                && ($visibleDeptIds === null || ($kpiDeptId !== null && in_array($kpiDeptId, $visibleDeptIds, true))),
             403,
-            'Anda tidak memiliki izin menghapus detail activity.'
+            'Anda tidak memiliki izin menghapus detail activity pada departemen ini.'
         );
 
         $kpiId = $activity->kpi_id;

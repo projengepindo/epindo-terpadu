@@ -34,6 +34,10 @@ class IngestController extends Controller
      */
     public function store(Request $request, IntegrationSource $source)
     {
+        if (! $source->is_active) {
+            return response()->json(['message' => 'Sumber integrasi tidak aktif.'], 403);
+        }
+
         $plain = $request->bearerToken() ?: $request->header('X-Ingest-Token');
 
         if (! $plain || ! $source->token_hash || ! hash_equals($source->token_hash, hash('sha256', $plain))) {
@@ -55,6 +59,12 @@ class IngestController extends Controller
             ['year' => $year, 'month' => $month],
             ['status' => 'open'],
         );
+
+        if (! $period->allowsInput()) {
+            return response()->json([
+                'message' => "Periode {$period->label} sudah ditutup atau terkunci.",
+            ], 422);
+        }
 
         $submit = $request->boolean('submit');
         $processed = 0;

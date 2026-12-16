@@ -192,6 +192,9 @@ class KpiTargetExcelImportService
 
                 foreach ($parsed as $item) {
                     foreach ($item['months'] as $m => $val) {
+                        if ($periods[$m]->status === \App\Enums\PeriodStatus::Locked) {
+                            continue;
+                        }
                         KpiTarget::updateOrCreate(
                             [
                                 'kpi_id' => $item['kpi']->id,

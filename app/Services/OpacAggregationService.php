@@ -472,7 +472,7 @@ class OpacAggregationService
             $this->syncProductionQualityKpis($plan->fresh('items'), $year);
 
             // Sync Data Shift Loading & Inspeksi semua 6 line dari server induk
-            $details['line_shifts_synced'] = $this->syncLineShiftsFromMaster($year);
+            $details['line_shifts_synced'] = $this->aggregateLineShifts($year);
 
             // Hapus seluruh data dummy ERP/KPI setelah sinkronisasi live berhasil
             if (config('epindo.auto_purge_dummy_on_sync', true)) {
@@ -648,8 +648,12 @@ class OpacAggregationService
                     ]
                 );
 
-                // Sinkronkan item loading untuk shift terbaru / bulan berjalan agar cepat & ringan
-                if ((int) date('Y', strtotime((string) $s->tgl_shift)) === $year && (int) date('n', strtotime((string) $s->tgl_shift)) >= 11) {
+                // Sinkronkan item loading untuk bulan target atau 2 bulan terakhir tahun target agar cepat & ringan
+                $shiftTs = strtotime((string) $s->tgl_shift);
+                $shiftYear = $shiftTs ? (int) date('Y', $shiftTs) : 0;
+                $shiftMonth = $shiftTs ? (int) date('n', $shiftTs) : 0;
+                $minItemMonth = $month !== null ? $month : max(1, (int) now()->month - 1);
+                if ($shiftYear === $year && ($month !== null ? $shiftMonth === $month : $shiftMonth >= $minItemMonth)) {
                     $rawItems = $master->table($loadTbl)
                         ->where('id_shift', $s->id_shift)
                         ->whereNull('deleted_at')
@@ -744,7 +748,7 @@ class OpacAggregationService
                 'unit' => 'dm²',
                 'default_target' => 7262,
                 'data_source' => 'erp',
-                'formula' => 'Total NG internal seluruh line (dm²) dari inspeksi ERP',
+                'formula_note' => 'Total NG internal seluruh line (dm²) dari inspeksi ERP',
             ]);
 
             for ($m = 1; $m <= 12; $m++) {
@@ -767,7 +771,7 @@ class OpacAggregationService
                 'unit' => 'ppm',
                 'default_target' => 2000,
                 'data_source' => 'erp',
-                'formula' => 'Akumulasi Customer Claim dari laporan QC ERP (project_epindo)',
+                'formula_note' => 'Akumulasi Customer Claim dari laporan QC ERP (project_epindo)',
             ]);
 
             for ($m = 1; $m <= 12; $m++) {

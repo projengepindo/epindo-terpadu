@@ -9,16 +9,30 @@ use App\Models\KpiActual;
 use App\Models\KpiPeriod;
 use App\Models\User;
 use App\Services\GaDashboardService;
+use App\Services\KpiScoringService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class DivisionDashboardController extends Controller
 {
-    public function division(Request $request, Division $division): View
+    public function division(Request $request, Division $division, KpiScoringService $scoring): View
     {
-        $division->load(['departments' => fn ($q) => $q->where('is_active', true)->withCount('kpis')->orderBy('sort_order')]);
+        $user = $request->user();
+        $visibleDeptIds = $user->visibleDepartmentIds();
+        if ($visibleDeptIds !== null) {
+            $allowedInDivision = $division->departments()->whereIn('id', $visibleDeptIds)->exists();
+            abort_unless($allowedInDivision, 403, 'Anda tidak memiliki akses ke dashboard divisi ini.');
+        }
+
+        $division->load([
+            'departments' => fn ($q) => $q->where('is_active', true)
+                ->when($visibleDeptIds !== null, fn ($sub) => $sub->whereIn('id', $visibleDeptIds))
+                ->withCount('kpis')
+                ->orderBy('sort_order'),
+        ]);
 
         $periods = KpiPeriod::orderByDesc('year')->orderByDesc('month')->get();
         $selectedPeriod = $request->filled('period_id')
@@ -27,29 +41,21 @@ class DivisionDashboardController extends Controller
 
         $deptIds = $division->departments->pluck('id');
         $kpis = Kpi::whereIn('department_id', $deptIds)->where('is_active', true)->get();
-        $actualsByKpi = collect();
-        if ($selectedPeriod && $kpis->isNotEmpty()) {
-            $actualsByKpi = KpiActual::where('kpi_period_id', $selectedPeriod->id)
-                ->whereIn('kpi_id', $kpis->pluck('id'))
-                ->get()
-                ->keyBy('kpi_id');
-        }
 
         $employees = $this->fetchKaryawanForDivision($division->code);
         $localUsers = User::where('division_id', $division->id)->orderBy('name')->get();
 
-        $deptCards = $division->departments->map(function (Department $dept) use ($kpis, $actualsByKpi) {
+        $deptCards = $division->departments->map(function (Department $dept) use ($kpis, $selectedPeriod, $scoring) {
             $deptKpis = $kpis->where('department_id', $dept->id);
-            $filled = $deptKpis->filter(fn ($k) => $actualsByKpi->has($k->id));
-            $avgScore = $filled->isNotEmpty()
-                ? round((float) $filled->avg(fn ($k) => (float) ($actualsByKpi->get($k->id)?->score ?? 0)), 1)
-                : null;
+            $summary = $selectedPeriod ? $scoring->departmentSummary($dept, $selectedPeriod) : null;
+            $filledCount = $summary ? (int) $summary['filled_count'] : 0;
+            $avgScore = ($summary && $filledCount > 0) ? round((float) $summary['score'], 1) : null;
             $deptEmployees = $this->fetchKaryawanForDepartment($dept->code);
 
             return [
                 'department' => $dept,
                 'kpi_count' => $deptKpis->count(),
-                'filled_count' => $filled->count(),
+                'filled_count' => $filledCount,
                 'avg_score' => $avgScore,
                 'employee_count' => $deptEmployees->count(),
                 'modules' => $this->departmentModules($dept),
@@ -73,8 +79,14 @@ class DivisionDashboardController extends Controller
         ]);
     }
 
-    public function department(Request $request, Department $department): View
+    public function department(Request $request, Department $department, KpiScoringService $scoring): View
     {
+        $user = $request->user();
+        $visibleDeptIds = $user->visibleDepartmentIds();
+        if ($visibleDeptIds !== null) {
+            abort_unless(in_array($department->id, $visibleDeptIds, true), 403, 'Anda tidak memiliki akses ke dashboard departemen ini.');
+        }
+
         $department->load('division');
 
         $periods = KpiPeriod::orderByDesc('year')->orderByDesc('month')->get();
@@ -101,8 +113,9 @@ class DivisionDashboardController extends Controller
         $modules = $this->departmentModules($department);
 
         $totalWeight = round((float) $kpis->sum('weight'), 2);
-        $filledCount = $kpis->filter(fn ($k) => $actualsByKpi->has($k->id))->count();
-        $totalScore = round((float) $kpis->sum(fn ($k) => (float) ($actualsByKpi->get($k->id)?->score ?? 0)), 2);
+        $summary = $selectedPeriod ? $scoring->departmentSummary($department, $selectedPeriod) : null;
+        $filledCount = $summary ? (int) $summary['filled_count'] : $kpis->filter(fn ($k) => $actualsByKpi->has($k->id))->count();
+        $totalScore = $summary ? round((float) $summary['score'], 2) : 0.0;
 
         $gaDashboard = strtoupper($department->code) === 'SHE'
             ? app(GaDashboardService::class)->build()

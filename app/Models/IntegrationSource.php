@@ -12,7 +12,7 @@ class IntegrationSource extends Model
     use HasFactory;
 
     protected $fillable = [
-        'name', 'type', 'base_url', 'auth_type', 'credentials', 'token_hash',
+        'name', 'slug', 'type', 'base_url', 'auth_type', 'credentials', 'token_hash',
         'mapping', 'is_active', 'last_synced_at',
     ];
 
@@ -24,6 +24,44 @@ class IntegrationSource extends Model
     ];
 
     protected $hidden = ['token_hash', 'credentials'];
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $source) {
+            if (blank($source->slug)) {
+                $source->slug = static::generateUniqueSlug((string) $source->name);
+            }
+        });
+    }
+
+    public static function generateUniqueSlug(string $name): string
+    {
+        $base = Str::slug($name) ?: 'source';
+        $slug = $base;
+        $suffix = 2;
+
+        while (static::where('slug', $slug)->exists()) {
+            $slug = $base.'-'.$suffix++;
+        }
+
+        return $slug;
+    }
+
+    public function getRouteKeyName(): string
+    {
+        return 'slug';
+    }
+
+    public function getRouteKey(): mixed
+    {
+        return $this->slug ?: $this->getKey();
+    }
+
+    public function resolveRouteBinding($value, $field = null)
+    {
+        return $this->where('slug', $value)->first()
+            ?? $this->where($this->getKeyName(), $value)->first();
+    }
 
     public function logs(): HasMany
     {

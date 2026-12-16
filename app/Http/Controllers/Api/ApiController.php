@@ -113,14 +113,18 @@ class ApiController extends Controller
 
     public function kpis(Request $request): JsonResponse
     {
-        $query = Kpi::with(['department', 'division', 'productionLine']);
+        $visibleDeptIds = $request->user()?->visibleDepartmentIds();
+        $query = Kpi::with(['department.division', 'productionLine'])
+            ->when($visibleDeptIds !== null, fn ($q) => $q->whereIn('department_id', $visibleDeptIds));
 
-        if ($department = $request->string('department')) {
+        if ($request->filled('department')) {
+            $department = trim($request->string('department')->toString());
             $query->whereHas('department', function ($q) use ($department) {
                 $q->where('code', $department);
             });
         }
-        if ($code = $request->string('code')) {
+        if ($request->filled('code')) {
+            $code = trim($request->string('code')->toString());
             $query->where('code', 'like', "%{$code}%");
         }
 
@@ -134,7 +138,9 @@ class ApiController extends Controller
 
     public function kpiActuals(Request $request): JsonResponse
     {
-        $query = KpiActual::with(['kpi.department', 'submitter', 'reviewer']);
+        $visibleDeptIds = $request->user()?->visibleDepartmentIds();
+        $query = KpiActual::with(['kpi.department', 'submitter', 'reviewer'])
+            ->when($visibleDeptIds !== null, fn ($q) => $q->whereHas('kpi', fn ($sub) => $sub->whereIn('department_id', $visibleDeptIds)));
 
         if ($periodId = $request->integer('period_id')) {
             $query->where('kpi_period_id', $periodId);
@@ -142,7 +148,8 @@ class ApiController extends Controller
         if ($kpiId = $request->integer('kpi_id')) {
             $query->where('kpi_id', $kpiId);
         }
-        if ($status = $request->string('status')) {
+        if ($request->filled('status')) {
+            $status = trim($request->string('status')->toString());
             $query->where('status', $status);
         }
 
@@ -228,7 +235,9 @@ class ApiController extends Controller
 
     public function kpiTargets(Request $request): JsonResponse
     {
-        $query = KpiTarget::with(['kpi.department', 'kpiPeriod']);
+        $visibleDeptIds = $request->user()?->visibleDepartmentIds();
+        $query = KpiTarget::with(['kpi.department', 'period'])
+            ->when($visibleDeptIds !== null, fn ($q) => $q->whereHas('kpi', fn ($sub) => $sub->whereIn('department_id', $visibleDeptIds)));
 
         if ($kpiId = $request->integer('kpi_id')) {
             $query->where('kpi_id', $kpiId);

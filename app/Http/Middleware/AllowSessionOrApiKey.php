@@ -18,6 +18,13 @@ class AllowSessionOrApiKey
     public function handle(Request $request, Closure $next): Response
     {
         if (Auth::check()) {
+            if (! (Auth::user()?->is_active ?? true)) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Akun Anda tidak aktif.',
+                ], 403);
+            }
+
             return $next($request);
         }
 

@@ -412,7 +412,7 @@ class SystemKpiSyncService
             // PUR & FIN
             $cdRows = $costDownByMonth->get($m) ?? collect();
             if ($cdRows->isNotEmpty()) {
-                $out['PUR-01'][$m] = round((float) $cdRows->sum('saving_amount') / 1000000, 2);
+                $out['PUR-01'][$m] = round((float) $cdRows->sum('saving_juta'), 2);
                 $out['FIN-08'][$m] = 100.0;
             }
             if (isset($subconByMonth[$m]) && (float) $subconByMonth[$m]->qty_sj > 0) {
@@ -440,12 +440,12 @@ class SystemKpiSyncService
             }
             $fsRows = $fiveSByMonth->get($m) ?? collect();
             if ($fsRows->isNotEmpty()) {
-                $out['HRD-09'][$m] = round((float) $fsRows->avg('score'), 1);
+                $out['HRD-09'][$m] = round((float) $fsRows->avg('avg_score'), 1);
             }
             $sfRows = $safetyByMonth->get($m) ?? collect();
             if ($sfRows->isNotEmpty()) {
-                $out['SHE-01'][$m] = round((float) $sfRows->avg('ltifr'), 2);
-                $out['SHE-05'][$m] = round((float) $sfRows->avg('compliance_pct'), 1);
+                $out['SHE-01'][$m] = (float) $sfRows->sum('incidents_count');
+                $out['SHE-05'][$m] = round((float) $sfRows->avg(fn ($r) => (float) ($r->apd_compliance_pct ?? $r->safety_score_pct ?? 0)), 1);
                 $out['SHE-08'][$m] = (float) $sfRows->sum('near_miss_count');
             }
 

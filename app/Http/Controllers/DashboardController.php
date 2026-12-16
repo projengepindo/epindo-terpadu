@@ -86,17 +86,7 @@ class DashboardController extends Controller
 
         $pending = 0;
         if ($user->role->canApprove()) {
-            $pending = KpiActual::where('status', ActualStatus::Submitted)
-                ->where('submitted_by', '!=', $user->id)
-                ->whereHas('kpi.department', function ($q) use ($visibleDeptIds, $user) {
-                    if ($visibleDeptIds !== null) {
-                        $q->whereIn('id', $visibleDeptIds);
-                    }
-                    if ($user->isDivisionHead() && $user->division_id) {
-                        $q->where('division_id', $user->division_id);
-                    }
-                })
-                ->count();
+            $pending = KpiActual::pendingReviewFor($user)->count();
         }
 
         return view('dashboard', compact(

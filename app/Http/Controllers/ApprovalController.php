@@ -86,6 +86,10 @@ class ApprovalController extends Controller
             return back()->withErrors(['actual' => 'Hanya realisasi berstatus menunggu persetujuan yang bisa ditolak.']);
         }
 
+        if ($actual->period->status === PeriodStatus::Locked) {
+            return back()->withErrors(['actual' => 'Periode terkunci.']);
+        }
+
         $data = $request->validate([
             'review_note' => ['required', 'string', 'max:1000'],
         ], [

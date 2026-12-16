@@ -372,13 +372,13 @@ class OpacReportService
                         ? round(((float) $lineMetric->realisasi_dmh / (float) $lineMetric->forecast_dmh) * 100, 1)
                         : null,
                     '08' => ($rows5s = ($idx['fiveS']->get($month) ?? collect())->where('line', $lineCode))->isNotEmpty()
-                        ? round((float) $rows5s->avg('score'), 1)
+                        ? round((float) $rows5s->avg('avg_score'), 1)
                         : null,
-                    '09' => ($idx['safety']->get($month) ?? collect())->isNotEmpty()
-                        ? round((float) $idx['safety']->get($month)->avg('compliance_pct'), 1)
+                    '09' => ($rowsSf = ($idx['safety']->get($month) ?? collect())->where('line', $lineCode))->isNotEmpty()
+                        ? round((float) $rowsSf->avg('safety_score_pct'), 1)
                         : null,
-                    '10' => ($rowsQcc = ($idx['suggestions']->get($month) ?? collect())->where('line', $lineCode))->isNotEmpty()
-                        ? (float) $rowsQcc->count()
+                    '10' => ($rowsQcc = ($idx['suggestions']->get($month) ?? collect())->where('line', $lineCode)->whereIn('status', ['Approved', 'Implemented']))->isNotEmpty()
+                        ? (float) $rowsQcc->sum('idea_count')
                         : null,
                     default => null,
                 };
@@ -400,12 +400,12 @@ class OpacReportService
             if (str_starts_with($code, '5S-')) {
                 $rows = ($idx['fiveS']->get($month) ?? collect())->where('line', $lineCode);
 
-                return $rows->isNotEmpty() ? round((float) $rows->avg('score'), 1) : null;
+                return $rows->isNotEmpty() ? round((float) $rows->avg('avg_score'), 1) : null;
             }
             if (str_starts_with($code, 'SS-')) {
-                $rows = ($idx['suggestions']->get($month) ?? collect())->where('line', $lineCode);
+                $rows = ($idx['suggestions']->get($month) ?? collect())->where('line', $lineCode)->whereIn('status', ['Approved', 'Implemented']);
 
-                return $rows->isNotEmpty() ? (float) $rows->count() : null;
+                return $rows->isNotEmpty() ? (float) $rows->sum('idea_count') : null;
             }
         }
 
@@ -451,9 +451,9 @@ class OpacReportService
                 return $chemPct > 0 ? round($std * (100.0 / max(50.0, $chemPct)), 2) : null;
             })(),
             'PRD-07' => $monthMetrics->isNotEmpty() ? round((float) $monthMetrics->avg(fn ($m) => $m->forecast_dmh > 0 ? ($m->realisasi_dmh / $m->forecast_dmh) * 100 : 0), 1) : null,
-            'PRD-08' => ($idx['fiveS']->get($month) ?? collect())->isNotEmpty() ? round((float) $idx['fiveS']->get($month)->avg('score'), 1) : null,
-            'PRD-09' => ($idx['safety']->get($month) ?? collect())->isNotEmpty() ? round((float) $idx['safety']->get($month)->avg('compliance_pct'), 1) : null,
-            'PRD-10' => ($idx['suggestions']->get($month) ?? collect())->isNotEmpty() ? (float) $idx['suggestions']->get($month)->count() : null,
+            'PRD-08' => ($idx['fiveS']->get($month) ?? collect())->isNotEmpty() ? round((float) $idx['fiveS']->get($month)->avg('avg_score'), 1) : null,
+            'PRD-09' => ($idx['safety']->get($month) ?? collect())->isNotEmpty() ? round((float) $idx['safety']->get($month)->avg('safety_score_pct'), 1) : null,
+            'PRD-10' => ($validSug = ($idx['suggestions']->get($month) ?? collect())->whereIn('status', ['Approved', 'Implemented']))->isNotEmpty() ? (float) $validSug->sum('idea_count') : null,
             default => null,
         };
     }
