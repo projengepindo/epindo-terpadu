@@ -66,6 +66,7 @@
                                 <th class="py-1.5 px-2 text-center w-10">{{ $label }}</th>
                             @endforeach
                             <th class="py-1.5 px-3 text-right">Standar</th>
+                            <th class="py-1.5 px-3 text-center w-14">Status</th>
                             <th class="py-1.5 px-3">Catatan</th>
                         </tr>
                     </thead>
@@ -77,6 +78,31 @@
                                 </td>
                             </tr>
                             @foreach($groupSchedules as $schedule)
+                                @php
+                                    $latestItem = $schedule->items->first();
+                                    $statusColor = 'slate'; // default: tidak dilaksanakan (merah)
+                                    $statusTitle = 'Belum dilaksanakan';
+                                    if ($latestItem) {
+                                        if ($latestItem->status === 'done') {
+                                            if ($latestItem->verdict === 'pass') {
+                                                $statusColor = 'emerald'; // hijau
+                                                $statusTitle = 'Dalam standar (PASS)';
+                                            } elseif (in_array($latestItem->verdict, ['fail', 'warning'])) {
+                                                $statusColor = 'amber'; // kuning
+                                                $statusTitle = 'Di luar standar ('.strtoupper($latestItem->verdict).')';
+                                            } else {
+                                                $statusColor = 'slate';
+                                                $statusTitle = 'Selesai (tanpa verdict)';
+                                            }
+                                        } elseif ($latestItem->status === 'skipped') {
+                                            $statusColor = 'slate';
+                                            $statusTitle = 'Dilewati';
+                                        } else {
+                                            $statusColor = 'rose'; // merah untuk pending
+                                            $statusTitle = 'Pending';
+                                        }
+                                    }
+                                @endphp
                                 <tr class="hover:bg-blue-25">
                                     <td class="py-1.5 px-3 font-semibold text-slate-700">{{ $schedule->process_name }}</td>
                                     <td class="py-1.5 px-3 font-mono text-slate-700">
@@ -95,6 +121,10 @@
                                         @else
                                             —
                                         @endif
+                                    </td>
+                                    <td class="py-1.5 px-3 text-center">
+                                        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-{{ $statusColor }}-500 text-white text-[10px] font-bold"
+                                              title="{{ $statusTitle }}">{{ $latestItem?->test_date?->format('d/m') ?? '—' }}</span>
                                     </td>
                                     <td class="py-1.5 px-3 text-slate-500">{{ $schedule->notes ?? '' }}</td>
                                 </tr>

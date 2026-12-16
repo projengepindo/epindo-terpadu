@@ -92,6 +92,9 @@ class SolutionAnalysisController extends Controller
             ->orderBy('line_code')
             ->orderBy('sort_order')
             ->orderBy('id')
+            ->with(['items' => function ($q) {
+                $q->latest('test_date')->latest('id')->limit(1);
+            }])
             ->get();
 
         return view('solution-analysis.master', [

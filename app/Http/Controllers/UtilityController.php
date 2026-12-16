@@ -422,7 +422,6 @@ class UtilityController extends Controller
                 } catch (\Throwable $e) {
                     // Tabel mungkin tidak ada untuk line ini
                 }
-            }
             ksort($chartDateSet);
             $chartDates = array_keys($chartDateSet);
 
