@@ -140,10 +140,6 @@ class PreventiveMaintenanceTest extends TestCase
         $this->assertSame('Operator & Leader Maintenance Mesin', $plan->pic_name);
         $this->assertSame(['Cek kabel', 'Cek kipas'], $plan->checklist);
 
-        $this->actingAs($staff)
-            ->post(route('preventive-maintenance.sync-erp'))
-            ->assertForbidden();
-
         $this->assertDatabaseMissing('maintenance_machines', ['code' => 'PZ6-999']);
         $this->assertTrue($plan->fresh()->is_active);
 

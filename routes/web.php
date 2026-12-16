@@ -55,6 +55,7 @@ use Illuminate\Support\Facades\Route;
 */
 Route::prefix('api/v1/epindo')
     ->name('api.v1.epindo.')
+    ->withoutMiddleware('auth')
     ->middleware(AllowSessionOrApiKey::class)
     ->group(function () {
         Route::get('/catalog', [EpindoTableApiController::class, 'catalog'])->name('catalog');
@@ -84,7 +85,7 @@ Route::prefix('api/v1/epindo')
 | Master Data, Dashboard & Report.
 */
 Route::prefix('api/v1/auth')->name('api.auth.')->group(function () {
-    Route::post('/login', [ApiController::class, 'login'])->middleware('throttle:10,1')->name('login');
+    Route::post('/login', [ApiController::class, 'login'])->withoutMiddleware('auth')->middleware('throttle:10,1')->name('login');
 
     Route::middleware('auth')->group(function () {
         Route::post('/logout', [ApiController::class, 'logout'])->name('logout');
@@ -302,7 +303,6 @@ Route::middleware('auth')->group(function () {
             Route::delete('/plans/{plan}', [PreventiveMaintenanceController::class, 'destroyPlan'])->name('plans.destroy');
             Route::put('/schedules/{schedule}', [PreventiveMaintenanceController::class, 'updateSchedule'])->name('schedules.update');
             Route::delete('/schedules/{schedule}', [PreventiveMaintenanceController::class, 'destroySchedule'])->name('schedules.destroy');
-            Route::post('/sync-erp', [PreventiveMaintenanceController::class, 'syncFromErp'])->name('sync-erp');
         });
 
     });

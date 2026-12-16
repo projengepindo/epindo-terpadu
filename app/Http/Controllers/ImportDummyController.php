@@ -22,6 +22,11 @@ class ImportDummyController extends Controller
         private readonly DummyDataCleanerService $dummyCleaner,
     ) {}
 
+    private function abortInProduction(): void
+    {
+        abort_if(app()->isProduction(), 404);
+    }
+
     public function index()
     {
         $this->abortInProduction();

@@ -31,7 +31,7 @@ class IntegrationController extends Controller
 
         return view('integrations.index', compact(
             'sources', 'logs', 'mappings', 'erpPeriod',
-            'erpDriver',
+            'erpDriver', 'erpApiBase', 'erpApiConfigured',
             'erpLines', 'erpMasterTables', 'erpKpiSources',
         ));
     }

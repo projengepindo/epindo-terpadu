@@ -8,15 +8,21 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-// Sinkronisasi data master produksi, loading, lab, OPAC & OEE dari epindo_master setiap 5 menit.
-Schedule::command('epindo:sync '.now()->year)
-    ->everyFiveMinutes()
+// Penarikan data otomatis (berurutan per jam agar tidak saling menimpa).
+Schedule::command('opac:sync-master')
+    ->hourlyAt(0)
     ->withoutOverlapping(30)
     ->runInBackground();
 
-// Sinkronisasi realisasi KPI dari ERP berjalan otomatis setiap 15 menit bila ERP_ENABLED=true.
+// Sinkronisasi realisasi KPI dari ERP berjalan otomatis tiap jam di menit ke-10 bila ERP_ENABLED=true.
 Schedule::command('erp:sync '.now()->format('Y-m'))
-    ->everyFifteenMinutes()
+    ->hourlyAt(10)
+    ->withoutOverlapping(30)
+    ->runInBackground();
+
+// Sinkronisasi data master produksi, loading, lab, OPAC & OEE dari epindo_master setiap 5 menit.
+Schedule::command('epindo:sync '.now()->year)
+    ->everyFiveMinutes()
     ->withoutOverlapping(30)
     ->runInBackground();
 

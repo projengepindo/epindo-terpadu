@@ -110,15 +110,6 @@
                         <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sync KPI
                     </button>
                 </form>
-                @if($canManagePm)
-                    <form method="POST" action="{{ route('preventive-maintenance.sync-erp') }}" class="shrink-0">
-                        @csrf
-                        <button type="submit" title="Sinkronisasi Master Mesin (listmesin_mtc) & Breakdown (mtc_mesin) dari ERP Existing"
-                            class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-[#d1d3e2] rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap">
-                            <i data-lucide="database" class="w-3.5 h-3.5 text-[#4e73df]"></i> Sync ERP
-                        </button>
-                    </form>
-                @endif
             </div>
         </form>
     </div>

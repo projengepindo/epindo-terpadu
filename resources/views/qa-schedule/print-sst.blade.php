@@ -241,11 +241,11 @@
             <td style="width:75%; vertical-align:top;">
                 <div style="text-align:center; font-weight:bold; font-size:10px; margin-bottom:4px;">ILLUSTRATION</div>
                 <div class="photo-box">
-                    <img src="{{ asset('images/placeholder-part.png') }}" alt="Part after 72 hrs">
+                    <div style="height:80px; border:1px dashed #94a3b8; display:flex; align-items:center; justify-content:center; color:#64748b; font-size:9px;">[Foto Part — 72 Jam SST]</div>
                     <div class="photo-caption">PART AFTER SST 72 HOURS</div>
                 </div>
                 <div class="photo-box" style="margin-top:8px;">
-                    <img src="{{ asset('images/placeholder-part.png') }}" alt="Part after 240 hrs">
+                    <div style="height:80px; border:1px dashed #94a3b8; display:flex; align-items:center; justify-content:center; color:#64748b; font-size:9px;">[Foto Part — 240 Jam SST]</div>
                     <div class="photo-caption">PART AFTER SST 240 HOURS</div>
                 </div>
             </td>

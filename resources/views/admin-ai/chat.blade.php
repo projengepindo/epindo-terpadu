@@ -5,26 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>Admin AI Agent - EPINDO</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: { sans: ['Inter', 'sans-serif'] },
-                    colors: {
-                        navy: '#1B2A4A',
-                        teal: '#008B8B',
-                        coral: '#E86C5A',
-                        gold: '#F0A53A',
-                        light: '#F7F9FC',
-                    }
-                }
-            }
-        }
-    </script>
+    @vite(['resources/css/app.css', 'resources/js/app.js'])
+    {!! \Illuminate\Support\Facades\Vite::fonts() !!}
     <style>
-        * { font-family: 'Inter', sans-serif; }
+        .bg-navy { background-color: #1B2A4A; }
+        .text-navy { color: #1B2A4A; }
+        .bg-teal { background-color: #008B8B; }
+        .text-teal { color: #008B8B; }
+        .border-teal { border-color: #008B8B; }
+        .bg-coral { background-color: #E86C5A; }
+        .bg-gold { background-color: #F0A53A; }
+        .bg-light { background-color: #F7F9FC; }
+        .hover\:bg-teal:hover { background-color: #008B8B; }
+        .hover\:bg-navy:hover { background-color: #1B2A4A; }
+        .focus\:border-teal:focus { border-color: #008B8B; }
+        * { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
         .scroll-smooth { scroll-behavior: smooth; }
         .chat-message { animation: fadeIn 0.3s ease-out; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
