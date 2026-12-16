@@ -31,6 +31,8 @@ class DatabaseSeeder extends Seeder
             OperatorEntrySeeder::class,
             // Master data penjadwalan uji QA (SST, CASS, Thickness, Kalibrasi).
             QaMasterSeeder::class,
+            // Master jadwal & pemetaan ERP analisa larutan harian (FES-PLB-0-002).
+            SolutionAnalysisSeeder::class,
             // Golden set untuk evaluasi retrieval Engineering AI Agent.
             EngAiGoldenSetSeeder::class,
         ]);

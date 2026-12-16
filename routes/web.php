@@ -38,6 +38,7 @@ use App\Http\Controllers\QaScheduleController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RescheduleController;
 use App\Http\Controllers\SalesTargetController;
+use App\Http\Controllers\SolutionAnalysisController;
 use App\Http\Controllers\SparepartController;
 use App\Http\Controllers\SuratPermintaanPerbaikanController;
 use App\Http\Controllers\UserAuditController;
@@ -652,6 +653,23 @@ Route::middleware('auth')->group(function () {
         Route::post('/{schedule}/result', [QaScheduleController::class, 'storeResult'])->name('result.store');
         Route::post('/{schedule}/skip', [QaScheduleController::class, 'skip'])->name('skip');
         Route::get('/{schedule}/print-sst', [QaScheduleController::class, 'printSst'])->name('print-sst');
+    });
+
+    /*
+    |----------------------------------------------------------------------
+    | MODUL ANALISA LARUTAN HARIAN (FES-PLB-0-002)
+    |----------------------------------------------------------------------
+    | Checklist analisa kimia larutan per line, sinkronisasi ERP, dan cetak.
+    */
+    Route::prefix('solution-analysis')->name('solution-analysis.')->group(function () {
+        Route::get('/', [SolutionAnalysisController::class, 'index'])->name('index');
+        Route::get('/master', [SolutionAnalysisController::class, 'master'])->name('master');
+        Route::get('/print', [SolutionAnalysisController::class, 'print'])->name('print');
+        Route::post('/generate', [SolutionAnalysisController::class, 'generate'])->name('generate');
+        Route::post('/sync', [SolutionAnalysisController::class, 'sync'])->name('sync');
+        Route::post('/items/{item}/result', [SolutionAnalysisController::class, 'storeResult'])->name('items.result');
+        Route::post('/items/{item}/skip', [SolutionAnalysisController::class, 'skip'])->name('items.skip');
+        Route::get('/{schedule}', [SolutionAnalysisController::class, 'show'])->name('show');
     });
 });
 

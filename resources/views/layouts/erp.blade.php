@@ -216,6 +216,14 @@
                             <i data-lucide="chevron-right" class="sidebar-chevron w-3.5 h-3.5 text-white/60 shrink-0"></i>
                         </a>
 
+                        <a href="{{ route('solution-analysis.index') }}" class="{{ $navLink(request()->routeIs('solution-analysis.*')) }}" title="Jadwal & Hasil Analisa Larutan Harian (FES-PLB-0-002)">
+                            <span class="flex items-center gap-3 min-w-0">
+                                <i data-lucide="beaker" class="w-4 h-4 shrink-0 text-white/80"></i>
+                                <span class="sidebar-label truncate">Analisa Larutan</span>
+                            </span>
+                            <i data-lucide="chevron-right" class="sidebar-chevron w-3.5 h-3.5 text-white/60 shrink-0"></i>
+                        </a>
+
                         <div class="my-2 mx-4 border-t border-white/15"></div>
                         <p class="px-4 pb-1 text-[10px] uppercase tracking-wider text-white/50 sidebar-label">Purchasing (Adm.)</p>
 

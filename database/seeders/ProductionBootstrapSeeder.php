@@ -24,6 +24,8 @@ class ProductionBootstrapSeeder extends Seeder
             KpiMasterSeeder::class,
             ErpMetricMappingSeeder::class,
             OpacSeeder::class,
+            // Jadwal analisa larutan harian idempotent (updateOrCreate), aman dijalankan ulang.
+            SolutionAnalysisSeeder::class,
         ]);
     }
 }
