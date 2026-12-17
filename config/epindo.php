@@ -189,7 +189,7 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Daftar Hari Libur Nasional Indonesia (untuk penjadwalan PM Senin–Sabtu)
+    | Daftar Hari Libur Nasional Indonesia (untuk penjadwalan PM & QA Schedule)
     |--------------------------------------------------------------------------
     */
     'national_holidays' => [

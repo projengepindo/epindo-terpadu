@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 #[Fillable([
+    'document_no',
     'solution_analysis_schedule_id',
     'test_date',
     'shift',
@@ -20,6 +21,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'executed_by',
     'verified_by',
     'verified_at',
+    'approval_status',
+    'approved_by',
+    'approved_at',
+    'is_locked',
 ])]
 class SolutionAnalysisItem extends Model
 {
@@ -30,6 +35,8 @@ class SolutionAnalysisItem extends Model
             'actual_value' => 'float',
             'executed_at' => 'datetime',
             'verified_at' => 'datetime',
+            'approved_at' => 'datetime',
+            'is_locked' => 'boolean',
         ];
     }
 
@@ -46,6 +53,28 @@ class SolutionAnalysisItem extends Model
     public function verifiedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'verified_by');
+    }
+
+    public function approvedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function isApprovedLocked(): bool
+    {
+        return (bool) $this->is_locked || $this->approval_status === 'approved';
+    }
+
+    public function canBeEditedBy(?User $user): bool
+    {
+        if (! $user || ! $user->is_active || $user->role === \App\Enums\Role::Viewer) {
+            return false;
+        }
+        if ($this->isApprovedLocked()) {
+            return $user->isSuperAdmin();
+        }
+
+        return true;
     }
 
     public function scopePending($query)

@@ -80,12 +80,22 @@ class ManagerPortalService
             $salesByLine[$code] = number_format((float) $actualDM * 8.5, 0, ',', '.'); // rate estimasi per DM
         }
 
+        // Biaya Kalibrasi Eksternal MS-QA-QC (dalam satuan Juta Rp, selaras dengan format biaya divisi)
+        $msqaCalCostJuta = 0.0;
+        if (\Illuminate\Support\Facades\Schema::hasTable('calibration_records')) {
+            $calMonthlySum = (float) \App\Models\CalibrationRecord::query()
+                ->whereYear('calibration_date', $year)
+                ->whereMonth('calibration_date', $selectedMonth)
+                ->sum('cost');
+            $msqaCalCostJuta = round($calMonthlySum / 1_000_000, 2);
+        }
+
         // Biaya/divisi: Total cost down + budgeting per divisi
         // Biaya termasuk semua pembelanjaan yang dikeluarkan perusahaan untuk masing-masing divisi
         $divisionExpenses = [
             'MKT' => ['label' => 'Biaya Marketing', 'value' => 0, 'total' => 0],      // data dari budgeting/opac
             'PROD' => ['label' => 'Biaya Produksi', 'value' => $costActual, 'total' => $costActual], // cost down + operasional
-            'MSQA' => ['label' => 'Biaya MS-QA-QC', 'value' => 0, 'total' => 0],
+            'MSQA' => ['label' => 'Biaya MS-QA-QC', 'value' => $msqaCalCostJuta, 'total' => $msqaCalCostJuta],
             'ADM' => ['label' => 'Biaya Administrasi', 'value' => 0, 'total' => 0],
             'HRGA' => ['label' => 'Biaya HRD-GA', 'value' => $budgetActual, 'total' => $budgetActual],
             'MNT' => ['label' => 'Biaya Maintenance', 'value' => 0, 'total' => 0], // sudah di PM module
@@ -465,7 +475,7 @@ class ManagerPortalService
                 'category' => 'operations',
                 'code' => 'QUALITY',
                 'title' => 'Quality',
-                'subtitle' => 'QC Inspeksi, NG Internal & QCPC 4.2-1D-4',
+                'subtitle' => 'QC Inspeksi, NG Internal, QCPC & Quality Schedule',
                 'icon' => 'shield-check',
                 'gradient' => 'from-amber-500 to-rose-500',
                 'accent' => '#e11d48',
@@ -481,6 +491,8 @@ class ManagerPortalService
                 ],
                 'target_url' => route('surat-perintaan-perbaikan.index', ['line' => 'PZ6']),
                 'target_label' => 'Buka Analisa Kualitas QCPC',
+                'secondary_url' => route('qa-schedule.index', ['month' => $selectedMonth, 'year' => $year]),
+                'secondary_label' => 'Buka Modul Quality Schedule',
                 'api_url' => route('api.v1.epindo.qcpc-parameters', ['month' => $selectedMonth]),
                 'epi_prompt' => "Cek masalah kualitas dan kepatuhan QCPC di semua line bulan {$monthName}",
                 'brief' => [

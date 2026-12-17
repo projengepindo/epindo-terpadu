@@ -39,6 +39,12 @@ class MeetingAudit extends Model
         'attendees',
         'customer_attendees',
         'status',
+        'approval_status',
+        'checked_by',
+        'checked_at',
+        'approved_by',
+        'approved_at',
+        'is_locked',
         'confirmed_by_creator_at',
         'created_by',
     ];
@@ -46,6 +52,9 @@ class MeetingAudit extends Model
     protected $casts = [
         'meeting_date' => 'date',
         'confirmed_by_creator_at' => 'datetime',
+        'checked_at' => 'datetime',
+        'approved_at' => 'datetime',
+        'is_locked' => 'boolean',
         'department_ids' => 'array',
         'attendees' => 'array',
         'customer_attendees' => 'array',
@@ -65,6 +74,33 @@ class MeetingAudit extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function checkedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'checked_by');
+    }
+
+    public function approvedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function isApprovedLocked(): bool
+    {
+        return (bool) $this->is_locked || $this->approval_status === 'approved';
+    }
+
+    public function canBeEditedBy(?User $user): bool
+    {
+        if (! $user || ! $user->is_active) {
+            return false;
+        }
+        if ($this->isApprovedLocked()) {
+            return $user->isSuperAdmin();
+        }
+
+        return true;
     }
 
     public function typeLabel(): string

@@ -28,7 +28,7 @@ use Throwable;
 class SolutionAnalysisService
 {
     /** Pemetaan kode line internal -> alias line pada database ERP. */
-    private const LINE_ALIASES = [
+    public const LINE_ALIASES = [
         'PZ6' => ['PZ6'],
         'PZIR' => ['PZIR'],
         'PN1' => ['PN1', 'NIKEL'],
@@ -212,7 +212,7 @@ class SolutionAnalysisService
             ->where('a.aktif', 1)
             ->orderBy('a.id')
             ->get()
-            ->groupBy('line');
+            ->groupBy(fn ($r) => strtoupper(trim((string) $r->line)));
 
         $schedules = SolutionAnalysisSchedule::query()->where('is_active', true)->get();
 
@@ -637,6 +637,606 @@ class SolutionAnalysisService
     }
 
     /**
+     * Sinkronisasi massal seluruh hasil analisa laboratorium & checksheet ERP untuk satu tahun penuh.
+     *
+     * @param  array{line?:string|null, sync_standards?:bool, force?:bool, refresh_synced?:bool, progress?:callable|null}  $options
+     * @return array<string, mixed>
+     */
+    public function syncYear(int $year, array $options = []): array
+    {
+        $from = Carbon::create($year, 1, 1)->startOfDay();
+        $to = Carbon::create($year, 12, 31)->startOfDay();
+
+        return $this->syncRange($from, $to, $options);
+    }
+
+    /**
+     * Sinkronisasi massal (batch query) hasil analisa lab (`hasil_analisa` + `item_hasil_analisa`)
+     * dan checksheet (`checksheet_ph`, `monitor_temperatures`, `checksheet_ampere`) dari ERP
+     * `project_epindo` untuk rentang tanggal tertentu.
+     *
+     * Mengambil data ERP per rentang (bukan query per hari) serta membungkus penulisan lokal
+     * per bulan dalam transaksi DB agar sinkronisasi 1 tahun penuh selesai dalam hitungan detik.
+     *
+     * @param  array{line?:string|null, sync_standards?:bool, force?:bool, refresh_synced?:bool, progress?:callable|null}  $options
+     * @return array<string, mixed>
+     */
+    public function syncRange(Carbon $from, Carbon $to, array $options = []): array
+    {
+        $from = $from->copy()->startOfDay();
+        $to = $to->copy()->startOfDay();
+        if ($to->lt($from)) {
+            [$from, $to] = [$to, $from];
+        }
+
+        $lineFilter = ! empty($options['line']) ? strtoupper(trim((string) $options['line'])) : null;
+        $syncStandards = (bool) ($options['sync_standards'] ?? true);
+        $force = (bool) ($options['force'] ?? false);
+        $refreshSynced = (bool) ($options['refresh_synced'] ?? true);
+        $progress = isset($options['progress']) && is_callable($options['progress']) ? $options['progress'] : null;
+
+        $summary = [
+            'from' => $from->toDateString(),
+            'to' => $to->toDateString(),
+            'erp_available' => false,
+            'standards' => ['matched' => 0, 'unmatched' => 0, 'parameters' => 0, 'lines' => []],
+            'dates_processed' => 0,
+            'lab_read' => 0,
+            'lab_created' => 0,
+            'lab_synced' => 0,
+            'lab_updated' => 0,
+            'lab_skipped_locked' => 0,
+            'lab_skipped_manual' => 0,
+            'checksheet_read' => 0,
+            'checksheet_synced' => 0,
+            'by_line' => [],
+            'by_month' => [],
+            'failed' => 0,
+            'error' => null,
+        ];
+
+        if (! $this->erpAvailable()) {
+            $summary['error'] = 'Koneksi database ERP project_epindo tidak tersedia.';
+            $this->writeLog(null, 'item_hasil_analisa', $lineFilter ?: 'ALL', $to, 'failed', 0, 0, 1, [
+                'reason' => $summary['error'],
+                'range' => "{$summary['from']}..{$summary['to']}",
+            ]);
+
+            return $summary;
+        }
+
+        $summary['erp_available'] = true;
+
+        if ($syncStandards) {
+            $summary['standards'] = $this->syncStandardsFromErp();
+        }
+
+        // Peta alias ERP -> kode line internal (PHC1 -> PHC, NIKEL -> PN1, BARREL -> PBR, dst.)
+        $aliasToLine = [];
+        $allowedAliases = [];
+        foreach (self::LINE_ALIASES as $internalLine => $aliases) {
+            if ($lineFilter && $internalLine !== $lineFilter) {
+                continue;
+            }
+            $summary['by_line'][$internalLine] = [
+                'lab_read' => 0,
+                'lab_synced' => 0,
+                'lab_created' => 0,
+                'checksheet_read' => 0,
+                'checksheet_synced' => 0,
+            ];
+            foreach ($aliases as $alias) {
+                $upper = strtoupper($alias);
+                $aliasToLine[$upper] = $internalLine;
+                $allowedAliases[] = $upper;
+            }
+        }
+
+        if ($allowedAliases === []) {
+            return $summary;
+        }
+
+        $schedulesQuery = SolutionAnalysisSchedule::query()
+            ->where('is_active', true)
+            ->when($lineFilter, fn ($q) => $q->where('line_code', $lineFilter))
+            ->orderBy('sort_order')
+            ->orderBy('id');
+
+        $allSchedules = $schedulesQuery->get();
+        if ($allSchedules->isEmpty()) {
+            return $summary;
+        }
+
+        $schedulesByLine = $allSchedules->groupBy('line_code');
+
+        // Indeks cepat: analisa_id -> daftar [schedule, parameter_def]
+        $schedulesByAnalisaId = [];
+        foreach ($allSchedules as $sched) {
+            foreach ((array) ($sched->standard_parameters ?? []) as $sp) {
+                $aid = isset($sp['analisa_id']) && is_numeric($sp['analisa_id']) ? (int) $sp['analisa_id'] : 0;
+                if ($aid > 0) {
+                    $schedulesByAnalisaId[$sched->line_code][$aid][] = [
+                        'schedule' => $sched,
+                        'param' => $sp,
+                    ];
+                }
+            }
+        }
+
+        $connection = DB::connection('epindo_master');
+        $processedDates = [];
+
+        // -----------------------------------------------------------------
+        // 1. BATCH SYNC HASIL LAB (`hasil_analisa` + `item_hasil_analisa`)
+        // -----------------------------------------------------------------
+        try {
+            $erpLabRows = $connection->table('hasil_analisa as h')
+                ->join('item_hasil_analisa as i', 'i.id_hasil_analisa', '=', 'h.id')
+                ->whereIn(DB::raw('UPPER(h.line)'), $allowedAliases)
+                ->whereBetween('h.tgl', [$from->toDateString(), $to->toDateString()])
+                ->orderBy('h.tgl')
+                ->orderBy('h.id')
+                ->orderBy('i.id')
+                ->get([
+                    'h.tgl',
+                    'h.line',
+                    'h.created_at as session_created_at',
+                    'i.id as item_row_id',
+                    'i.id_analisa',
+                    'i.chemical',
+                    'i.satuan',
+                    'i.std_min',
+                    'i.std_max',
+                    'i.hasil_analisa',
+                    'i.hasil_akhir',
+                    'i.keterangan',
+                    'i.created_at as item_created_at',
+                ]);
+
+            // Kelompokkan berdasarkan bulan (YYYY-MM) -> tanggal (YYYY-MM-DD) -> line internal
+            $groupedByMonth = [];
+            foreach ($erpLabRows as $r) {
+                $rawLine = strtoupper(trim((string) $r->line));
+                $lineCode = $aliasToLine[$rawLine] ?? null;
+                if ($lineCode === null) {
+                    continue;
+                }
+
+                $val = is_numeric($r->hasil_analisa)
+                    ? (float) $r->hasil_analisa
+                    : (is_numeric($r->hasil_akhir) ? (float) $r->hasil_akhir : null);
+
+                if ($val === null) {
+                    continue;
+                }
+
+                $dateIso = substr((string) $r->tgl, 0, 10);
+                if (strlen($dateIso) !== 10) {
+                    continue;
+                }
+                $ym = substr($dateIso, 0, 7);
+
+                $groupedByMonth[$ym][$dateIso][$lineCode][] = [
+                    'analisa_id' => $r->id_analisa !== null ? (int) $r->id_analisa : null,
+                    'chemical' => trim((string) ($r->chemical ?? '')),
+                    'value' => $val,
+                    'hasil_akhir' => is_numeric($r->hasil_akhir) ? (float) $r->hasil_akhir : null,
+                    'min' => is_numeric($r->std_min) ? (float) $r->std_min : null,
+                    'max' => is_numeric($r->std_max) && (float) $r->std_max > 0 ? (float) $r->std_max : null,
+                    'unit' => trim((string) ($r->satuan ?? '')),
+                    'keterangan' => trim((string) ($r->keterangan ?? '')),
+                    'executed_at' => $r->item_created_at ?: ($r->session_created_at ?: $dateIso.' 12:00:00'),
+                ];
+
+                $summary['lab_read']++;
+                $summary['by_line'][$lineCode]['lab_read']++;
+            }
+
+            ksort($groupedByMonth);
+
+            foreach ($groupedByMonth as $ym => $datesMap) {
+                $monthSynced = 0;
+                ksort($datesMap);
+
+                DB::transaction(function () use (
+                    $datesMap,
+                    $schedulesByLine,
+                    $schedulesByAnalisaId,
+                    $force,
+                    $refreshSynced,
+                    &$summary,
+                    &$processedDates,
+                    &$monthSynced
+                ) {
+                    foreach ($datesMap as $dateIso => $linesMap) {
+                        $date = Carbon::parse($dateIso)->startOfDay();
+                        $dayCode = $date->format('D');
+                        $processedDates[$dateIso] = true;
+
+                        foreach ($linesMap as $lineCode => $rawRows) {
+                            $rows = collect($rawRows);
+                            $lineSchedules = $schedulesByLine->get($lineCode) ?? collect();
+
+                            // Kumpulkan schedule yang punya kecocokan analisa_id langsung pada tanggal ini
+                            $directScheduleIds = [];
+                            foreach ($rawRows as $rr) {
+                                $aid = $rr['analisa_id'];
+                                if ($aid && isset($schedulesByAnalisaId[$lineCode][$aid])) {
+                                    foreach ($schedulesByAnalisaId[$lineCode][$aid] as $entry) {
+                                        $directScheduleIds[$entry['schedule']->id] = true;
+                                    }
+                                }
+                            }
+
+                            foreach ($lineSchedules as $schedule) {
+                                $isDirectMatch = isset($directScheduleIds[$schedule->id]);
+                                $isScheduled = $schedule->testCountOn($dayCode) > 0;
+
+                                if (! $isScheduled && ! $isDirectMatch) {
+                                    continue;
+                                }
+
+                                // Pastikan slot item tersedia: sesuai jadwal normal, atau buat slot khusus
+                                // untuk parameter ERP yang memang benar-benar diuji pada tanggal tersebut.
+                                if ($isScheduled) {
+                                    $createdCount = $this->ensureItemsForDate($schedule, $date, $dayCode);
+                                } else {
+                                    $createdCount = $this->ensureErpMatchedItemsForDate($schedule, $date, $rows);
+                                }
+
+                                $summary['lab_created'] += $createdCount;
+                                $summary['by_line'][$lineCode]['lab_created'] += $createdCount;
+
+                                $applyStats = $this->applyRowsDetailed($schedule, $date, $rows, $force, $refreshSynced);
+                                $summary['lab_synced'] += $applyStats['synced'];
+                                $summary['lab_updated'] += $applyStats['updated'];
+                                $summary['lab_skipped_locked'] += $applyStats['skipped_locked'];
+                                $summary['lab_skipped_manual'] += $applyStats['skipped_manual'];
+                                $summary['by_line'][$lineCode]['lab_synced'] += $applyStats['synced'];
+                                $monthSynced += $applyStats['synced'];
+                            }
+                        }
+                    }
+                });
+
+                $summary['by_month'][$ym] = ($summary['by_month'][$ym] ?? 0) + $monthSynced;
+
+                if ($progress) {
+                    $progress("Lab {$ym}: {$monthSynced} item tersinkron");
+                }
+            }
+
+            foreach ($summary['by_line'] as $lc => $lineStat) {
+                if ($lineStat['lab_read'] > 0 || $lineStat['lab_synced'] > 0) {
+                    $this->writeLog(null, 'item_hasil_analisa', $lc, $to, 'success', $lineStat['lab_read'], $lineStat['lab_synced'], 0, [
+                        'range' => "{$summary['from']}..{$summary['to']}",
+                    ]);
+                }
+            }
+        } catch (Throwable $e) {
+            $summary['failed']++;
+            $summary['error'] = $e->getMessage();
+            Log::warning("SolutionAnalysis: syncRange lab gagal: {$e->getMessage()}");
+            $this->writeLog(null, 'item_hasil_analisa', $lineFilter ?: 'ALL', $to, 'failed', 0, 0, 1, [
+                'reason' => $e->getMessage(),
+                'range' => "{$summary['from']}..{$summary['to']}",
+            ]);
+        }
+
+        // -----------------------------------------------------------------
+        // 2. BATCH SYNC CHECKSHEET (pH, Temperature, Ampere)
+        // -----------------------------------------------------------------
+        foreach (self::CHECKSHEET_SOURCES as $source) {
+            try {
+                $csRows = $connection->table($source['table'].' as t')
+                    ->leftJoin('analisa_dan_proses as a', 'a.id', '=', 't.id_analisa_proses')
+                    ->whereIn(DB::raw('UPPER(t.line)'), $allowedAliases)
+                    ->whereDate('t.shift', '>=', $from->toDateString())
+                    ->whereDate('t.shift', '<=', $to->toDateString())
+                    ->whereNull('t.deleted_at')
+                    ->orderBy('t.shift')
+                    ->get([
+                        't.line',
+                        't.shift',
+                        DB::raw('t.'.$source['value_column'].' as nilai'),
+                        't.std_min',
+                        't.std_max',
+                        't.id_analisa_proses',
+                        'a.chemical',
+                    ]);
+
+                $csByDateLine = [];
+                foreach ($csRows as $r) {
+                    if (! is_numeric($r->nilai)) {
+                        continue;
+                    }
+                    $lineCode = $aliasToLine[strtoupper(trim((string) $r->line))] ?? null;
+                    if ($lineCode === null) {
+                        continue;
+                    }
+                    $dateIso = substr((string) $r->shift, 0, 10);
+                    if (strlen($dateIso) !== 10) {
+                        continue;
+                    }
+
+                    $csByDateLine[$dateIso][$lineCode][] = [
+                        'analisa_id' => $r->id_analisa_proses !== null ? (int) $r->id_analisa_proses : null,
+                        'chemical' => trim((string) ($r->chemical ?: $source['value_column'])),
+                        'value' => (float) $r->nilai,
+                        'hasil_akhir' => null,
+                        'min' => is_numeric($r->std_min) ? (float) $r->std_min : null,
+                        'max' => is_numeric($r->std_max) && (float) $r->std_max > 0 ? (float) $r->std_max : null,
+                        'unit' => '',
+                        'keterangan' => '',
+                        'executed_at' => (string) $r->shift,
+                    ];
+
+                    $summary['checksheet_read']++;
+                    $summary['by_line'][$lineCode]['checksheet_read']++;
+                }
+
+                if ($csByDateLine !== []) {
+                    DB::transaction(function () use ($csByDateLine, $schedulesByLine, $source, $force, $refreshSynced, &$summary, &$processedDates) {
+                        foreach ($csByDateLine as $dateIso => $linesMap) {
+                            $date = Carbon::parse($dateIso)->startOfDay();
+                            $dayCode = $date->format('D');
+                            $processedDates[$dateIso] = true;
+
+                            foreach ($linesMap as $lineCode => $rawRows) {
+                                $rows = collect($rawRows);
+                                $lineSchedules = ($schedulesByLine->get($lineCode) ?? collect())
+                                    ->filter(fn (SolutionAnalysisSchedule $s) => $this->matchesKeyword((string) $s->check_point, $source['keywords']));
+
+                                foreach ($lineSchedules as $schedule) {
+                                    if ($schedule->testCountOn($dayCode) > 0) {
+                                        $this->ensureItemsForDate($schedule, $date, $dayCode);
+                                    }
+                                    $st = $this->applyRowsDetailed($schedule, $date, $rows, $force, $refreshSynced);
+                                    $summary['checksheet_synced'] += $st['synced'];
+                                    $summary['by_line'][$lineCode]['checksheet_synced'] += $st['synced'];
+                                }
+                            }
+                        }
+                    });
+                }
+            } catch (Throwable $e) {
+                $summary['failed']++;
+                Log::warning("SolutionAnalysis: syncRange {$source['table']} gagal: {$e->getMessage()}");
+            }
+        }
+
+        $summary['dates_processed'] = count($processedDates);
+
+        return $summary;
+    }
+
+    /**
+     * Pastikan item tersedia pada tanggal non-jadwal ketika ERP memiliki data uji real
+     * untuk `erp_analisa_id` milik schedule ini (mis. pergeseran jadwal karena hari libur).
+     *
+     * @param  Collection<int, array<string, mixed>>  $rows
+     */
+    private function ensureErpMatchedItemsForDate(SolutionAnalysisSchedule $schedule, Carbon $date, Collection $rows): int
+    {
+        $parameters = collect($schedule->standard_parameters ?? []);
+        if ($parameters->isEmpty()) {
+            return 0;
+        }
+
+        $matchedParams = $parameters->filter(function (array $p) use ($rows) {
+            $aid = isset($p['analisa_id']) && is_numeric($p['analisa_id']) ? (int) $p['analisa_id'] : 0;
+
+            return $aid > 0 && $rows->contains(fn (array $r) => (int) ($r['analisa_id'] ?? 0) === $aid);
+        })->values();
+
+        if ($matchedParams->isEmpty()) {
+            return 0;
+        }
+
+        $created = 0;
+        $total = $matchedParams->count();
+
+        foreach ($matchedParams as $idx => $param) {
+            $aid = (int) ($param['analisa_id'] ?? 0);
+            $exists = SolutionAnalysisItem::query()
+                ->where('solution_analysis_schedule_id', $schedule->id)
+                ->whereDate('test_date', $date->toDateString())
+                ->where('erp_analisa_id', $aid)
+                ->exists();
+
+            if ($exists) {
+                continue;
+            }
+
+            $shift = $total === 1 ? 'Harian' : 'Tes '.($idx + 1);
+            // Hindari bentrok label shift bila sudah dipakai parameter lain pada hari yang sama
+            if (SolutionAnalysisItem::query()
+                ->where('solution_analysis_schedule_id', $schedule->id)
+                ->whereDate('test_date', $date->toDateString())
+                ->where('shift', $shift)
+                ->exists()) {
+                $shift = 'Tes '.($idx + 1).' (ERP)';
+            }
+
+            SolutionAnalysisItem::create([
+                'solution_analysis_schedule_id' => $schedule->id,
+                'test_date' => $date->toDateString(),
+                'shift' => $shift,
+                'parameter' => $param['chemical'] ?? null,
+                'erp_analisa_id' => $aid,
+                'status' => 'pending',
+            ]);
+
+            $created++;
+        }
+
+        return $created;
+    }
+
+    /**
+     * Terapkan baris ERP ke item pada tanggal tertentu dengan dukungan multi-pembacaan harian,
+     * perlindungan dokumen terkunci/manual, dan idempotensi sinkronisasi ulang.
+     *
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @return array{synced:int, updated:int, skipped_locked:int, skipped_manual:int}
+     */
+    private function applyRowsDetailed(
+        SolutionAnalysisSchedule $schedule,
+        Carbon $date,
+        Collection $rows,
+        bool $force = false,
+        bool $refreshSynced = true
+    ): array {
+        $result = ['synced' => 0, 'updated' => 0, 'skipped_locked' => 0, 'skipped_manual' => 0];
+
+        if ($rows->isEmpty()) {
+            return $result;
+        }
+
+        $items = $schedule->items()
+            ->whereDate('test_date', $date->toDateString())
+            ->orderBy('id')
+            ->get();
+
+        if ($items->isEmpty()) {
+            return $result;
+        }
+
+        $usedRowIndices = [];
+
+        foreach ($items as $item) {
+            if ($item->isApprovedLocked()) {
+                $result['skipped_locked']++;
+
+                continue;
+            }
+
+            $isPending = in_array($item->status, ['pending', 'overdue'], true);
+            $isPreviouslyErpSynced = $item->status === 'done'
+                && $item->executed_by === null
+                && str_contains((string) ($item->notes ?? ''), 'Sinkron ERP:');
+
+            if (! $isPending) {
+                if ($isPreviouslyErpSynced && $refreshSynced) {
+                    // Boleh disegarkan ulang dari ERP
+                } elseif ($force) {
+                    // Dipaksa timpa (non-locked)
+                } else {
+                    if ($item->executed_by !== null) {
+                        $result['skipped_manual']++;
+                    }
+
+                    continue;
+                }
+            }
+
+            [$matchedIdx, $row] = $this->pickErpRowForItem($schedule, $item, $rows, $usedRowIndices);
+            if ($row === null) {
+                continue;
+            }
+            if ($matchedIdx !== null) {
+                $usedRowIndices[$matchedIdx] = true;
+            }
+
+            $min = $row['min'] ?? $this->standardForItem($item, 'min') ?? $schedule->min_value;
+            $max = $row['max'] ?? $this->standardForItem($item, 'max') ?? $schedule->max_value;
+            $newValue = (float) $row['value'];
+            $newVerdict = $this->computeVerdict(
+                $newValue,
+                $min !== null ? (float) $min : null,
+                $max !== null ? (float) $max : null
+            );
+
+            $erpNote = 'Sinkron ERP: '.$row['chemical'].' (analisa#'.$row['analisa_id'].')';
+            if (! empty($row['hasil_akhir']) && abs((float) $row['hasil_akhir'] - $newValue) > 0.0001) {
+                $erpNote .= ' | Hasil akhir: '.rtrim(rtrim(number_format((float) $row['hasil_akhir'], 2, '.', ''), '0'), '.');
+            }
+            if (! empty($row['keterangan'])) {
+                $erpNote .= ' | Ket: '.$row['keterangan'];
+            }
+            $erpNote = mb_substr($erpNote, 0, 1000);
+
+            // Jika sudah pernah disinkronkan dan nilainya identik, tidak perlu menulis ulang
+            if ($isPreviouslyErpSynced
+                && $item->actual_value !== null
+                && abs((float) $item->actual_value - $newValue) < 0.0001
+                && $item->verdict === $newVerdict
+                && (string) $item->notes === $erpNote) {
+                continue;
+            }
+
+            $executedAt = $date->copy()->setTime(12, 0, 0);
+            if (! empty($row['executed_at']) && ! str_starts_with((string) $row['executed_at'], '0000-00-00')) {
+                try {
+                    $executedAt = Carbon::parse((string) $row['executed_at']);
+                } catch (Throwable) {
+                    $executedAt = $date->copy()->setTime(12, 0, 0);
+                }
+            }
+
+            $item->update([
+                'status' => 'done',
+                'actual_value' => $newValue,
+                'verdict' => $newVerdict,
+                'notes' => $isPreviouslyErpSynced ? $erpNote : mb_substr(trim(($item->notes && ! str_contains((string) $item->notes, 'Sinkron ERP:') ? $item->notes."\n" : '').$erpNote), 0, 1000),
+                'executed_at' => $executedAt,
+            ]);
+
+            $result['synced']++;
+            if (! $isPending) {
+                $result['updated']++;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Pilih baris ERP terbaik untuk satu item, memprioritaskan baris yang belum terpakai
+     * agar tes berulang pada hari yang sama (Tes 1, Tes 2) mendapat nilai masing-masing.
+     *
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @param  array<int, bool>  $usedRowIndices
+     * @return array{0: int|null, 1: array<string, mixed>|null}
+     */
+    private function pickErpRowForItem(
+        SolutionAnalysisSchedule $schedule,
+        SolutionAnalysisItem $item,
+        Collection $rows,
+        array $usedRowIndices
+    ): array {
+        $matchers = [];
+
+        if ($item->erp_analisa_id !== null) {
+            $aid = (int) $item->erp_analisa_id;
+            $matchers[] = fn (array $r) => (int) ($r['analisa_id'] ?? 0) === $aid;
+        }
+        if ($item->parameter) {
+            $param = (string) $item->parameter;
+            $matchers[] = fn (array $r) => $this->chemicalMatches((string) $r['chemical'], $param) > 0;
+        }
+        $cp = (string) $schedule->check_point;
+        $matchers[] = fn (array $r) => $this->chemicalMatches((string) $r['chemical'], $cp) > 0;
+
+        foreach ($matchers as $matcher) {
+            // Pass 1: cari baris yang belum digunakan item lain hari itu
+            foreach ($rows as $idx => $r) {
+                if (! isset($usedRowIndices[$idx]) && $matcher($r)) {
+                    return [(int) $idx, $r];
+                }
+            }
+            // Pass 2: bila hanya ada 1 baris ERP sementara jadwal meminta 2 tes, pakai baris cocok pertama
+            foreach ($rows as $idx => $r) {
+                if ($matcher($r)) {
+                    return [(int) $idx, $r];
+                }
+            }
+        }
+
+        return [null, null];
+    }
+
+    /**
      * Terapkan baris ERP ke item pending pada tanggal tertentu.
      *
      * Prioritas: `erp_analisa_id` (hasil sinkronisasi checksheet) -> nama chemical.
@@ -809,7 +1409,7 @@ class SolutionAnalysisService
      *
      * @return list<string>
      */
-    private function checkPointTokens(string $checkPoint): array
+    public function checkPointTokens(string $checkPoint): array
     {
         $parts = preg_split('/[\/,&+]|\s+dan\s+/i', $checkPoint) ?: [$checkPoint];
         $tokens = [];
@@ -881,7 +1481,7 @@ class SolutionAnalysisService
     /**
      * Skor kecocokan chemical ERP dengan check point jadwal.
      */
-    private function chemicalMatches(string $chemical, string $checkPoint): int
+    public function chemicalMatches(string $chemical, string $checkPoint): int
     {
         $chemical = $this->normalize($chemical);
         $checkPoint = $this->normalize($checkPoint);
@@ -947,7 +1547,7 @@ class SolutionAnalysisService
         return array_values(array_unique(array_filter($tokens)));
     }
 
-    private function normalize(string $value): string
+    public function normalize(string $value): string
     {
         return (string) preg_replace('/[^a-z0-9]+/', '', strtolower($value));
     }
@@ -1021,8 +1621,23 @@ class SolutionAnalysisService
     }
 
     /**
-     * @param  array<string, mixed>|null  $errorDetails
+     * Daftar line produksi untuk Report Analisa Harian (FES-PLB-2-008).
+     *
+     * @var array<string, string>
      */
+    public const REPORT_LINES = SolutionAnalysisReportService::REPORT_LINES;
+
+    /**
+     * Bangun data Report Analisa Harian (FES-PLB-2-008) terpisah per line untuk tanggal tertentu.
+     * Didelegasikan ke SolutionAnalysisReportService.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function buildDailyReportSheets(Carbon $date): array
+    {
+        return app(SolutionAnalysisReportService::class)->buildDailyReportSheets($date);
+    }
+
     private function writeLog(
         ?int $scheduleId,
         string $table,

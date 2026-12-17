@@ -206,20 +206,64 @@
                         </a>
 
                         <div class="my-2 mx-4 border-t border-white/15"></div>
-                        <p class="px-4 pb-1 text-[10px] uppercase tracking-wider text-white/50 sidebar-label">Divisi Kualitas &amp; QA</p>
+                        <p class="px-4 pb-1 text-[10px] uppercase tracking-wider text-white/50 sidebar-label">Divisi QA</p>
 
-                        <a href="{{ route('qa-schedule.index') }}" class="{{ $navLink(request()->routeIs('qa-schedule.*')) }}" title="Penjadwalan & Eksekusi Uji QA (SST, CASS, Thickness, Kalibrasi)">
+                        @php
+                            $qaActiveTab = request()->routeIs('qa-schedule.*') ? request()->query('tab', 'sst') : null;
+                        @endphp
+                        <div class="px-4 pt-1 pb-0.5 text-[9px] font-bold uppercase tracking-wider text-blue-200/80 sidebar-label">
+                            Pengujian &amp; Analisa Larutan
+                        </div>
+                        <a href="{{ route('qa-schedule.index', ['tab' => 'sst']) }}" class="{{ $navLink($qaActiveTab === 'sst') }}" title="SST — Schedule, In Progress &amp; List Hasil SST">
                             <span class="flex items-center gap-3 min-w-0">
                                 <i data-lucide="flask-conical" class="w-4 h-4 shrink-0 text-white/80"></i>
-                                <span class="sidebar-label truncate">Jadwal Uji QA</span>
+                                <span class="sidebar-label truncate">SST</span>
+                            </span>
+                            <i data-lucide="chevron-right" class="sidebar-chevron w-3.5 h-3.5 text-white/60 shrink-0"></i>
+                        </a>
+                        <a href="{{ route('qa-schedule.index', ['tab' => 'thickness']) }}" class="{{ $navLink($qaActiveTab === 'thickness') }}" title="Thickness — Schedule, Hasil &amp; Status">
+                            <span class="flex items-center gap-3 min-w-0">
+                                <i data-lucide="ruler" class="w-4 h-4 shrink-0 text-white/80"></i>
+                                <span class="sidebar-label truncate">Thickness</span>
+                            </span>
+                            <i data-lucide="chevron-right" class="sidebar-chevron w-3.5 h-3.5 text-white/60 shrink-0"></i>
+                        </a>
+                        <a href="{{ route('qa-schedule.index', ['tab' => 'cass']) }}" class="{{ $navLink($qaActiveTab === 'cass') }}" title="CASS Test — Schedule, In Progress &amp; List Hasil">
+                            <span class="flex items-center gap-3 min-w-0">
+                                <i data-lucide="test-tube-2" class="w-4 h-4 shrink-0 text-white/80"></i>
+                                <span class="sidebar-label truncate">CASS Test</span>
+                            </span>
+                            <i data-lucide="chevron-right" class="sidebar-chevron w-3.5 h-3.5 text-white/60 shrink-0"></i>
+                        </a>
+                        <a href="{{ route('qa-schedule.index', ['tab' => 'analisa']) }}" class="{{ $navLink($qaActiveTab === 'analisa' || request()->routeIs('solution-analysis.*')) }}" title="Analisa Chemical — Schedule, Hasil &amp; List Hasil Analisa">
+                            <span class="flex items-center gap-3 min-w-0">
+                                <i data-lucide="beaker" class="w-4 h-4 shrink-0 text-white/80"></i>
+                                <span class="sidebar-label truncate">Analisa Chemical</span>
+                            </span>
+                            <i data-lucide="chevron-right" class="sidebar-chevron w-3.5 h-3.5 text-white/60 shrink-0"></i>
+                        </a>
+                        <a href="{{ route('qa-schedule.index', ['tab' => 'kalibrasi']) }}" class="{{ $navLink($qaActiveTab === 'kalibrasi' || request()->routeIs('qa-calibration.*')) }}" title="Kalibrasi Eksternal &amp; Verifikasi Internal Alat Ukur (FES-PQA-0-002)">
+                            <span class="flex items-center gap-3 min-w-0">
+                                <i data-lucide="gauge" class="w-4 h-4 shrink-0 text-white/80"></i>
+                                <span class="sidebar-label truncate">Kalibrasi &amp; Verifikasi</span>
                             </span>
                             <i data-lucide="chevron-right" class="sidebar-chevron w-3.5 h-3.5 text-white/60 shrink-0"></i>
                         </a>
 
-                        <a href="{{ route('solution-analysis.index') }}" class="{{ $navLink(request()->routeIs('solution-analysis.*')) }}" title="Jadwal & Hasil Analisa Larutan Harian (FES-PLB-0-002)">
+                        <div class="px-4 pt-2 pb-0.5 text-[9px] font-bold uppercase tracking-wider text-blue-200/80 sidebar-label">
+                            Audit &amp; Meeting
+                        </div>
+                        <a href="{{ route('qa-schedule.index', ['tab' => 'audit']) }}" class="{{ $navLink($qaActiveTab === 'audit') }}" title="Audit — Schedule, Progress &amp; Hasil Audit">
                             <span class="flex items-center gap-3 min-w-0">
-                                <i data-lucide="beaker" class="w-4 h-4 shrink-0 text-white/80"></i>
-                                <span class="sidebar-label truncate">Analisa Larutan</span>
+                                <i data-lucide="shield-check" class="w-4 h-4 shrink-0 text-white/80"></i>
+                                <span class="sidebar-label truncate">Audit (ISO / Cust.)</span>
+                            </span>
+                            <i data-lucide="chevron-right" class="sidebar-chevron w-3.5 h-3.5 text-white/60 shrink-0"></i>
+                        </a>
+                        <a href="{{ route('qa-schedule.index', ['tab' => 'meeting']) }}" class="{{ $navLink($qaActiveTab === 'meeting') }}" title="Meeting Internal &amp; Meeting Eksternal">
+                            <span class="flex items-center gap-3 min-w-0">
+                                <i data-lucide="users" class="w-4 h-4 shrink-0 text-white/80"></i>
+                                <span class="sidebar-label truncate">Meeting Int. &amp; Eks.</span>
                             </span>
                             <i data-lucide="chevron-right" class="sidebar-chevron w-3.5 h-3.5 text-white/60 shrink-0"></i>
                         </a>
@@ -368,10 +412,15 @@
                             <span class="w-2 h-2 rounded-full bg-[#1cc88a]"></span>
                         </button>
 
-                        {{-- Notification Bell (SLA + Meeting/Audit + Due Date) --}}
+                        {{-- Notification Bell (SLA + Meeting/Audit + Kalibrasi + Due Date) --}}
                         @php
                             $meetingNotifs = app(\App\Services\MeetingNotificationService::class)->unreadForUser($user, $today);
-                            $totalBell = $alerts['total_count'] + $meetingNotifs->count();
+                            try {
+                                $calibAlerts = app(\App\Services\InstrumentCalibrationService::class)->calibrationAlertSummary($today);
+                            } catch (\Throwable) {
+                                $calibAlerts = ['overdue_count' => 0, 'due_7d_count' => 0, 'due_30d_count' => 0, 'total_urgent' => 0, 'top_items' => []];
+                            }
+                            $totalBell = $alerts['total_count'] + $meetingNotifs->count() + ($calibAlerts['total_urgent'] > 0 ? 1 : 0);
                         @endphp
                         <div class="relative" id="notif-wrapper">
                             <button type="button" onclick="toggleNotifDropdown()" class="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[#4e73df] hover:bg-blue-50 font-bold text-xs transition" title="Notifikasi SLA, Meeting/Audit & Due Date">
@@ -392,6 +441,51 @@
                                     <span class="text-[10px] font-mono text-blue-100">{{ $today->format('d-m-Y') }}</span>
                                 </div>
                                 <div class="max-h-[400px] overflow-y-auto divide-y divide-slate-100">
+                                    @if(($calibAlerts['total_urgent'] ?? 0) > 0 || ($calibAlerts['due_30d_count'] ?? 0) > 0)
+                                        <div class="p-3 bg-indigo-50/70">
+                                            <div class="flex items-center justify-between gap-2 mb-1.5">
+                                                <span class="text-[10px] font-extrabold uppercase text-indigo-900">
+                                                    Kalibrasi &amp; Verifikasi Alat Ukur
+                                                </span>
+                                                <a href="{{ route('qa-schedule.index', ['tab' => 'kalibrasi']) }}" class="text-[10px] font-bold text-[#4e73df] hover:underline">
+                                                    Buka Hub →
+                                                </a>
+                                            </div>
+                                            <div class="flex flex-wrap gap-1.5 mb-2 text-[10px] font-mono">
+                                                @if(($calibAlerts['overdue_count'] ?? 0) > 0)
+                                                    <span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">Overdue: {{ $calibAlerts['overdue_count'] }}</span>
+                                                @endif
+                                                @if(($calibAlerts['due_7d_count'] ?? 0) > 0)
+                                                    <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">≤7 Hari: {{ $calibAlerts['due_7d_count'] }}</span>
+                                                @endif
+                                                @if(($calibAlerts['due_30d_count'] ?? 0) > 0)
+                                                    <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold">8–30 Hari: {{ $calibAlerts['due_30d_count'] }}</span>
+                                                @endif
+                                            </div>
+                                            @if(!empty($calibAlerts['top_items']))
+                                                <div class="space-y-1.5">
+                                                    @foreach($calibAlerts['top_items'] as $ci)
+                                                        <div class="p-2 bg-white rounded border {{ $ci['severity'] === 'overdue' ? 'border-rose-200' : 'border-amber-200' }} flex items-center justify-between gap-2">
+                                                            <div class="min-w-0">
+                                                                <div class="font-bold text-[11px] {{ $ci['severity'] === 'overdue' ? 'text-rose-700' : 'text-slate-800' }} truncate">
+                                                                    [{{ $ci['code'] }}] {{ $ci['name'] }}
+                                                                </div>
+                                                                <div class="text-[10px] text-slate-500">
+                                                                    {{ $ci['type'] }} · Due {{ $ci['due_date'] }}
+                                                                    @if($ci['days_diff'] < 0)
+                                                                        (lewat {{ abs($ci['days_diff']) }} hari)
+                                                                    @else
+                                                                        (H-{{ $ci['days_diff'] }})
+                                                                    @endif
+                                                                </div>
+                                                            </div>
+                                                            <a href="{{ route('qa-schedule.index', ['tab' => 'kalibrasi']) }}" class="px-2 py-1 bg-indigo-600 text-white rounded text-[10px] font-bold shrink-0">Cek</a>
+                                                        </div>
+                                                    @endforeach
+                                                </div>
+                                            @endif
+                                        </div>
+                                    @endif
                                     @if($meetingNotifs->isNotEmpty())
                                         <div class="p-3 bg-amber-50/70">
                                             <div class="text-[10px] font-extrabold uppercase text-amber-800 mb-2">Meeting, Audit &amp; Due Date ({{ $meetingNotifs->count() }})</div>

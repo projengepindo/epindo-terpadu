@@ -32,9 +32,16 @@ class QaScheduleService
     const THICKNESS_LINES = ['PZ6', 'PZIR', 'PN1', 'PBR', 'PHC', 'PEN'];
 
     /**
-     * Working days: Senin–Sabtu (dari konvensi config/epindo.php).
+     * Working days QA (SST, CASS, Thickness): Senin–Jumat (Sabtu, Minggu & libur nasional OFF).
      */
-    const WORKING_DAYS = [1, 2, 3, 4, 5, 6];
+    const WORKING_DAYS = [1, 2, 3, 4, 5];
+
+    /**
+     * Cache per-tahun peta tanggal libur (YYYY-MM-DD => keterangan) dalam 1 lifecycle request.
+     *
+     * @var array<int, array<string, string>>
+     */
+    protected array $holidayCacheByYear = [];
 
     /**
      * Generate seluruh jadwal harian (SST + Thickness) untuk tanggal tertentu.
@@ -61,6 +68,46 @@ class QaScheduleService
     }
 
     /**
+     * Generate seluruh jadwal QA untuk 1 bulan penuh (dipisahkan per bulan):
+     * SST harian, Thickness harian, CASS bulanan, dan Analisa Chemical.
+     *
+     * @return array{sst: int, thickness: int, cass: int, analisa: int}
+     */
+    public function generateMonthlyAll(int $year, int $month): array
+    {
+        $start = Carbon::create($year, $month, 1)->startOfMonth();
+        $end = $start->copy()->endOfMonth();
+
+        $sstTotal = 0;
+        $thicknessTotal = 0;
+
+        $cursor = $start->copy();
+        while ($cursor->lte($end)) {
+            if ($this->isWorkingDay($cursor)) {
+                $sstTotal += $this->generateSstDaily($cursor->copy());
+                $thicknessTotal += $this->generateThicknessDaily($cursor->copy());
+            }
+            $cursor->addDay();
+        }
+
+        $cassTotal = $this->generateCassMonthly($year, $month);
+
+        $analisaTotal = 0;
+        if (class_exists(SolutionAnalysisService::class)) {
+            $analisaTotal = app(SolutionAnalysisService::class)->generateRange($start, $end);
+        }
+
+        Log::info("QaSchedule monthly {$year}-{$month} -> SST {$sstTotal}, Thickness {$thicknessTotal}, CASS {$cassTotal}, Analisa {$analisaTotal}.");
+
+        return [
+            'sst' => $sstTotal,
+            'thickness' => $thicknessTotal,
+            'cass' => $cassTotal,
+            'analisa' => $analisaTotal,
+        ];
+    }
+
+    /**
      * Generate jadwal SST harian untuk semua line dan grup warna aktif.
      *
      * Setiap grup warna menghasilkan 1 schedule dengan part dari rotasi
@@ -70,6 +117,10 @@ class QaScheduleService
      */
     public function generateSstDaily(Carbon $date): int
     {
+        if (! $this->isWorkingDay($date)) {
+            return 0;
+        }
+
         $program = QaProgram::where('code', self::PROGRAM_SST)->where('is_active', true)->first();
 
         if (! $program) {
@@ -80,7 +131,12 @@ class QaScheduleService
 
         $count = 0;
 
-        foreach (self::SST_LINES as $lineCode) {
+        $configuredLines = $program->programLines()->pluck('line_code')->all();
+        $sstLines = $configuredLines !== []
+            ? $program->programLines()->where('is_active', true)->pluck('line_code')->all()
+            : self::SST_LINES;
+
+        foreach ($sstLines as $lineCode) {
             $colorGroups = QaColorGroup::where('line_code', $lineCode)
                 ->where('is_active', true)
                 ->ordered()
@@ -128,6 +184,10 @@ class QaScheduleService
      */
     public function generateThicknessDaily(Carbon $date): int
     {
+        if (! $this->isWorkingDay($date)) {
+            return 0;
+        }
+
         $program = QaProgram::where('code', self::PROGRAM_THICKNESS)->where('is_active', true)->first();
 
         if (! $program) {
@@ -138,7 +198,12 @@ class QaScheduleService
 
         $count = 0;
 
-        foreach (self::THICKNESS_LINES as $lineCode) {
+        $configuredLines = $program->programLines()->pluck('line_code')->all();
+        $thicknessLines = $configuredLines !== []
+            ? $program->programLines()->where('is_active', true)->pluck('line_code')->all()
+            : self::THICKNESS_LINES;
+
+        foreach ($thicknessLines as $lineCode) {
             $exists = QaTestSchedule::where('qa_program_id', $program->id)
                 ->where('line_code', $lineCode)
                 ->where('test_date', $date)
@@ -277,63 +342,87 @@ class QaScheduleService
     }
 
     /**
-     * Periksa apakah tanggal adalah hari kerja (Senin–Sabtu, tanpa libur nasional).
-     *
-     * Menggunakan item_hari_kerja_hrd dari epindo_master bila tersedia,
-     * lainnya hitung dari konvensi lokal + national_holidays di config/epindo.php.
+     * Periksa apakah tanggal adalah hari kerja QA (Senin–Jumat, tanpa Sabtu/Minggu dan tanpa libur nasional/HRD).
      */
     public function isWorkingDay(Carbon $date): bool
     {
-        // Coba baca dari kalender HRD eksternal.
-        try {
-            $exists = DB::connection('epindo_master')
-                ->table('item_hari_kerja_hrd')
-                ->where('tanggal', $date->format('Y-m-d'))
-                ->where('is_hari_kerja', true)
-                ->exists();
-
-            if ($exists !== false) {
-                return $exists;
-            }
-        } catch (\Throwable $e) {
-            // External DB tidak tersedia, gunakan fallback lokal.
-        }
-
-        // Fallback: Senin–Sabtu, tanpa libur nasional.
-        $dayOfWeek = (int) $date->format('N'); // 1=Senin, 7=Minggu
-
-        if (! in_array($dayOfWeek, self::WORKING_DAYS, true)) {
-            return false;
-        }
-
-        $holidays = Config::get('epindo.national_holidays', []);
-
-        return ! in_array($date->format('Y-m-d'), $holidays, true);
+        return $this->nonWorkingReason($date) === null;
     }
 
     /**
-     * Ambil hari kerja terakhir dari bulan tertentu.
+     * Keterangan alasan hari OFF (Sabtu, Minggu, Libur Nasional / Cuti Bersama HRD), atau null bila hari kerja.
+     */
+    public function nonWorkingReason(Carbon $date): ?string
+    {
+        // Sabtu (6) dan Minggu (7) selalu OFF untuk schedule SST, CASS Test, dan Thickness.
+        $dayOfWeek = (int) $date->format('N'); // 1=Senin, 5=Jumat, 6=Sabtu, 7=Minggu
+        if ($dayOfWeek === 6) {
+            return 'Sabtu (OFF)';
+        }
+        if ($dayOfWeek === 7) {
+            return 'Minggu (OFF)';
+        }
+
+        $iso = $date->format('Y-m-d');
+        $holidays = $this->holidaysForYear((int) $date->year);
+        if (isset($holidays[$iso])) {
+            return $holidays[$iso];
+        }
+
+        return null;
+    }
+
+    /**
+     * Cek apakah tanggal termasuk hari libur nasional / cuti bersama HRD (termasuk yang jatuh pada Senin–Jumat).
+     */
+    public function holidayLabel(Carbon $date): ?string
+    {
+        $holidays = $this->holidaysForYear((int) $date->year);
+
+        return $holidays[$date->format('Y-m-d')] ?? null;
+    }
+
+    /**
+     * Peta tanggal libur nasional + cuti bersama HRD untuk satu tahun penuh (di-cache per tahun di memori).
+     *
+     * @return array<string, string>
+     */
+    protected function holidaysForYear(int $year): array
+    {
+        if (isset($this->holidayCacheByYear[$year])) {
+            return $this->holidayCacheByYear[$year];
+        }
+
+        $map = [];
+        foreach ((array) Config::get('epindo.national_holidays', []) as $iso) {
+            if (is_string($iso) && str_starts_with($iso, $year.'-')) {
+                $map[$iso] = 'Libur Nasional';
+            }
+        }
+
+        // Cek hari libur nasional / cuti bersama dari kalender HRD jika tersedia.
+        try {
+            $pmHolidays = app(PreventiveMaintenanceService::class)->holidayDates(
+                Carbon::create($year, 1, 1)->startOfDay(),
+                Carbon::create($year, 12, 31)->endOfDay()
+            );
+            foreach ($pmHolidays as $iso => $label) {
+                if (is_string($iso) && str_starts_with($iso, $year.'-')) {
+                    $map[$iso] = is_string($label) && trim($label) !== '' ? trim($label) : 'Libur Nasional';
+                }
+            }
+        } catch (\Throwable) {
+            // Abaikan bila tabel HRD tidak tersedia
+        }
+
+        return $this->holidayCacheByYear[$year] = $map;
+    }
+
+    /**
+     * Ambil hari kerja terakhir dari bulan tertentu (Senin–Jumat, bukan libur nasional).
      */
     public function getLastWorkingDayOfMonth(int $year, int $month): ?Carbon
     {
-        // Coba dari kalender HRD eksternal.
-        try {
-            $row = DB::connection('epindo_master')
-                ->table('item_hari_kerja_hrd')
-                ->whereYear('tanggal', $year)
-                ->whereMonth('tanggal', $month)
-                ->where('is_hari_kerja', true)
-                ->orderByDesc('tanggal')
-                ->first();
-
-            if ($row) {
-                return Carbon::parse($row->tanggal);
-            }
-        } catch (\Throwable $e) {
-            // External DB tidak tersedia, gunakan fallback lokal.
-        }
-
-        // Fallback: cari mundur dari akhir bulan.
         $lastDay = Carbon::create($year, $month, 1)->endOfMonth();
 
         for ($i = 0; $i < 31; $i++) {
@@ -378,32 +467,107 @@ class QaScheduleService
     }
 
     /**
+     * Ambil pool part aktif dari part_all (DB induk ERP via epindo_master) sesuai line dan grup warna.
+     *
+     * @return array<int, array{part_id: string, partname: string, partno: string, part_code: string, customer_name: string, spec: string, mikron: float|null, color: string}>
+     */
+    public function getPartsForLineAndColor(string $lineCode, ?string $groupName = null): array
+    {
+        if (app()->runningUnitTests()) {
+            return $this->fetchPartPool($lineCode, $groupName);
+        }
+
+        $cacheKey = 'qa_part_pool:'.strtoupper(trim($lineCode)).':'.strtolower(trim((string) ($groupName ?? 'all')));
+
+        return \Illuminate\Support\Facades\Cache::remember(
+            $cacheKey,
+            now()->addMinutes(10),
+            fn () => $this->fetchPartPool($lineCode, $groupName)
+        );
+    }
+
+    /**
      * Ambil pool part aktif dari part_all (DB induk ERP via epindo_master).
      *
-     * @return array<int, array{part_id: string, partname: string}>
+     * Kolom line di project_epindo.part_all adalah processline1/processline2/processline3
+     * (dengan alias PHC -> PHC1) dan warna di color1/color2/color3.
+     *
+     * @return array<int, array{part_id: string, partname: string, partno: string, part_code: string, customer_name: string, spec: string, mikron: float|null, color: string}>
      */
-    protected function fetchPartPool(string $lineCode, string $groupName): array
+    protected function fetchPartPool(string $lineCode, ?string $groupName = null): array
     {
-        try {
-            $query = DB::connection('epindo_master')
-                ->table('part_all as p')
-                ->select('p.part_id', 'p.partname', 'p.color1', 'p.partstatus')
-                ->where('p.partstatus', 'Continue')
-                ->where('p.color1', $groupName);
+        if (! (bool) Config::get('epindo_master.enabled', false)) {
+            return [];
+        }
 
-            // Jika tabel part_all memiliki kolom line, filter juga oleh line.
-            if ($this->columnExistsOnMaster('part_all', 'line_code')) {
-                $query->where('p.line_code', $lineCode);
-            } elseif ($this->columnExistsOnMaster('part_all', 'line')) {
-                $query->where('p.line', $lineCode);
+        try {
+            $conn = DB::connection('epindo_master');
+            $lineAliases = $this->erpLineAliases($lineCode);
+            $hasProcessLine = $this->columnExistsOnMaster('part_all', 'processline1');
+            $hasLineCode = ! $hasProcessLine && $this->columnExistsOnMaster('part_all', 'line_code');
+            $hasLine = ! $hasProcessLine && ! $hasLineCode && $this->columnExistsOnMaster('part_all', 'line');
+
+            $query = $conn->table('part_all as p')
+                ->leftJoin('mstcustomer as c', 'c.cus_id', '=', 'p.cus_id')
+                ->select([
+                    'p.part_id',
+                    'p.part_code',
+                    'p.partno',
+                    'p.partname',
+                    'p.spec',
+                    'p.spec_baru',
+                    'p.mikron',
+                    'p.color1',
+                    'p.plattingtype',
+                    'p.cus_code',
+                    'c.cus_name',
+                ])
+                ->where('p.partstatus', 'Continue');
+
+            if ($hasProcessLine) {
+                $query->where(function ($q) use ($lineAliases, $groupName) {
+                    $q->where(function ($q1) use ($lineAliases, $groupName) {
+                        $q1->whereIn('p.processline1', $lineAliases);
+                        $this->applyColorFilter($q1, 'p.color1', $groupName);
+                    })->orWhere(function ($q2) use ($lineAliases, $groupName) {
+                        $q2->whereIn('p.processline2', $lineAliases);
+                        $this->applyColorFilter($q2, 'p.color2', $groupName);
+                    })->orWhere(function ($q3) use ($lineAliases, $groupName) {
+                        $q3->whereIn('p.processline3', $lineAliases);
+                        $this->applyColorFilter($q3, 'p.color3', $groupName);
+                    });
+                });
+            } else {
+                if ($hasLineCode) {
+                    $query->whereIn('p.line_code', $lineAliases);
+                } elseif ($hasLine) {
+                    $query->whereIn('p.line', $lineAliases);
+                }
+                $this->applyColorFilter($query, 'p.color1', $groupName);
             }
 
-            $rows = $query->get();
+            $rows = $query->orderBy('p.partname')->get();
 
             return $rows->map(function ($row) {
+                $rawSpec = trim((string) ($row->spec_baru ?? $row->spec ?? $row->plattingtype ?? ''));
+                $color = trim((string) ($row->color1 ?? ''));
+                if (strtolower($color) === 'null') {
+                    $color = '';
+                }
+                $spec = $rawSpec;
+                if ($spec !== '' && $color !== '' && ! str_contains(strtolower($spec), strtolower($color))) {
+                    $spec .= ' / '.$color;
+                }
+
                 return [
-                    'part_id' => $row->part_id,
-                    'partname' => $row->partname,
+                    'part_id' => (string) $row->part_id,
+                    'partname' => trim((string) ($row->partname ?? '')),
+                    'partno' => trim((string) ($row->partno ?? $row->part_code ?? '')),
+                    'part_code' => trim((string) ($row->part_code ?? '')),
+                    'customer_name' => trim((string) ($row->cus_name ?? $row->cus_code ?? '')),
+                    'spec' => $spec,
+                    'mikron' => isset($row->mikron) && (float) $row->mikron > 0 ? (float) $row->mikron : null,
+                    'color' => $color,
                 ];
             })->all();
         } catch (\Throwable $e) {
@@ -411,6 +575,45 @@ class QaScheduleService
 
             return [];
         }
+    }
+
+    /**
+     * Alias kode line pada tabel part_all (mis. PHC -> PHC1).
+     *
+     * @return list<string>
+     */
+    protected function erpLineAliases(string $lineCode): array
+    {
+        $code = strtoupper(trim($lineCode));
+        $aliases = (array) Config::get("epindo.lines.{$code}.aliases", [$code]);
+        if ($aliases === []) {
+            $aliases = [$code];
+        }
+
+        return array_values(array_unique(array_map('strtoupper', $aliases)));
+    }
+
+    /**
+     * Filter kolom warna pada part_all sesuai nama grup warna QA.
+     */
+    protected function applyColorFilter($query, string $column, ?string $groupName): void
+    {
+        if ($groupName === null || trim($groupName) === '') {
+            return;
+        }
+
+        $trimmed = trim($groupName);
+        if (strcasecmp($trimmed, 'Tanpa Warna') === 0) {
+            $query->where(function ($cq) use ($column) {
+                $cq->whereNull($column)
+                    ->orWhereRaw("TRIM(COALESCE({$column}, '')) = ''")
+                    ->orWhereRaw("LOWER(TRIM({$column})) = 'null'");
+            });
+
+            return;
+        }
+
+        $query->whereRaw("LOWER(TRIM(COALESCE({$column}, ''))) = ?", [strtolower($trimmed)]);
     }
 
     /**

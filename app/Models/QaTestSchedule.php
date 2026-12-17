@@ -15,14 +15,18 @@ class QaTestSchedule extends Model
     use HasFactory;
 
     protected $fillable = [
-        'qa_program_id', 'line_code', 'qa_color_group_id', 'part_id', 'part_name',
-        'test_date', 'due_date', 'status', 'executed_at', 'executed_by', 'notes',
+        'document_no', 'qa_program_id', 'line_code', 'qa_color_group_id', 'part_id', 'part_name',
+        'test_date', 'due_date', 'status', 'started_at', 'executed_at', 'executed_by',
+        'approval_status', 'approved_by', 'approved_at', 'is_locked', 'notes',
     ];
 
     protected $casts = [
         'test_date' => 'date',
         'due_date' => 'date',
+        'started_at' => 'datetime',
         'executed_at' => 'datetime',
+        'approved_at' => 'datetime',
+        'is_locked' => 'boolean',
     ];
 
     public function program(): BelongsTo
@@ -38,6 +42,28 @@ class QaTestSchedule extends Model
     public function executedBy()
     {
         return $this->belongsTo(User::class, 'executed_by');
+    }
+
+    public function approvedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function isApprovedLocked(): bool
+    {
+        return (bool) $this->is_locked || $this->approval_status === 'approved';
+    }
+
+    public function canBeEditedBy(?User $user): bool
+    {
+        if (! $user || ! $user->is_active || $user->role === \App\Enums\Role::Viewer) {
+            return false;
+        }
+        if ($this->isApprovedLocked()) {
+            return $user->isSuperAdmin();
+        }
+
+        return true;
     }
 
     public function result(): HasOne

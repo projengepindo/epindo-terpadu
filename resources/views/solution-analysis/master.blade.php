@@ -29,6 +29,10 @@
             </p>
         </div>
         <div class="flex items-center gap-2">
+            <a href="{{ route('qa-schedule.index', array_filter(['tab' => 'analisa', 'sub' => 'schedule', 'line' => $lineFilter])) }}"
+               class="px-3 py-2 bg-[#4e73df] hover:bg-[#3c5fc2] text-white rounded-lg text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap">
+                <i data-lucide="calendar-days" class="w-3.5 h-3.5"></i> Master Schedule Bulanan (Tgl 1–31)
+            </a>
             <a href="{{ route('solution-analysis.index') }}"
                class="px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-[#d1d3e2] rounded-lg text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap">
                 <i data-lucide="list-checks" class="w-3.5 h-3.5"></i> Checklist Harian
@@ -86,45 +90,12 @@
                                     @foreach(array_keys($days) as $dayCode)
                                         @php
                                             $mark = $schedule->schedule_days[$dayCode] ?? null;
-                                            $dayColor = 'slate'; // default: tidak dijadwalkan
-                                            $dayTitle = 'Tidak dijadwalkan';
-                                            $showMark = $mark ?: '·';
-                                            
-                                            if ($mark) {
-                                                // Find items for this day of week
-                                                $dayItems = $schedule->items->filter(function ($item) use ($dayCode) {
-                                                    return $item->test_date->format('D') === $dayCode;
-                                                });
-                                                
-                                                if ($dayItems->isNotEmpty()) {
-                                                    $doneItem = $dayItems->firstWhere('status', 'done');
-                                                    if ($doneItem) {
-                                                        if ($doneItem->verdict === 'pass') {
-                                                            $dayColor = 'emerald'; $dayTitle = 'PASS - Dalam standar';
-                                                        } elseif ($doneItem->verdict === 'fail') {
-                                                            $dayColor = 'rose'; $dayTitle = 'FAIL - Di luar standar';
-                                                        } elseif ($doneItem->verdict === 'warning') {
-                                                            $dayColor = 'amber'; $dayTitle = 'WARNING - Mendekati batas';
-                                                        } else {
-                                                            $dayColor = 'blue'; $dayTitle = 'Selesai (tanpa verdict)';
-                                                        }
-                                                    } elseif ($dayItems->firstWhere('status', 'pending')) {
-                                                        $dayColor = 'blue'; $dayTitle = 'Pending - Menunggu pengisian';
-                                                    } elseif ($dayItems->firstWhere('status', 'skipped')) {
-                                                        $dayColor = 'slate'; $dayTitle = 'Dilewati';
-                                                    } else {
-                                                        $dayColor = 'slate'; $dayTitle = 'Belum dilaksanakan';
-                                                    }
-                                                } else {
-                                                    // Scheduled but no items yet (future date)
-                                                    $dayColor = 'blue'; $dayTitle = 'Dijadwalkan - Belum tiba hari';
-                                                }
-                                            }
+                                            $testCount = is_string($mark) ? substr_count($mark, 'O') : 0;
                                         @endphp
                                         <td class="py-1.5 px-2 text-center">
                                             @if($mark)
-                                                <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-{{ $dayColor }}-500 text-white text-xs font-extrabold"
-                                                      title="{{ $dayTitle }}">{{ $mark }}</span>
+                                                <span class="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-white border-2 border-[#4e73df] text-[#4e73df] font-mono text-[10px] font-extrabold"
+                                                      title="Jadwal {{ $days[$dayCode] }}: {{ $testCount }}x pengujian ({{ $mark }})">{{ $mark }}</span>
                                             @else
                                                 <span class="text-slate-300">·</span>
                                             @endif

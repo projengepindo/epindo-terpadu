@@ -16,6 +16,7 @@ class QaTestResult extends Model
     protected $fillable = [
         'qa_test_schedule_id', 'verdict', 'white_rust_before', 'red_rust_before',
         'actual_hours', 'measured_mikron', 'min_required_mikron', 'notes',
+        'report_data', 'illustration_72h_path', 'illustration_240h_path',
     ];
 
     protected $casts = [
@@ -25,6 +26,7 @@ class QaTestResult extends Model
         'actual_hours' => 'integer',
         'measured_mikron' => 'decimal:2',
         'min_required_mikron' => 'decimal:2',
+        'report_data' => 'array',
     ];
 
     public function schedule(): BelongsTo

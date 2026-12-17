@@ -329,8 +329,9 @@
                 <a id="pm-api-link" href="#" target="_blank" class="px-3 py-2 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-[#d1d3e2] text-xs font-mono font-bold transition">
                     JSON API ↗
                 </a>
-                <a id="pm-secondary-link" href="#" class="hidden px-3 py-2 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-[#d1d3e2] text-xs font-bold transition">
-                    <span id="pm-secondary-label">Buka Modul PM</span>
+                <a id="pm-secondary-link" href="#" class="hidden px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold items-center gap-1.5 shadow-xs transition">
+                    <i data-lucide="calendar-check-2" class="w-3.5 h-3.5"></i>
+                    <span id="pm-secondary-label">Buka Modul</span> →
                 </a>
             </div>
             <a id="pm-open-link" href="#" class="px-4 py-2 rounded-lg btn-epindo-blue text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition">
@@ -452,8 +453,10 @@
                 secondaryLink.href = mod.secondary_url;
                 document.getElementById('pm-secondary-label').textContent = mod.secondary_label || 'Buka Modul';
                 secondaryLink.classList.remove('hidden');
+                secondaryLink.classList.add('inline-flex');
             } else {
                 secondaryLink.classList.add('hidden');
+                secondaryLink.classList.remove('inline-flex');
             }
         }
 

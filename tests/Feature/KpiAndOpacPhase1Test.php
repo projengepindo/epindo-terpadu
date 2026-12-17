@@ -217,7 +217,7 @@ class KpiAndOpacPhase1Test extends TestCase
         ]);
 
         $this->withToken($plainToken)
-            ->postJson("/api/ingest/{$source->slug}", [
+            ->postJson(route('api.ingest', $source), [
                 'period' => '2026-03',
                 'items' => [['kpi_code' => 'KA-01', 'actual_value' => 99]],
             ])
@@ -226,7 +226,7 @@ class KpiAndOpacPhase1Test extends TestCase
         // Active source still blocked on Locked period (422)
         $source->update(['is_active' => true]);
         $this->withToken($plainToken)
-            ->postJson("/api/ingest/{$source->slug}", [
+            ->postJson(route('api.ingest', $source), [
                 'period' => '2026-03',
                 'items' => [['kpi_code' => 'KA-01', 'actual_value' => 99]],
             ])
@@ -294,10 +294,10 @@ class KpiAndOpacPhase1Test extends TestCase
             'planned_hours_per_month' => 440,
         ]);
 
-        $costItem = OpacItem::create(['opac_plan_id' => $plan->id, 'sort_order' => 1, 'section_code' => 'cost_down', 'item_name' => 'Cost Down', 'unit' => 'Juta']);
-        $fiveSItem = OpacItem::create(['opac_plan_id' => $plan->id, 'sort_order' => 2, 'section_code' => '5s', 'item_name' => '5S', 'unit' => 'Poin']);
-        $safetyItem = OpacItem::create(['opac_plan_id' => $plan->id, 'sort_order' => 3, 'section_code' => 'safety', 'item_name' => 'Safety', 'unit' => '%']);
-        $ssItem = OpacItem::create(['opac_plan_id' => $plan->id, 'sort_order' => 4, 'section_code' => 'ss', 'item_name' => 'SS', 'unit' => 'Ide/Org']);
+        $costItem = OpacItem::create(['opac_plan_id' => $plan->id, 'sort_order' => 1, 'section_code' => 'cost_down', 'theme' => 'Cost Down']);
+        $fiveSItem = OpacItem::create(['opac_plan_id' => $plan->id, 'sort_order' => 2, 'section_code' => '5s', 'theme' => '5S']);
+        $safetyItem = OpacItem::create(['opac_plan_id' => $plan->id, 'sort_order' => 3, 'section_code' => 'safety', 'theme' => 'Safety']);
+        $ssItem = OpacItem::create(['opac_plan_id' => $plan->id, 'sort_order' => 4, 'section_code' => 'ss', 'theme' => 'Suggestion System']);
 
         $cd = OpacCostDown::create(['opac_plan_id' => $plan->id, 'month' => 3, 'line' => 'PZ6', 'title' => 'Hemat Chem', 'category' => 'Chemical', 'saving_juta' => 12.5]);
         $fs = OpacFiveSAudit::create(['opac_plan_id' => $plan->id, 'month' => 3, 'line' => 'PZ6', 'seiri' => 90, 'seiton' => 90, 'seiso' => 90, 'seiketsu' => 90, 'shitsuke' => 90, 'avg_score' => 90]);

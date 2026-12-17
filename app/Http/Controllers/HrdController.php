@@ -249,24 +249,22 @@ class HrdController extends Controller
                     try {
                         $joinDate = Carbon::parse((string) $e->waktu_bergabung)->startOfDay();
                     } catch (\Throwable) {
+                        $joinDate = null;
                     }
-                }
-                $isCurrActive = strtoupper(trim((string) ($e->keterangan ?? ''))) === 'AKTIF';
-                $endDate = null;
-                if (! $isCurrActive) {
-                    $rawEnd = $e->tgl_berakhir_kontrak ?: ($e->updated_at ?: null);
-                    if ($rawEnd) {
-                        try {
-                            $endDate = Carbon::parse((string) $rawEnd)->startOfDay();
-                        } catch (\Throwable) {
+                    $isCurrActive = strtoupper(trim((string) ($e->keterangan ?? ''))) === 'AKTIF';
+                    $endDate = null;
+                    if (! $isCurrActive) {
+                        $rawEnd = $e->tgl_berakhir_kontrak ?: ($e->updated_at ?: null);
+                        if ($rawEnd) {
+                            try {
+                                $endDate = Carbon::parse((string) $rawEnd)->startOfDay();
+                            } catch (\Throwable) {
+                            }
                         }
                     }
-                }
 
-                return [$joinDate, $isCurrActive, $endDate];
-            };
-
-            $isActiveAt = function ($e, Carbon $asOf) use ($resolveDates): bool {
+                    return $endDate && $endDate->between($today, $in30Days);
+                });
                 [$joinDate, $isCurrActive, $endDate] = $resolveDates($e);
                 if ($joinDate && $joinDate->gt($asOf)) {
                     return false;
@@ -519,55 +517,44 @@ class HrdController extends Controller
                         ->where('lb.tgl_mulai', '>=', $rangeStart)
                         ->where('lb.tgl_mulai', '<', $rangeEndExclusive)
                 )->count();
+            
+            if ($tab === 'leave-overtime') {
+                $cRows = $applyKaryawanSqlFilter(
+                    $m->table('pemakaian_cuti as pc')
+                        ->leftJoin('karyawan_all as k', 'k.id', '=', 'pc.id_karyawan_all')
+                        ->where('pc.tgl_mulai', '>=', $rangeStart)
+                        ->where('pc.tgl_mulai', '<', $rangeEndExclusive)
+                )
+                    ->orderByDesc('pc.tgl_mulai')
+                    ->limit(100)
+                    ->get(['k.nik', 'k.nama', 'k.divisi', 'k.lane', 'k.sub_departemen', 'k.posisi', 'pc.no_surat', 'pc.jenis_cuti', 'pc.tgl_mulai', 'pc.tgl_selesai', 'pc.jml_cuti', 'pc.sisa', 'pc.keterangan']);
+                $cutiGrouped = $groupByOrg($cRows);
+
+                $iRows = $applyKaryawanSqlFilter(
+                    $m->table('izin_setengah_hari as iz')
+                        ->leftJoin('karyawan_all as k', 'k.id', '=', 'iz.id_karyawan_all')
+                        ->whereNull('iz.deleted_at')
+                        ->where('iz.tanggal', '>=', $rangeStart)
+                        ->where('iz.tanggal', '<', $rangeEndExclusive)
+                )
+                    ->orderByDesc('iz.tanggal')
+                    ->limit(80)
+                    ->get(['k.nik', 'k.nama', 'k.divisi', 'k.lane', 'k.sub_departemen', 'k.posisi', 'iz.tanggal', 'iz.jam_keluar', 'iz.jam_kembali', 'iz.total_jam', 'iz.jenis_izin', 'iz.keterangan']);
+                $izinGrouped = $groupByOrg($iRows);
+
+                $lRows = $applyKaryawanSqlFilter(
+                    $m->table('lembur_karyawan as lb')
+                        ->leftJoin('karyawan_all as k', 'k.id', '=', 'lb.id_karyawan_all')
+                        ->where('lb.tgl_mulai', '>=', $rangeStart)
+                        ->where('lb.tgl_mulai', '<', $rangeEndExclusive)
+                )
+                    ->orderByDesc('lb.tgl_mulai')
+                    ->limit(100)
+                    ->get(['k.nik', 'k.nama', 'k.divisi', 'k.lane', 'k.sub_departemen', 'k.posisi', 'lb.tgl_mulai', 'lb.jam_lembur_awal', 'lb.jam_lembur_akhir', 'lb.jam_lembur_non_schedule', 'lb.keterangan']);
+                $lemburGrouped = $groupByOrg($lRows);
+            }
 
             if ($tab === 'development') {
-                $mRows = $m->table('mutasi_demosi_promosi')
-                    ->whereNull('deleted_at')
-                    ->orderByDesc('tgl_mulai')
-                    ->limit(100)
-                    ->get()
-                    ->map(function ($r) {
-                        $r->divisi = $r->divisi_baru ?: $r->divisi_lama;
-                        $r->lane = $r->departemen_baru ?: $r->departemen_lama;
-                        $r->sub_departemen = $r->sub_departemen_baru ?: $r->sub_departemen_lama;
-
-                if ($tab === 'leave-overtime') {
-                    $cRows = $applyKaryawanSqlFilter(
-                        $m->table('pemakaian_cuti as pc')
-                            ->leftJoin('karyawan_all as k', 'k.id', '=', 'pc.id_karyawan_all')
-                            ->where('pc.tgl_mulai', '>=', $rangeStart)
-                            ->where('pc.tgl_mulai', '<', $rangeEndExclusive)
-                    )
-                        ->orderByDesc('pc.tgl_mulai')
-                        ->limit(100)
-                        ->get(['k.nik', 'k.nama', 'k.divisi', 'k.lane', 'k.sub_departemen', 'k.posisi', 'pc.no_surat', 'pc.jenis_cuti', 'pc.tgl_mulai', 'pc.tgl_selesai', 'pc.jml_cuti', 'pc.sisa', 'pc.keterangan']);
-                    $cutiGrouped = $groupByOrg($cRows);
-
-                    $iRows = $applyKaryawanSqlFilter(
-                        $m->table('izin_setengah_hari as iz')
-                            ->leftJoin('karyawan_all as k', 'k.id', '=', 'iz.id_karyawan_all')
-                            ->whereNull('iz.deleted_at')
-                            ->where('iz.tanggal', '>=', $rangeStart)
-                            ->where('iz.tanggal', '<', $rangeEndExclusive)
-                    )
-                        ->orderByDesc('iz.tanggal')
-                        ->limit(80)
-                        ->get(['k.nik', 'k.nama', 'k.divisi', 'k.lane', 'k.sub_departemen', 'k.posisi', 'iz.tanggal', 'iz.jam_keluar', 'iz.jam_kembali', 'iz.total_jam', 'iz.jenis_izin', 'iz.keterangan']);
-                    $izinGrouped = $groupByOrg($iRows);
-
-                    $lRows = $applyKaryawanSqlFilter(
-                        $m->table('lembur_karyawan as lb')
-                            ->leftJoin('karyawan_all as k', 'k.id', '=', 'lb.id_karyawan_all')
-                            ->where('lb.tgl_mulai', '>=', $rangeStart)
-                            ->where('lb.tgl_mulai', '<', $rangeEndExclusive)
-                    )
-                        ->orderByDesc('lb.tgl_mulai')
-                        ->limit(100)
-                        ->get(['k.nik', 'k.nama', 'k.divisi', 'k.lane', 'k.sub_departemen', 'k.posisi', 'lb.tgl_mulai', 'lb.jam_lembur_awal', 'lb.jam_lembur_akhir', 'lb.jam_lembur_non_schedule', 'lb.keterangan']);
-                    $lemburGrouped = $groupByOrg($lRows);
-                }
-
-                if ($tab === 'development') {
                     $mRows = $m->table('mutasi_demosi_promosi')
                         ->whereNull('deleted_at')
                         ->orderByDesc('tgl_mulai')
@@ -584,10 +571,8 @@ class HrdController extends Controller
                             if ($divFilter !== '' && strcasecmp((string) ($r->divisi ?? ''), $divFilter) !== 0) {
                                 return false;
                             }
-                        }
-
-                        return true;
-                    })->values();
+                            return true;
+                        })->values();
                 $mutasiGrouped = $groupByOrg($mRows);
 
                 $pRows = $applyKaryawanSqlFilter(
@@ -610,10 +595,12 @@ class HrdController extends Controller
                         ->get(['k.nik', 'k.nama', 'k.divisi', 'k.lane', 'k.sub_departemen', 'k.posisi', 'tk.periode', 'tk.jenis']);
                     $trainingGrouped = $groupByOrg($tRows);
                 }
-            } catch (\Throwable) {
-                Cache::put('epindo_master.available', false, 60);
-            }
-        } catch (\Throwable) {
+
+            } // end if ($tab === 'development')
+        } // end try
+
+        catch (\Throwable) {
+            Cache::put('epindo_master.available', false, 60);
         }
 
         $analysis = [];

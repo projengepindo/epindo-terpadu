@@ -12,6 +12,12 @@
             <p class="text-xs text-slate-500">{{ $division->description ?? 'Ringkasan departemen, KPI, dan karyawan divisi.' }}</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+            @if((int) $division->id === 3 || str_contains(strtoupper((string) $division->code), 'QA') || $division->departments->contains(fn ($d) => strtoupper((string) $d->code) === 'QA'))
+                <a href="{{ route('qa-schedule.index') }}"
+                   class="inline-flex items-center gap-1.5 rounded-lg bg-[#4e73df] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3c5fc2]">
+                    QA Schedule
+                </a>
+            @endif
             <a href="{{ route('preventive-maintenance.index') }}#master-schedule"
                class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
                 Schedule Maintenance

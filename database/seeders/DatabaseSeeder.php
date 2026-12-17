@@ -33,6 +33,8 @@ class DatabaseSeeder extends Seeder
             QaMasterSeeder::class,
             // Master jadwal & pemetaan ERP analisa larutan harian (FES-PLB-0-002).
             SolutionAnalysisSeeder::class,
+            // Data awal permanen Master Alat Ukur Kalibrasi Eksternal & Verifikasi Internal (FES-PQA-0-002).
+            InstrumentCalibrationSeeder::class,
             // Golden set untuk evaluasi retrieval Engineering AI Agent.
             EngAiGoldenSetSeeder::class,
         ]);

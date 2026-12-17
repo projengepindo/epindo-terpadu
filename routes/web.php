@@ -18,6 +18,7 @@ use App\Http\Controllers\GuideController;
 use App\Http\Controllers\HrdController;
 use App\Http\Controllers\ImportDummyController;
 use App\Http\Controllers\IncomingController;
+use App\Http\Controllers\InstrumentCalibrationController;
 use App\Http\Controllers\IntegrationController;
 use App\Http\Controllers\KpiController;
 use App\Http\Controllers\KpiTargetController;
@@ -34,6 +35,7 @@ use App\Http\Controllers\PeriodController;
 use App\Http\Controllers\PreventiveMaintenanceController;
 use App\Http\Controllers\ProcurementController;
 use App\Http\Controllers\ProgressController;
+use App\Http\Controllers\QaMasterItemController;
 use App\Http\Controllers\QaScheduleController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RescheduleController;
@@ -628,6 +630,10 @@ Route::middleware('auth')->group(function () {
         Route::get('/{meetingAudit}/print', [MeetingAuditController::class, 'print'])->name('print');
         Route::post('/{meetingAudit}/action-items', [MeetingAuditController::class, 'storeActionItem'])->name('action-items.store');
         Route::patch('/action-items/{actionItem}', [MeetingAuditController::class, 'updateActionItem'])->name('action-items.update');
+        Route::post('/qa-schedule', [MeetingAuditController::class, 'storeQaSchedule'])->name('qa-schedule.store');
+        Route::post('/{meetingAudit}/mr-check', [MeetingAuditController::class, 'mrCheck'])->name('mr-check');
+        Route::post('/{meetingAudit}/approve', [MeetingAuditController::class, 'approve'])->name('approve');
+        Route::post('/{meetingAudit}/unlock', [MeetingAuditController::class, 'unlock'])->name('unlock');
         Route::post('/notifications/{notification}/read', [MeetingAuditController::class, 'markNotificationRead'])->name('notifications.read');
     });
 
@@ -647,12 +653,60 @@ Route::middleware('auth')->group(function () {
     */
     Route::prefix('qa-schedule')->name('qa-schedule.')->group(function () {
         Route::get('/', [QaScheduleController::class, 'index'])->name('index');
+        Route::get('/export-excel', [QaScheduleController::class, 'exportExcel'])->name('export-excel');
+        Route::middleware('role:super_admin,management,division_head')->group(function () {
+            Route::post('/generate', [QaScheduleController::class, 'generate'])->name('generate');
+            Route::post('/generate-month', [QaScheduleController::class, 'generateMonth'])->name('generate-month');
+            Route::delete('/month', [QaScheduleController::class, 'destroyMonth'])->name('destroy-month');
+            Route::patch('/{schedule}/schedule', [QaScheduleController::class, 'updateSchedule'])->name('schedule.update');
+            Route::post('/{schedule}/reschedule', [QaScheduleController::class, 'reschedule'])->name('reschedule');
+            Route::delete('/{schedule}', [QaScheduleController::class, 'destroy'])->name('destroy');
+        });
         Route::get('/{schedule}', [QaScheduleController::class, 'show'])->name('show');
-        Route::post('/generate', [QaScheduleController::class, 'generate'])->name('generate');
+        Route::patch('/{schedule}/part', [QaScheduleController::class, 'updatePart'])->name('part.update');
+        Route::post('/{schedule}/start', [QaScheduleController::class, 'start'])->name('start');
         Route::post('/{schedule}/execute', [QaScheduleController::class, 'execute'])->name('execute');
         Route::post('/{schedule}/result', [QaScheduleController::class, 'storeResult'])->name('result.store');
         Route::post('/{schedule}/skip', [QaScheduleController::class, 'skip'])->name('skip');
+        Route::post('/{schedule}/approve', [QaScheduleController::class, 'approve'])->name('approve');
+        Route::post('/{schedule}/unlock', [QaScheduleController::class, 'unlock'])->name('unlock');
         Route::get('/{schedule}/print-sst', [QaScheduleController::class, 'printSst'])->name('print-sst');
+    });
+
+    /*
+    |----------------------------------------------------------------------
+    | MODUL KALIBRASI EKSTERNAL (KAN) & VERIFIKASI INTERNAL ALAT UKUR
+    | + TOOLS TAMBAH / KURANGI MASTER ITEM QA (KALIBRASI, ANALISA, SST, THICKNESS)
+    |----------------------------------------------------------------------
+    */
+    Route::prefix('qa-calibration')->name('qa-calibration.')->group(function () {
+        Route::post('/instruments', [InstrumentCalibrationController::class, 'storeInstrument'])->name('instruments.store');
+        Route::patch('/instruments/{instrument}', [InstrumentCalibrationController::class, 'updateInstrument'])->name('instruments.update');
+        Route::delete('/instruments/{instrument}', [InstrumentCalibrationController::class, 'destroyInstrument'])->name('instruments.destroy');
+        Route::post('/vendors', [InstrumentCalibrationController::class, 'storeVendor'])->name('vendors.store');
+        Route::post('/sync-pics', [InstrumentCalibrationController::class, 'syncPics'])->name('sync-pics');
+        Route::post('/schedules/generate-year', [InstrumentCalibrationController::class, 'generateYear'])->name('schedules.generate-year');
+        Route::post('/schedules/{schedule}/reschedule', [InstrumentCalibrationController::class, 'reschedule'])->name('schedules.reschedule');
+        Route::post('/records/calibration', [InstrumentCalibrationController::class, 'storeCalibration'])->name('records.calibration.store');
+        Route::get('/records/calibration/{record}/certificate', [InstrumentCalibrationController::class, 'downloadCertificate'])->name('records.calibration.certificate');
+        Route::post('/records/calibration/{record}/approve', [InstrumentCalibrationController::class, 'approveCalibration'])->name('records.calibration.approve');
+        Route::post('/records/calibration/{record}/unlock', [InstrumentCalibrationController::class, 'unlockCalibration'])->name('records.calibration.unlock');
+        Route::post('/records/verification', [InstrumentCalibrationController::class, 'storeVerification'])->name('records.verification.store');
+        Route::post('/records/verification/{record}/approve', [InstrumentCalibrationController::class, 'approveVerification'])->name('records.verification.approve');
+        Route::post('/records/verification/{record}/unlock', [InstrumentCalibrationController::class, 'unlockVerification'])->name('records.verification.unlock');
+        Route::post('/records/verification/{record}/reviewed', [InstrumentCalibrationController::class, 'markVerificationReviewed'])->name('records.verification.reviewed');
+        Route::patch('/nonconformities/{nonconformity}', [InstrumentCalibrationController::class, 'updateNonconformity'])->name('nonconformities.update');
+        Route::get('/print-schedule', [InstrumentCalibrationController::class, 'printSchedule'])->name('print-schedule');
+        Route::get('/export-excel', [InstrumentCalibrationController::class, 'exportExcel'])->name('export-excel');
+    });
+
+    Route::prefix('qa-master')->name('qa-master.')->group(function () {
+        Route::post('/analisa', [QaMasterItemController::class, 'storeAnalisaItem'])->name('analisa.store');
+        Route::patch('/analisa/{schedule}', [QaMasterItemController::class, 'updateAnalisaItem'])->name('analisa.update');
+        Route::delete('/analisa/{schedule}', [QaMasterItemController::class, 'destroyAnalisaItem'])->name('analisa.destroy');
+        Route::post('/sst-groups', [QaMasterItemController::class, 'storeSstGroup'])->name('sst-groups.store');
+        Route::patch('/sst-groups/{colorGroup}', [QaMasterItemController::class, 'toggleSstGroup'])->name('sst-groups.toggle');
+        Route::post('/program-lines/toggle', [QaMasterItemController::class, 'toggleProgramLine'])->name('program-lines.toggle');
     });
 
     /*
@@ -667,8 +721,14 @@ Route::middleware('auth')->group(function () {
         Route::get('/print', [SolutionAnalysisController::class, 'print'])->name('print');
         Route::post('/generate', [SolutionAnalysisController::class, 'generate'])->name('generate');
         Route::post('/sync', [SolutionAnalysisController::class, 'sync'])->name('sync');
+        Route::post('/sync-year', [SolutionAnalysisController::class, 'syncYear'])->name('sync-year');
         Route::post('/items/{item}/result', [SolutionAnalysisController::class, 'storeResult'])->name('items.result');
         Route::post('/items/{item}/skip', [SolutionAnalysisController::class, 'skip'])->name('items.skip');
+        Route::post('/items/{item}/approve', [SolutionAnalysisController::class, 'approve'])->name('items.approve');
+        Route::post('/items/{item}/unlock', [SolutionAnalysisController::class, 'unlock'])->name('items.unlock');
+        Route::patch('/items/{item}/reschedule', [SolutionAnalysisController::class, 'reschedule'])
+            ->middleware('role:super_admin,management,division_head')
+            ->name('items.reschedule');
         Route::get('/{schedule}', [SolutionAnalysisController::class, 'show'])->name('show');
     });
 });

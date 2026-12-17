@@ -323,6 +323,12 @@ class MeetingAuditController extends Controller
 
     public function storeActionItem(Request $request, MeetingAudit $meetingAudit): RedirectResponse
     {
+        abort_unless(
+            $meetingAudit->canBeEditedBy($request->user()),
+            403,
+            'Dokumen Audit / Meeting sudah disetujui dan terkunci. Hanya Super Admin yang dapat mengedit.'
+        );
+
         $validated = $request->validate([
             'topic_or_clause' => ['required', 'string', 'max:200'],
             'category' => ['required', 'string', 'max:40'],
@@ -371,8 +377,206 @@ class MeetingAuditController extends Controller
         return back()->with('success', 'Item tindak lanjut berhasil ditambahkan & notifikasi dikirim.');
     }
 
+    /**
+     * Buat schedule Audit / Meeting secara manual oleh Staf QA (atau QA/Admin).
+     */
+    public function storeQaSchedule(Request $request): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless(
+            $user && $user->is_active && $user->role !== \App\Enums\Role::Viewer,
+            403,
+            'Anda tidak memiliki izin membuat schedule Audit / Meeting.'
+        );
+
+        $validated = $request->validate([
+            'type' => ['required', 'in:meeting,meeting_customer,iso_9001,iso_14001,audit_customer'],
+            'title' => ['required', 'string', 'max:200'],
+            'meeting_date' => ['required', 'date'],
+            'start_time' => ['required', 'string', 'max:10'],
+            'end_time' => ['nullable', 'string', 'max:10'],
+            'location' => ['nullable', 'string', 'max:120'],
+            'auditor_or_leader' => ['required', 'string', 'max:120'],
+            'customer_name' => ['nullable', 'string', 'max:160'],
+            'agenda' => ['nullable', 'string', 'max:2000'],
+            'attendees' => ['required', 'array', 'min:1'],
+            'attendees.*' => ['string', 'max:300'],
+        ], [
+            'auditor_or_leader.required' => 'Nama pemimpin audit / pimpinan meeting wajib dipilih.',
+            'attendees.required' => 'Minimal pilih 1 peserta audit / meeting.',
+        ]);
+
+        $prefix = match ($validated['type']) {
+            'meeting_customer' => 'MOMCUST',
+            'iso_9001' => 'AUD9001',
+            'iso_14001' => 'AUD14001',
+            'audit_customer' => 'AUDCUST',
+            default => 'MOM',
+        };
+        $year = date('Y', strtotime($validated['meeting_date']));
+        $seq = MeetingAudit::where('code', 'like', "{$prefix}-{$year}-%")->count() + 1;
+        $code = sprintf('%s-%s-%03d', $prefix, $year, $seq);
+
+        $deptLookup = Department::all()->keyBy('id');
+        $normalizedAttendees = [];
+        $deptIds = [];
+        $seen = [];
+
+        foreach ($validated['attendees'] as $rawAtt) {
+            // Format value: "deptId|name|jabatan|userId" atau plain name
+            $parts = explode('|', (string) $rawAtt);
+            if (count($parts) >= 2) {
+                $dId = (int) $parts[0];
+                $name = trim((string) ($parts[1] ?? ''));
+                $jabatan = trim((string) ($parts[2] ?? ''));
+                $uId = isset($parts[3]) && $parts[3] !== '' ? (int) $parts[3] : null;
+            } else {
+                $dId = 0;
+                $name = trim((string) $rawAtt);
+                $jabatan = '';
+                $uId = null;
+            }
+            if ($name === '') {
+                continue;
+            }
+            $key = $dId.'|'.mb_strtolower($name);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $dept = $dId > 0 ? $deptLookup->get($dId) : null;
+            if ($dept) {
+                $deptIds[] = $dept->id;
+            }
+            $normalizedAttendees[] = [
+                'department_id' => $dept?->id,
+                'department_code' => $dept?->code ?? '-',
+                'department_name' => $dept?->name ?? '-',
+                'name' => $name,
+                'jabatan' => $jabatan,
+                'user_id' => $uId,
+            ];
+        }
+
+        $ma = MeetingAudit::create([
+            'code' => $code,
+            'type' => $validated['type'],
+            'title' => trim($validated['title']),
+            'meeting_date' => $validated['meeting_date'],
+            'start_time' => $validated['start_time'],
+            'end_time' => $validated['end_time'] ?? null,
+            'location' => $validated['location'] ?? null,
+            'auditor_or_leader' => trim($validated['auditor_or_leader']),
+            'customer_name' => $validated['customer_name'] ?? null,
+            'agenda' => $validated['agenda'] ?? null,
+            'department_ids' => array_values(array_unique($deptIds)),
+            'attendees' => $normalizedAttendees,
+            'status' => 'scheduled',
+            'approval_status' => 'draft',
+            'is_locked' => false,
+            'created_by' => $user->id,
+        ]);
+
+        $this->notifService->notifyRelatedDepartments($ma);
+        $this->notifService->syncUpcomingOneHourNotifications();
+        $this->audit->record("Staf QA membuat schedule {$ma->typeLabel()} {$ma->code}: {$ma->title} (".count($normalizedAttendees).' peserta)');
+
+        return back()->with('success', "Schedule {$ma->typeLabel()} ({$ma->code}) berhasil dibuat dengan ".count($normalizedAttendees).' peserta dan menunggu pemeriksaan MR.');
+    }
+
+    /**
+     * Pemeriksaan dokumen Audit / Meeting oleh MR (Management Representative).
+     */
+    public function mrCheck(Request $request, MeetingAudit $meetingAudit): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless(
+            $this->canActAsMr($user),
+            403,
+            'Hanya MR (Management Representative / Kepala Divisi / Manajemen / Super Admin) yang berhak memeriksa dokumen ini.'
+        );
+        abort_unless(! $meetingAudit->isApprovedLocked() || $user->isSuperAdmin(), 403, 'Dokumen sudah di-approve dan terkunci.');
+
+        $update = [
+            'approval_status' => 'checked_mr',
+        ];
+        if (Schema::hasColumn('meetings_audits', 'checked_by')) {
+            $update['checked_by'] = $user->id;
+        }
+        if (Schema::hasColumn('meetings_audits', 'checked_at')) {
+            $update['checked_at'] = now();
+        }
+
+        $meetingAudit->update($update);
+        $this->audit->record("MR memeriksa {$meetingAudit->typeLabel()} {$meetingAudit->code}");
+
+        return back()->with('success', "Dokumen {$meetingAudit->code} telah diperiksa oleh MR ({$user->name}).");
+    }
+
+    public function approve(Request $request, MeetingAudit $meetingAudit): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless(
+            $this->canActAsMr($user),
+            403,
+            'Hanya MR (Management Representative / Kepala Divisi / Manajemen / Super Admin) yang berhak menyetujui dokumen Audit / Meeting ini.'
+        );
+
+        $update = [
+            'approval_status' => 'approved',
+            'approved_by' => $user->id,
+            'approved_at' => now(),
+            'is_locked' => true,
+            'status' => 'closed',
+        ];
+        if (Schema::hasColumn('meetings_audits', 'checked_by') && empty($meetingAudit->checked_by)) {
+            $update['checked_by'] = $user->id;
+            $update['checked_at'] = now();
+        }
+
+        $meetingAudit->update($update);
+
+        $this->audit->record("MR menyetujui & mengunci {$meetingAudit->typeLabel()} {$meetingAudit->code}");
+
+        return back()->with('success', "Dokumen {$meetingAudit->code} telah di-approve oleh MR dan terkunci.");
+    }
+
+    public function unlock(Request $request, MeetingAudit $meetingAudit): RedirectResponse
+    {
+        abort_unless((bool) $request->user()?->isSuperAdmin(), 403, 'Hanya Super Admin yang berhak membuka kunci dokumen.');
+
+        $meetingAudit->update([
+            'approval_status' => 'draft',
+            'is_locked' => false,
+        ]);
+
+        $this->audit->record("Membuka kunci dokumen {$meetingAudit->code} oleh Super Admin");
+
+        return back()->with('success', "Kunci dokumen {$meetingAudit->code} dibuka oleh Super Admin.");
+    }
+
+    private function canActAsMr(?User $user): bool
+    {
+        if (! $user || ! $user->is_active) {
+            return false;
+        }
+        if (in_array($user->role, [\App\Enums\Role::SuperAdmin, \App\Enums\Role::Management, \App\Enums\Role::DivisionHead, \App\Enums\Role::DepartmentHead], true)) {
+            return true;
+        }
+        $title = strtolower((string) ($user->job_title ?? '').' '.(string) ($user->role_title ?? ''));
+
+        return str_contains($title, 'management representative') || preg_match('/\bmr\b/', $title) === 1;
+    }
+
     public function updateActionItem(Request $request, MeetingActionItem $actionItem): RedirectResponse
     {
+        $meetingAudit = $actionItem->meetingAudit;
+        abort_unless(
+            ! $meetingAudit || $meetingAudit->canBeEditedBy($request->user()),
+            403,
+            'Dokumen Audit / Meeting sudah disetujui dan terkunci. Hanya Super Admin yang dapat mengedit.'
+        );
+
         $validated = $request->validate([
             'status' => ['required', 'in:open,in_progress,closed'],
             'progress_pct' => ['required', 'integer', 'min:0', 'max:100'],

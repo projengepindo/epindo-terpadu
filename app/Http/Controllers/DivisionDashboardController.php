@@ -423,6 +423,10 @@ class DivisionDashboardController extends Controller
             $modules[] = ['label' => 'Marketing & CSO', 'desc' => 'Part Regular, New Part & kontrol CSO', 'url' => route('marketing-cso.index'), 'color' => 'bg-emerald-50 text-emerald-700 border-emerald-200'];
         }
 
+        if ((int) $division->id === 3 || str_contains($code, 'QA') || $division->departments->contains(fn ($d) => strtoupper((string) $d->code) === 'QA')) {
+            $modules[] = ['label' => 'QA Schedule & Analisa', 'desc' => 'SST, Thickness, CASS, Analisa Chemical, Audit & Meeting (JIS)', 'url' => route('qa-schedule.index'), 'color' => 'bg-blue-50 text-blue-700 border-blue-200'];
+        }
+
         return $modules;
     }
 
@@ -473,6 +477,7 @@ class DivisionDashboardController extends Controller
             $modules[] = ['label' => 'Marketing & CSO', 'desc' => 'Part Regular, New Part & kontrol CSO', 'url' => route('marketing-cso.index'), 'color' => 'bg-emerald-50 text-emerald-700 border-emerald-200'];
             $modules[] = ['label' => 'CSO Dashboard', 'desc' => 'Performa sales vs cost & OTD', 'url' => route('cso.dashboard'), 'color' => 'bg-indigo-50 text-indigo-700 border-indigo-200'];
         } elseif ($code === 'QA') {
+            $modules[] = ['label' => 'QA Schedule & Analisa', 'desc' => 'SST, Thickness, CASS, Analisa Chemical, Audit & Meeting', 'url' => route('qa-schedule.index'), 'color' => 'bg-blue-50 text-blue-700 border-blue-200'];
             $modules[] = ['label' => 'Laporan OPAC', 'desc' => 'Objective Plan Activity & Quality', 'url' => route('opac.index', ['division_id' => $divId, 'department_id' => $deptId]), 'color' => 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200'];
             $modules[] = ['label' => 'MoM & Audit ISO', 'desc' => 'Minute of Meeting & Audit ISO 9001/14001', 'url' => route('meetings.index'), 'color' => 'bg-indigo-50 text-indigo-700 border-indigo-200'];
             $modules[] = ['label' => 'Cetak PDF ISO', 'desc' => 'Cetak Form ISO 9001 PDF', 'url' => route('print.index'), 'color' => 'bg-slate-50 text-slate-700 border-slate-200'];

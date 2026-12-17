@@ -250,4 +250,234 @@ class SolutionAnalysisTest extends TestCase
         $this->assertTrue(SolutionAnalysisSchedule::where('process_group', 'like', 'VI.%')->exists());
         $this->assertGreaterThan(0, \App\Models\SolutionAnalysisErpMapping::count());
     }
+
+    public function test_daily_print_renders_excel_report_analisa_harian_with_separate_tabs_per_line(): void
+    {
+        $this->seed(SolutionAnalysisSeeder::class);
+        $this->service()->generateDaily(Carbon::parse('2026-12-01')); // Selasa
+
+        $resp = $this->actingAs($this->admin)
+            ->get(route('solution-analysis.print', ['date' => '2026-12-01']))
+            ->assertOk();
+
+        // Header & kolom sesuai Excel FES-PLB-2-008
+        $resp->assertSee('REPORT ANALISA HARIAN')
+            ->assertSee('FES-PLB-2-008')
+            ->assertSee('ISO 9001&amp;14001', false)
+            ->assertSee('V TANGKI')
+            ->assertSee('FREKUENSI')
+            ->assertSee('PENAMBAHAN')
+            ->assertSee('HASIL')
+            ->assertSee('Ka. Line')
+            ->assertSee('Ka. Lab.')
+            ->assertSee('Analis')
+            ->assertSee('Selasa, 01 Desember 2026');
+
+        // Tab terpisah untuk masing-masing 6 line
+        foreach (['PN1', 'PZ6', 'PZIR', 'PBR', 'PHC', 'PEN'] as $lc) {
+            $resp->assertSee("data-tab-line=\"{$lc}\"", false)
+                ->assertSee("id=\"analisa-pane-{$lc}\"", false);
+        }
+
+        // Index harian juga memiliki tab terpisah per line
+        $this->actingAs($this->admin)
+            ->get(route('solution-analysis.index', ['date' => '2026-12-01', 'line' => 'PN1']))
+            ->assertOk()
+            ->assertSee('Tab Line:')
+            ->assertSee('PN1')
+            ->assertSee('PZ6');
+    }
+
+    public function test_show_page_renders_trend_chart_and_filters_by_selected_period(): void
+    {
+        $schedule = $this->makeSchedule();
+
+        SolutionAnalysisItem::create([
+            'solution_analysis_schedule_id' => $schedule->id,
+            'test_date' => '2026-11-05',
+            'shift' => 'Harian',
+            'parameter' => 'Zn2+',
+            'status' => 'done',
+            'actual_value' => 9.5,
+            'verdict' => 'pass',
+        ]);
+        SolutionAnalysisItem::create([
+            'solution_analysis_schedule_id' => $schedule->id,
+            'test_date' => '2026-12-03',
+            'shift' => 'Harian',
+            'parameter' => 'Zn2+',
+            'status' => 'done',
+            'actual_value' => 10.2,
+            'verdict' => 'pass',
+        ]);
+        SolutionAnalysisItem::create([
+            'solution_analysis_schedule_id' => $schedule->id,
+            'test_date' => '2026-12-08',
+            'shift' => 'Harian',
+            'parameter' => 'Zn2+',
+            'status' => 'done',
+            'actual_value' => 13.4,
+            'verdict' => 'fail',
+        ]);
+
+        // Filter periode custom 2026-12-01 s.d. 2026-12-10 hanya memuat data Desember, tidak memuat 05-11-2026
+        $this->actingAs($this->admin)
+            ->get(route('solution-analysis.show', [
+                'schedule' => $schedule->id,
+                'period' => 'custom',
+                'from' => '2026-12-01',
+                'to' => '2026-12-10',
+            ]))
+            ->assertOk()
+            ->assertSee('solution-trend-chart', false)
+            ->assertSee('Grafik Tren Hasil Analisa')
+            ->assertSee('03-12-2026')
+            ->assertSee('08-12-2026')
+            ->assertDontSee('05-11-2026');
+
+        // Periode Semua menampilkan seluruh data termasuk 05-11-2026
+        $this->actingAs($this->admin)
+            ->get(route('solution-analysis.show', ['schedule' => $schedule->id, 'period' => 'all']))
+            ->assertOk()
+            ->assertSee('05-11-2026')
+            ->assertSee('08-12-2026');
+    }
+
+    public function test_sync_year_batch_imports_2026_lab_results_protects_locked_and_manual_items_and_runs_via_command_and_route(): void
+    {
+        // Siapkan koneksi epindo_master in-memory SQLite agar test cepat & deterministik
+        config(['database.connections.epindo_master' => [
+            'driver' => 'sqlite',
+            'database' => ':memory:',
+            'prefix' => '',
+        ]]);
+        \Illuminate\Support\Facades\DB::purge('epindo_master');
+        $erp = \Illuminate\Support\Facades\DB::connection('epindo_master');
+        $schema = $erp->getSchemaBuilder();
+
+        $schema->create('proses_chemical', function ($t) {
+            $t->increments('id');
+            $t->string('nama_proses');
+        });
+        $schema->create('analisa_dan_proses', function ($t) {
+            $t->increments('id');
+            $t->string('line');
+            $t->integer('id_proses');
+            $t->string('frekuensi')->nullable();
+            $t->string('chemical');
+            $t->string('satuan')->nullable();
+            $t->float('std_min')->nullable();
+            $t->float('std_median')->nullable();
+            $t->float('std_max')->nullable();
+            $t->string('jenis')->nullable();
+            $t->integer('aktif')->default(1);
+        });
+        $schema->create('hasil_analisa', function ($t) {
+            $t->increments('id');
+            $t->string('tgl');
+            $t->string('line');
+            $t->string('created_at')->nullable();
+        });
+        $schema->create('item_hasil_analisa', function ($t) {
+            $t->increments('id');
+            $t->integer('id_hasil_analisa');
+            $t->integer('id_analisa');
+            $t->integer('id_proses')->nullable();
+            $t->string('chemical');
+            $t->string('satuan')->nullable();
+            $t->float('std_min')->nullable();
+            $t->float('std_max')->nullable();
+            $t->float('hasil_analisa')->nullable();
+            $t->float('hasil_akhir')->nullable();
+            $t->string('keterangan')->nullable();
+            $t->string('created_at')->nullable();
+        });
+        foreach (['checksheet_ph' => 'pH', 'monitor_temperatures' => 'temperature', 'checksheet_ampere' => 'ampere'] as $tbl => $col) {
+            $schema->create($tbl, function ($t) use ($col) {
+                $t->increments('id');
+                $t->string('line');
+                $t->string('shift');
+                $t->float($col)->nullable();
+                $t->float('std_min')->nullable();
+                $t->float('std_max')->nullable();
+                $t->integer('id_analisa_proses')->nullable();
+                $t->string('deleted_at')->nullable();
+            });
+        }
+
+        $erp->table('proses_chemical')->insert(['id' => 10, 'nama_proses' => 'Plating']);
+        $erp->table('analisa_dan_proses')->insert([
+            ['id' => 101, 'line' => 'PZ6', 'id_proses' => 10, 'frekuensi' => 'Harian', 'chemical' => 'Zinc Metal', 'satuan' => 'g/L', 'std_min' => 8, 'std_max' => 14, 'aktif' => 1],
+            ['id' => 102, 'line' => 'PZ6', 'id_proses' => 10, 'frekuensi' => 'Harian', 'chemical' => 'Caustic Soda (NaOH)', 'satuan' => 'g/L', 'std_min' => 110, 'std_max' => 140, 'aktif' => 1],
+        ]);
+
+        // Data ERP lintas bulan 2026: Jan (normal + hasil_akhir fallback), Jun (uji di luar hari jadwal normal), Dec (dilindungi locked)
+        $erp->table('hasil_analisa')->insert([
+            ['id' => 1, 'tgl' => '2026-01-12', 'line' => 'PZ6', 'created_at' => '2026-01-12 09:00:00'], // Senin
+            ['id' => 2, 'tgl' => '2026-06-09', 'line' => 'PZ6', 'created_at' => '2026-06-09 10:00:00'], // Selasa (bukan hari jadwal Mon/Wed/Fri)
+            ['id' => 3, 'tgl' => '2026-12-07', 'line' => 'PZ6', 'created_at' => '2026-12-07 09:30:00'], // Senin
+        ]);
+        $erp->table('item_hasil_analisa')->insert([
+            ['id_hasil_analisa' => 1, 'id_analisa' => 101, 'id_proses' => 10, 'chemical' => 'Zinc Metal', 'satuan' => 'g/L', 'std_min' => 8, 'std_max' => 14, 'hasil_analisa' => 11.2, 'hasil_akhir' => null, 'keterangan' => null, 'created_at' => '2026-01-12 09:05:00'],
+            ['id_hasil_analisa' => 1, 'id_analisa' => 102, 'id_proses' => 10, 'chemical' => 'Caustic Soda (NaOH)', 'satuan' => 'g/L', 'std_min' => 110, 'std_max' => 140, 'hasil_analisa' => null, 'hasil_akhir' => 125.5, 'keterangan' => 'Cek akhir', 'created_at' => '2026-01-12 09:10:00'],
+            ['id_hasil_analisa' => 2, 'id_analisa' => 101, 'id_proses' => 10, 'chemical' => 'Zinc Metal', 'satuan' => 'g/L', 'std_min' => 8, 'std_max' => 14, 'hasil_analisa' => 15.8, 'hasil_akhir' => null, 'keterangan' => 'Tinggi', 'created_at' => '2026-06-09 10:05:00'],
+            ['id_hasil_analisa' => 3, 'id_analisa' => 101, 'id_proses' => 10, 'chemical' => 'Zinc Metal', 'satuan' => 'g/L', 'std_min' => 8, 'std_max' => 14, 'hasil_analisa' => 9.9, 'hasil_akhir' => null, 'keterangan' => null, 'created_at' => '2026-12-07 09:35:00'],
+        ]);
+
+        $schedule = $this->makeSchedule([
+            'line_code' => 'PZ6',
+            'process_name' => 'Zinc Plating',
+            'check_point' => 'Zn2+ / NaOH',
+            'schedule_days' => ['Mon' => 'OO', 'Wed' => 'OO', 'Fri' => 'OO'],
+        ]);
+
+        // Buat item terkunci pada 2026-12-07 agar teruji tidak tertimpa
+        $lockedItem = SolutionAnalysisItem::create([
+            'solution_analysis_schedule_id' => $schedule->id,
+            'test_date' => '2026-12-07',
+            'shift' => 'Tes 1',
+            'parameter' => 'Zinc Metal',
+            'erp_analisa_id' => 101,
+            'status' => 'done',
+            'actual_value' => 10.5,
+            'verdict' => 'pass',
+            'approval_status' => 'approved',
+            'is_locked' => true,
+        ]);
+
+        // Staff tidak boleh memanggil sync-year
+        $this->actingAs($this->staff)
+            ->post(route('solution-analysis.sync-year'), ['year' => 2026])
+            ->assertForbidden();
+
+        // Jalankan lewat Artisan command untuk tahun 2026
+        $this->artisan('solution-analysis:sync', ['--year' => 2026])
+            ->assertExitCode(0);
+
+        // Jan 2026: Zn2+ (11.2 -> pass) & NaOH fallback hasil_akhir (125.5 -> pass) tersinkron
+        $janItems = SolutionAnalysisItem::whereDate('test_date', '2026-01-12')->orderBy('erp_analisa_id')->get();
+        $this->assertCount(2, $janItems);
+        $this->assertSame(11.2, $janItems[0]->actual_value);
+        $this->assertSame('pass', $janItems[0]->verdict);
+        $this->assertSame(125.5, $janItems[1]->actual_value);
+        $this->assertSame('pass', $janItems[1]->verdict);
+
+        // Jun 2026 (di luar hari Mon/Wed/Fri): tetap tersinkron karena exact match erp_analisa_id
+        $junItem = SolutionAnalysisItem::whereDate('test_date', '2026-06-09')->first();
+        $this->assertNotNull($junItem);
+        $this->assertSame(15.8, $junItem->actual_value);
+        $this->assertSame('fail', $junItem->verdict);
+
+        // Dec 2026: item approved & locked tetap utuh (10.5, tidak tertimpa 9.9)
+        $this->assertSame(10.5, $lockedItem->fresh()->actual_value);
+
+        // Jalankan ulang lewat route web (idempoten, tidak menduplikasi item/catatan)
+        $this->actingAs($this->admin)
+            ->post(route('solution-analysis.sync-year'), ['year' => 2026])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertSame(2, SolutionAnalysisItem::whereDate('test_date', '2026-01-12')->count());
+        $this->assertSame(1, SolutionAnalysisItem::whereDate('test_date', '2026-06-09')->count());
+    }
 }

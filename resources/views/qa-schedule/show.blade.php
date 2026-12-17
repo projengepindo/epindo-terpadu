@@ -1,16 +1,18 @@
 @extends('layouts.erp')
 
-@section('title', 'Detail Jadwal Uji QA #{{ $schedule->id }} — EPINDO')
+@section('title', "Detail Jadwal Uji QA #{$schedule->id} — EPINDO")
 
 @section('content')
 @php
     $statusBadge = [
         'scheduled' => 'bg-blue-50 text-[#4e73df] border border-blue-100',
+        'in_progress' => 'bg-amber-50 text-amber-800 border border-amber-200',
         'done' => 'bg-emerald-100 text-emerald-800 border border-emerald-100',
         'skipped' => 'bg-slate-200 text-slate-700 border border-slate-200',
     ];
     $statusLabel = [
         'scheduled' => 'Terjadwal',
+        'in_progress' => 'In Progress',
         'done' => 'Selesai',
         'skipped' => 'Dilewati',
     ];
@@ -37,7 +39,10 @@
             </h2>
             <p class="text-[11px] text-slate-500">
                 Jadwal #{{ $schedule->id }} · <strong>{{ $schedule->line_code }}</strong> ·
-                <span class="{{ $programColor[$schedule->program->code ?? 'sst'] ?? 'text-slate-700'] }}">{{ ucfirst($schedule->program->name ?? '-') }}</span>
+                <span class="{{ $programColor[$schedule->program->code ?? 'sst'] ?? 'text-slate-700' }}">{{ ucfirst($schedule->program->name ?? '-') }}</span>
+                @if($schedule->document_no)
+                    · <span class="font-mono font-bold text-slate-800">{{ $schedule->document_no }}</span>
+                @endif
             </p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
@@ -45,24 +50,58 @@
                class="px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-[#d1d3e2] rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap">
                 <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> Kembali
             </a>
+            @php
+                $printLabel = match ($schedule->program?->code ?? '') {
+                    'sst' => 'Cetak Laporan SST',
+                    'cass' => 'Cetak Laporan CASS',
+                    'thickness' => 'Cetak Laporan Thickness',
+                    default => 'Cetak Laporan QA',
+                };
+            @endphp
             <a href="{{ route('qa-schedule.print-sst', $schedule) }}"
                target="_blank"
                class="px-3 py-2 bg-[#4e73df] hover:bg-[#3c5fc2] text-white rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap">
-                <i data-lucide="printer" class="w-3.5 h-3.5"></i> Cetak Laporan SST
+                <i data-lucide="printer" class="w-3.5 h-3.5"></i> {{ $printLabel }}
             </a>
-            @if($schedule->status === 'scheduled')
-                <form method="POST" action="{{ route('qa-schedule.execute', $schedule) }}" class="inline">
-                    @csrf
-                    <button type="submit" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap" onclick="return confirm('Tandai jadwal ini sebagai selesai dieksekusi?')">
-                        <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i> Tandai Selesai
-                    </button>
-                </form>
-                <form method="POST" action="{{ route('qa-schedule.skip', $schedule) }}" class="inline">
-                    @csrf
-                    <button type="submit" class="px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap" onclick="return confirm('Lewati jadwal ini?')">
-                        <i data-lucide="skip" class="w-3.5 h-3.5"></i> Skip
-                    </button>
-                </form>
+            @if($schedule->isApprovedLocked())
+                <span class="px-3 py-2 bg-slate-900 text-white rounded-lg text-xs font-bold flex items-center gap-1.5">
+                    <i data-lucide="lock" class="w-3.5 h-3.5"></i> Approved &amp; Terkunci
+                </span>
+                @if(!empty($isSuperAdmin))
+                    <form method="POST" action="{{ route('qa-schedule.unlock', $schedule) }}" class="inline">
+                        @csrf
+                        <button type="submit" class="px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold">Buka Kunci (Super Admin)</button>
+                    </form>
+                @endif
+            @else
+                @if($schedule->status === 'scheduled')
+                    <form method="POST" action="{{ route('qa-schedule.start', $schedule) }}" class="inline">
+                        @csrf
+                        <button type="submit" class="px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold">Mulai (In Progress)</button>
+                    </form>
+                @endif
+                @if(in_array($schedule->status, ['scheduled', 'in_progress'], true))
+                    <form method="POST" action="{{ route('qa-schedule.execute', $schedule) }}" class="inline">
+                        @csrf
+                        <button type="submit" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap" onclick="return confirm('Tandai jadwal ini sebagai selesai dieksekusi?')">
+                            <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i> Tandai Selesai
+                        </button>
+                    </form>
+                    <form method="POST" action="{{ route('qa-schedule.skip', $schedule) }}" class="inline">
+                        @csrf
+                        <button type="submit" class="px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap" onclick="return confirm('Lewati jadwal ini?')">
+                            Skip
+                        </button>
+                    </form>
+                @endif
+                @if($schedule->status === 'done' && !empty($canApproveQa))
+                    <form method="POST" action="{{ route('qa-schedule.approve', $schedule) }}" class="inline">
+                        @csrf
+                        <button type="submit" class="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold" onclick="return confirm('Approve & kunci dokumen ini?')">
+                            Approve &amp; Kunci
+                        </button>
+                    </form>
+                @endif
             @endif
         </div>
     </div>
@@ -98,7 +137,7 @@
         </div>
         <div class="bg-white rounded-xl border border-[#e3e6f0] p-3.5">
             <div class="text-[10px] font-bold uppercase text-slate-500">Program Uji</div>
-            <div class="text-lg font-extrabold font-mono {{ $programColor[$schedule->program->code ?? 'sst'] ?? 'text-slate-700'] }} mt-0.5">
+            <div class="text-lg font-extrabold font-mono {{ $programColor[$schedule->program->code ?? 'sst'] ?? 'text-slate-700' }} mt-0.5">
                 {{ $schedule->program->name ?? '-' }}
             </div>
         </div>
@@ -124,6 +163,14 @@
             <div>
                 <h3 class="text-xs font-extrabold uppercase text-slate-500">Informasi Jadwal</h3>
             </div>
+            @if(!empty($canEdit))
+                <button type="button"
+                        onclick="toggleQaPartPicker()"
+                        class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#4e73df] border border-blue-200 text-[11px] font-bold flex items-center gap-1.5">
+                    <i data-lucide="refresh-cw" class="w-3 h-3"></i>
+                    Ganti Part ({{ $schedule->line_code }}{{ $schedule->colorGroup ? ' · '.$schedule->colorGroup->group_name : '' }})
+                </button>
+            @endif
         </div>
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 text-[11px]">
             <div class="bg-[#f8f9fc] rounded-lg p-3">
@@ -141,13 +188,87 @@
             </div>
             <div class="bg-[#f8f9fc] rounded-lg p-3">
                 <div class="text-[10px] font-bold text-slate-500 uppercase">Part ID</div>
-                <div class="font-mono text-slate-700 break-all">{{ $schedule->part_id ?? '-' }}</div>
+                <div id="qa-info-part-id" class="font-mono text-slate-700 break-all">{{ $schedule->part_id ?? '-' }}</div>
             </div>
             <div class="bg-[#f8f9fc] rounded-lg p-3">
                 <div class="text-[10px] font-bold text-slate-500 uppercase">Nama Part</div>
-                <div class="text-slate-700 break-all">{{ $schedule->part_name ?? '-' }}</div>
+                <div id="qa-info-part-name" class="text-slate-800 font-semibold break-all">{{ $schedule->part_name ?? '-' }}</div>
             </div>
         </div>
+
+        @if(!empty($canEdit))
+            @php
+                $pickerParts = $availableParts ?? [];
+                $pickerCount = count($pickerParts);
+            @endphp
+            <div id="qa-part-picker-panel" class="hidden rounded-lg border border-blue-200 bg-blue-50/50 p-3 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="text-[11px] font-extrabold text-slate-800">
+                        Ganti Nama Part dari Sistem — Line <span class="font-mono text-[#4e73df]">{{ $schedule->line_code }}</span>
+                        @if($schedule->colorGroup)
+                            · Warna <span class="text-[#4e73df]">{{ $schedule->colorGroup->group_name }}</span>
+                        @endif
+                        <span class="ml-1 font-mono text-[10px] text-slate-500">({{ $pickerCount }} part aktif tersedia)</span>
+                    </div>
+                    <button type="button" onclick="toggleQaPartPicker()" class="text-xs font-bold text-slate-500 hover:text-slate-800">Tutup ×</button>
+                </div>
+
+                @if($pickerCount > 0)
+                    <form method="POST" action="{{ route('qa-schedule.part.update', $schedule) }}" id="qa-part-switch-form" class="space-y-2">
+                        @csrf
+                        @method('PATCH')
+                        <input type="hidden" name="part_id" id="qa-switch-part-id" value="{{ $schedule->part_id ?? '' }}">
+                        <input type="hidden" name="part_name" id="qa-switch-part-name" value="{{ $schedule->part_name ?? '' }}">
+                        <input type="hidden" name="part_no" id="qa-switch-part-no" value="">
+                        <input type="hidden" name="customer_name" id="qa-switch-customer" value="">
+                        <input type="hidden" name="plating_spec" id="qa-switch-spec" value="">
+                        <input type="hidden" name="mikron" id="qa-switch-mikron" value="">
+
+                        <div class="grid grid-cols-1 lg:grid-cols-12 gap-2 items-end">
+                            <div class="lg:col-span-9">
+                                <label class="block text-[10px] font-bold text-slate-600 mb-1">Nama Part (Klik / Ketik untuk Popup Daftar Part)</label>
+                                <input type="text" id="qa-part-search-input"
+                                       autocomplete="off"
+                                       value="{{ $schedule->part_name ?? '' }}"
+                                       placeholder="Klik atau ketik ID / Nama Part / Part No / Customer..."
+                                       onfocus="openQaPartPopup(this, 'switch', true, false)"
+                                       oninput="openQaPartPopup(this, 'switch', false, false)"
+                                       class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#4e73df]">
+                            </div>
+                            <div class="lg:col-span-3">
+                                <button type="submit"
+                                        onclick="return validateQaPartSwitch()"
+                                        class="w-full px-3 py-1.5 bg-[#4e73df] hover:bg-[#3c5fc2] text-white rounded text-xs font-extrabold">
+                                    Terapkan Part
+                                </button>
+                            </div>
+                        </div>
+                        <div id="qa-part-selected-preview" class="text-[10px] text-slate-600 hidden bg-white border border-blue-100 rounded px-2.5 py-1.5"></div>
+                    </form>
+                @else
+                    <form method="POST" action="{{ route('qa-schedule.part.update', $schedule) }}" class="grid grid-cols-1 lg:grid-cols-12 gap-2 items-end">
+                        @csrf
+                        @method('PATCH')
+                        <div class="lg:col-span-12 text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                            Daftar part aktif dari sistem ERP (`part_all`) untuk Line {{ $schedule->line_code }}{{ $schedule->colorGroup ? ' · '.$schedule->colorGroup->group_name : '' }} tidak tersedia / koneksi ERP nonaktif. Anda tetap dapat memperbarui Part ID &amp; Nama Part secara manual di bawah ini.
+                        </div>
+                        <div class="lg:col-span-4">
+                            <label class="block text-[10px] font-bold text-slate-600 mb-1">Part ID *</label>
+                            <input type="text" name="part_id" required value="{{ $schedule->part_id ?? '' }}" class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs font-mono">
+                        </div>
+                        <div class="lg:col-span-6">
+                            <label class="block text-[10px] font-bold text-slate-600 mb-1">Nama Part *</label>
+                            <input type="text" name="part_name" required value="{{ $schedule->part_name ?? '' }}" class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs">
+                        </div>
+                        <div class="lg:col-span-2">
+                            <button type="submit" class="w-full px-3 py-1.5 bg-[#4e73df] hover:bg-[#3c5fc2] text-white rounded text-xs font-extrabold">
+                                Terapkan Part
+                            </button>
+                        </div>
+                    </form>
+                @endif
+            </div>
+        @endif
         @if($schedule->executed_at)
             <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 text-[11px] mt-3">
                 <div class="bg-[#f8f9fc] rounded-lg p-3">
@@ -168,15 +289,21 @@
         @endif
     </div>
 
-    {{-- Hasil Uji (Result Form or Display) --}}
-    @if($schedule->result)
-        {{-- Tampilkan hasil yang sudah ada --}}
+    {{-- Hasil Uji (Form Excel SST / CASS / Thickness dipisah ke partial) --}}
+    @if(($schedule->program?->code ?? '') === 'sst')
+        @include('qa-schedule.partials.form-sst')
+    @elseif(($schedule->program?->code ?? '') === 'cass')
+        @include('qa-schedule.partials.form-cass')
+    @elseif(($schedule->program?->code ?? '') === 'thickness')
+        @include('qa-schedule.partials.form-thickness')
+    @elseif($schedule->result)
+        {{-- Tampilkan hasil yang sudah ada (program generik) --}}
         <div class="bg-white rounded-xl border border-[#e3e6f0] p-4">
             <div class="flex items-center justify-between mb-3">
                 <h3 class="text-xs font-extrabold uppercase text-slate-500 flex items-center gap-1.5">
                     <i data-lucide="check-circle" class="w-3.5 h-3.5"></i> Hasil Uji
                 </h3>
-                <span class="{{ $verdictBadge[$schedule->result->verdict] ?? 'bg-slate-100 text-slate-600'] }} text-[10px] font-bold px-2 py-0.5">
+                <span class="{{ $verdictBadge[$schedule->result->verdict] ?? 'bg-slate-100 text-slate-600' }} text-[10px] font-bold px-2 py-0.5">
                     {{ strtoupper($schedule->result->verdict) }}
                 </span>
             </div>
@@ -217,7 +344,7 @@
             @endif
         </div>
     @else
-        {{-- Form input hasil uji --}}
+        {{-- Form input hasil uji (program generik) --}}
         @if($schedule->status === 'done')
             <div class="bg-white rounded-xl border border-[#e3e6f0] p-4">
                 <h3 class="text-xs font-extrabold uppercase text-slate-500 mb-3">Input Hasil Uji</h3>
@@ -300,10 +427,5 @@
     @endif
 </div>
 
-@push('scripts')
-<script>
-    document.addEventListener('DOMContentLoaded', () => {
-        lucide.createIcons();
-    });
-</script>
-@endpush
+@include('qa-schedule.partials.part-popup-script')
+@endsection

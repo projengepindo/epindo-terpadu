@@ -22,6 +22,11 @@
         'fail' => 'bg-rose-100 text-rose-800',
     ];
     $canManage = (bool) (auth()->user()?->role?->canManageMaster());
+    $canSyncYear = in_array(auth()->user()?->role, [
+        \App\Enums\Role::SuperAdmin,
+        \App\Enums\Role::Management,
+        \App\Enums\Role::DivisionHead,
+    ], true);
     $canInput = (bool) (auth()->user()?->role?->canInput() || $canManage);
 @endphp
 
@@ -60,6 +65,16 @@
                     <input type="hidden" name="date" value="{{ $date->format('Y-m-d') }}">
                     <button type="submit" class="px-3 py-2 btn-epindo-green rounded-lg text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap">
                         <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sinkron ERP
+                    </button>
+                </form>
+            @endif
+            @if($canSyncYear)
+                <form method="POST" action="{{ route('solution-analysis.sync-year') }}"
+                      onsubmit="return confirm('Sinkronkan seluruh hasil analisa laboratorium tahun {{ $date->year }} dari ERP project_epindo? Proses membutuhkan beberapa detik.')">
+                    @csrf
+                    <input type="hidden" name="year" value="{{ $date->year }}">
+                    <button type="submit" class="px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap">
+                        <i data-lucide="database" class="w-3.5 h-3.5"></i> Sinkron Lab {{ $date->year }}
                     </button>
                 </form>
             @endif
@@ -112,6 +127,30 @@
             <div class="text-xl font-extrabold font-mono text-rose-700 mt-0.5">{{ $stats['fail'] }}</div>
             <div class="text-[10px] text-slate-500 mt-0.5">Di luar spesifikasi</div>
         </div>
+    </div>
+
+    {{-- TAB MASING-MASING LINE (LIST ANALISA HARIAN PER LINE) --}}
+    <div class="bg-white rounded-xl border border-[#e3e6f0] px-3 py-2.5 flex flex-wrap items-center gap-1.5 shadow-2xs">
+        <span class="text-[10px] font-extrabold uppercase text-slate-400 mr-1">Tab Line:</span>
+        <a href="{{ route('solution-analysis.index', array_filter(['date' => $date->format('Y-m-d'), 'status' => $statusFilter])) }}"
+           class="px-3 py-1.5 rounded-lg text-xs font-extrabold border transition flex items-center gap-1.5 {{ ! $lineFilter ? 'bg-[#1F3864] text-white border-[#1F3864]' : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-blue-50 hover:border-[#4e73df]' }}">
+            <span>Semua Line</span>
+            <span class="px-1.5 py-0.5 rounded font-mono text-[9px] {{ ! $lineFilter ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700' }}">{{ $allDateTotal ?? $stats['total'] }}</span>
+        </a>
+        @foreach($lines as $lc)
+            @php
+                $lcStat = $lineCounts[$lc] ?? ['total' => 0, 'done' => 0, 'fail' => 0];
+                $isActiveTab = $lineFilter === $lc;
+            @endphp
+            <a href="{{ route('solution-analysis.index', array_filter(['date' => $date->format('Y-m-d'), 'line' => $lc, 'status' => $statusFilter])) }}"
+               title="{{ $lineTitles[$lc] ?? $lc }}"
+               class="px-3 py-1.5 rounded-lg text-xs font-extrabold border transition flex items-center gap-1.5 {{ $isActiveTab ? 'bg-[#4e73df] text-white border-[#4e73df] shadow-xs' : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-blue-50 hover:border-[#4e73df]' }}">
+                <span class="font-mono">{{ $lc }}</span>
+                <span class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold {{ $lcStat['fail'] > 0 ? 'bg-rose-500 text-white' : ($lcStat['total'] > 0 && $lcStat['done'] === $lcStat['total'] ? 'bg-emerald-600 text-white' : ($isActiveTab ? 'bg-white/20 text-white' : 'bg-blue-100 text-[#4e73df]')) }}">
+                    {{ $lcStat['done'] }}/{{ $lcStat['total'] }}
+                </span>
+            </a>
+        @endforeach
     </div>
 
     {{-- Filter --}}

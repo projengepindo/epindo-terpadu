@@ -26,6 +26,12 @@ Schedule::command('epindo:sync '.now()->year)
     ->withoutOverlapping(30)
     ->runInBackground();
 
+// Sinkronisasi hasil analisa laboratorium & checksheet ERP harian setiap jam di menit ke-20.
+Schedule::command('solution-analysis:sync --today --skip-standards')
+    ->hourlyAt(20)
+    ->withoutOverlapping(30)
+    ->runInBackground();
+
 // Generate jadwal uji QA harian (SST + Thiciency) setiap pagi pukul 06:00 WIB.
 Schedule::command('qa:generate-schedule')
     ->dailyAt('06:00')
@@ -35,6 +41,18 @@ Schedule::command('qa:generate-schedule')
 // Generate jadwal CASS bulanan setiap tanggal 25 pukul 07:00 WIB.
 Schedule::command('qa:generate-schedule --cass')
     ->monthlyOn(25, '07:00')
+    ->withoutOverlapping(30)
+    ->runInBackground();
+
+// Cek jadwal kalibrasi/verifikasi jatuh tempo (H-30 / H-7 / overdue) setiap pagi pukul 06:15 WIB.
+Schedule::command('qa-calibration:check-due')
+    ->dailyAt('06:15')
+    ->withoutOverlapping(30)
+    ->runInBackground();
+
+// Sinkronkan PIC alat ukur dari karyawan aktif setiap Senin pukul 06:40 WIB.
+Schedule::command('qa-calibration:sync-pics')
+    ->weeklyOn(1, '06:40')
     ->withoutOverlapping(30)
     ->runInBackground();
 
