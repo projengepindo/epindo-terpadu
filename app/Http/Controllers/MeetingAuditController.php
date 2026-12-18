@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\Role;
 use App\Models\Department;
 use App\Models\MeetingActionItem;
 use App\Models\MeetingAudit;
@@ -10,8 +11,10 @@ use App\Models\User;
 use App\Services\AuditTrailService;
 use App\Services\MeetingNotificationService;
 use App\Services\MomFileImportService;
+use App\Support\MasterReplica;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -74,7 +77,7 @@ class MeetingAuditController extends Controller
 
         $erpCustomers = [];
         try {
-            $erpCustomers = DB::connection('epindo_master')
+            $erpCustomers = MasterReplica::connection()
                 ->table('mstcustomer')
                 ->select('cus_code', 'cus_name')
                 ->where('flag_active', 1)
@@ -384,7 +387,7 @@ class MeetingAuditController extends Controller
     {
         $user = $request->user();
         abort_unless(
-            $user && $user->is_active && $user->role !== \App\Enums\Role::Viewer,
+            $user && $user->is_active && $user->role !== Role::Viewer,
             403,
             'Anda tidak memiliki izin membuat schedule Audit / Meeting.'
         );
@@ -560,7 +563,7 @@ class MeetingAuditController extends Controller
         if (! $user || ! $user->is_active) {
             return false;
         }
-        if (in_array($user->role, [\App\Enums\Role::SuperAdmin, \App\Enums\Role::Management, \App\Enums\Role::DivisionHead, \App\Enums\Role::DepartmentHead], true)) {
+        if (in_array($user->role, [Role::SuperAdmin, Role::Management, Role::DivisionHead, Role::DepartmentHead], true)) {
             return true;
         }
         $title = strtolower((string) ($user->job_title ?? '').' '.(string) ($user->role_title ?? ''));
@@ -637,10 +640,10 @@ class MeetingAuditController extends Controller
 
     /**
      * Kumpulkan daftar orang (peserta attendance) per departemen dari gabungan
-     * akun aktif lokal (`users`) dan karyawan aktif ERP (`epindo_master.karyawan_all`).
+     * akun aktif lokal (`users`) dan karyawan aktif ERP (replika `karyawan_all`).
      *
-     * @param  \Illuminate\Support\Collection<int, Department>  $departments
-     * @param  \Illuminate\Support\Collection<int, User>  $users
+     * @param  Collection<int, Department>  $departments
+     * @param  Collection<int, User>  $users
      * @return array<int, array<int, array{name:string, jabatan:string, user_id:?int}>>
      */
     private function buildDepartmentPeople($departments, $users): array
@@ -676,9 +679,9 @@ class MeetingAuditController extends Controller
             ];
         }
 
-        if ((bool) env('EPINDO_MASTER_ENABLED', true) && ! empty(config('database.connections.epindo_master.database'))) {
+        if (MasterReplica::isAvailable()) {
             try {
-                $empRows = DB::connection('epindo_master')
+                $empRows = MasterReplica::connection()
                     ->table('karyawan_all')
                     ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
                     ->orderBy('nama')
@@ -710,7 +713,7 @@ class MeetingAuditController extends Controller
                     ];
                 }
             } catch (\Throwable) {
-                // Fallback otomatis ke daftar user lokal bila epindo_master tidak terjangkau
+                // Fallback otomatis ke daftar user lokal bila replika master tidak tersedia
             }
         }
 

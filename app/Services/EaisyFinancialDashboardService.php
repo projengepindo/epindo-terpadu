@@ -2,9 +2,9 @@
 
 namespace App\Services;
 
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Agregasi data Dashboard Biaya Produksi vs Hasil Produksi vs Sales vs Claim vs Balance
@@ -87,15 +87,12 @@ class EaisyFinancialDashboardService
         $mpProrata = $this->computeWorkdayProrata($year, $month, $today);
         $mpFactor = $mpProrata['factor'];
 
-        $masterAllowed = (bool) env('EPINDO_MASTER_ENABLED', true)
-            && ! empty(config('database.connections.epindo_master.database'))
-            && Cache::get('epindo_master.available') !== false;
+        $masterAllowed = MasterReplica::isAvailable();
 
         if ($masterAllowed) {
             try {
-                $db = DB::connection('epindo_master');
+                $db = MasterReplica::connection();
                 $db->getPdo();
-                Cache::put('epindo_master.available', true, 60);
                 $connected = true;
 
                 // 1. Hasil Produksi & Harga BF per Line (loading_*)
@@ -397,7 +394,6 @@ class EaisyFinancialDashboardService
                 }
             } catch (\Throwable) {
                 $connected = false;
-                Cache::put('epindo_master.available', false, 60);
             }
         }
 

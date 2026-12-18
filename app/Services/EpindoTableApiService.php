@@ -11,7 +11,6 @@ use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -1084,34 +1083,11 @@ class EpindoTableApiService
 
     private function canQueryMaster(): bool
     {
-        if ($this->masterAvailable !== null) {
-            return $this->masterAvailable;
+        if ($this->masterAvailable === null) {
+            $this->masterAvailable = MasterReplica::isAvailable();
         }
 
-        // Status lintas request: bila master mati, jangan menunggu timeout lagi.
-        $cached = Cache::get('epindo_master.available');
-
-        if ($cached !== null) {
-            return $this->masterAvailable = (bool) $cached;
-        }
-
-        if (! (bool) env('EPINDO_MASTER_ENABLED', true)
-            || empty(config('database.connections.epindo_master.host'))
-            || empty(config('database.connections.epindo_master.database'))
-            || empty(config('database.connections.epindo_master.username'))) {
-            return $this->masterAvailable = false;
-        }
-
-        try {
-            $this->master()->getPdo();
-            Cache::put('epindo_master.available', true, 60);
-
-            return $this->masterAvailable = true;
-        } catch (Throwable) {
-            Cache::put('epindo_master.available', false, 60);
-
-            return $this->masterAvailable = false;
-        }
+        return $this->masterAvailable;
     }
 
     private function master(): ConnectionInterface

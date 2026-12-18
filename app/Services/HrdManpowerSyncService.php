@@ -7,7 +7,8 @@ use App\Models\Department;
 use App\Models\Division;
 use App\Models\ProductionLineSupervisor;
 use App\Models\User;
-use Illuminate\Support\Facades\DB;
+use App\Support\MasterReplica;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
 /**
@@ -26,7 +27,7 @@ class HrdManpowerSyncService
      */
     public function syncAll(): array
     {
-        $employees = DB::connection('epindo_master')
+        $employees = MasterReplica::connection()
             ->table('karyawan_all')
             ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
             ->orderBy('nik')
@@ -58,7 +59,7 @@ class HrdManpowerSyncService
     }
 
     /**
-     * @param  \Illuminate\Support\Collection<int, object>  $employees
+     * @param  Collection<int, object>  $employees
      * @return array<string, string>
      */
     private function syncDivisions($employees): array
@@ -103,7 +104,7 @@ class HrdManpowerSyncService
     }
 
     /**
-     * @param  \Illuminate\Support\Collection<int, object>  $employees
+     * @param  Collection<int, object>  $employees
      * @return array<string, string>
      */
     private function syncDepartmentsAndUsers($employees): array

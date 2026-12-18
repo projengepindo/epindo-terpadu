@@ -4,8 +4,8 @@ namespace App\Services;
 
 use App\Enums\RepairStatus;
 use App\Models\RepairOrder;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Dashboard Operasional GA (Armada Kendaraan, Pajak/KIR, Maintenance Kendaraan,
@@ -49,9 +49,9 @@ class GaDashboardService
 
         $connected = false;
 
-        if ((bool) env('EPINDO_MASTER_ENABLED', true) && ! empty(config('database.connections.epindo_master.database'))) {
+        if (MasterReplica::isAvailable()) {
             try {
-                $db = DB::connection('epindo_master');
+                $db = MasterReplica::connection();
                 $db->getPdo();
                 $connected = true;
 

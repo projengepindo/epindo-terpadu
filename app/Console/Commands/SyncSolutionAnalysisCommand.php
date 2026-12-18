@@ -25,7 +25,7 @@ class SyncSolutionAnalysisCommand extends Command
     public function handle(SolutionAnalysisService $service): int
     {
         if (! $service->erpAvailable()) {
-            $this->error('Koneksi database ERP project_epindo (epindo_master) tidak tersedia. Periksa konfigurasi EPINDO_MASTER_* di .env.');
+            $this->error('Replika data ERP project_epindo belum tersedia di database lokal.');
 
             return self::FAILURE;
         }

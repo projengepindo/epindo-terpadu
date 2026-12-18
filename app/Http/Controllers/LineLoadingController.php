@@ -14,8 +14,10 @@ use App\Services\KpiScoringService;
 use App\Services\LineWorkspaceService;
 use App\Support\MasterReplica;
 use Carbon\Carbon;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -293,7 +295,7 @@ class LineLoadingController extends Controller
      * Ambil daftar part yang sudah di-loading namun belum diinspeksi dari `project_epindo`
      * untuk seluruh 6 line produksi (cepat via whereBetween + chunked whereIn).
      */
-    private function fetchUninspectedLoadingParts(string $lineCode, int $year, int $month, string $search = ''): \Illuminate\Support\Collection
+    private function fetchUninspectedLoadingParts(string $lineCode, int $year, int $month, string $search = ''): Collection
     {
         $map = [
             'PZ6' => ['loading_pz6', 'inspeksi_pz6', true, null],
@@ -312,8 +314,8 @@ class LineLoadingController extends Controller
         $end = Carbon::create($year, $month, 1)->endOfMonth()->format('Y-m-d');
 
         try {
-            $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
-            $hangerSel = $hasHanger ? 'l.id_hanger' : \Illuminate\Support\Facades\DB::raw('NULL as id_hanger');
+            $db = MasterReplica::connection();
+            $hangerSel = $hasHanger ? 'l.id_hanger' : DB::raw('NULL as id_hanger');
 
             $q = $db->table("{$lt} as l")
                 ->leftJoin('mstcustomer as c', 'c.cus_id', '=', 'l.cus_id')
@@ -366,7 +368,7 @@ class LineLoadingController extends Controller
      * @return array<int, true>
      */
     private function collectInspectedLoadingIds(
-        \Illuminate\Database\ConnectionInterface $db,
+        ConnectionInterface $db,
         string $inspTable,
         ?string $itemBakingTable,
         int $minLoadId,
@@ -433,10 +435,10 @@ class LineLoadingController extends Controller
         $dailyAgg = [];
         $queriedMaster = false;
 
-        if (isset($map[$lineCode]) && (bool) env('EPINDO_MASTER_ENABLED', true) && ! empty(config('database.connections.epindo_master.database'))) {
+        if (isset($map[$lineCode]) && MasterReplica::isAvailable()) {
             [$lt, $it, $itemBakingTbl] = $map[$lineCode];
             try {
-                $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
+                $db = MasterReplica::connection();
                 $q = $db->table("{$lt} as l")
                     ->whereNull('l.deleted_at')
                     ->whereBetween('l.tgl_input_loading', [$start12, $end12]);

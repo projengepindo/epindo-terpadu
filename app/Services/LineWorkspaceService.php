@@ -1774,14 +1774,6 @@ class LineWorkspaceService
         $m = null;
         if (MasterReplica::isAvailable()) {
             $m = MasterReplica::connection();
-        } elseif (! app()->runningUnitTests() && (string) config('database.connections.epindo_master.username', '') !== '') {
-            try {
-                $candidate = DB::connection('epindo_master');
-                $candidate->getPdo();
-                $m = $candidate;
-            } catch (Throwable) {
-                $m = null;
-            }
         }
 
         if ($m === null) {

@@ -20,12 +20,6 @@ Schedule::command('erp:sync '.now()->format('Y-m'))
     ->withoutOverlapping(30)
     ->runInBackground();
 
-// Sinkronisasi data master produksi, loading, lab, OPAC & OEE dari epindo_master setiap 5 menit.
-Schedule::command('epindo:sync '.now()->year)
-    ->everyFiveMinutes()
-    ->withoutOverlapping(30)
-    ->runInBackground();
-
 // Sinkronisasi hasil analisa laboratorium & checksheet ERP harian setiap jam di menit ke-20.
 Schedule::command('solution-analysis:sync --today --skip-standards')
     ->hourlyAt(20)

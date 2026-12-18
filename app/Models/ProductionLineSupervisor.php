@@ -2,9 +2,10 @@
 
 namespace App\Models;
 
+use App\Support\MasterReplica;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Cache;
 
 class ProductionLineSupervisor extends Model
 {
@@ -30,6 +31,7 @@ class ProductionLineSupervisor extends Model
     public static function getSupervisor(string $line): ?string
     {
         $line = strtoupper($line);
+
         return cache()->remember("line_supervisor:{$line}", 3600, function () use ($line) {
             return self::where('line', $line)
                 ->where('is_active', true)
@@ -43,6 +45,7 @@ class ProductionLineSupervisor extends Model
     public static function getRecord(string $line): ?self
     {
         $line = strtoupper($line);
+
         return self::where('line', $line)
             ->where('is_active', true)
             ->first();
@@ -52,13 +55,13 @@ class ProductionLineSupervisor extends Model
      * Sinkronkan Supervisor (= Kepala Line Produksi = Kepala Line) dari HRD `project_epindo.karyawan_all`.
      * Prioritas jabatan per line: SUPERVISOR -> LEADER -> SENIOR OPERATOR -> OPERATOR (NIK terkecil).
      *
-     * @param  \Illuminate\Support\Collection<int, object>|null  $employees
+     * @param  Collection<int, object>|null  $employees
      * @return array<string, array{name: string, nik: string|null, jabatan: string}>
      */
     public static function syncFromHrd($employees = null): array
     {
         if ($employees === null) {
-            $employees = DB::connection('epindo_master')
+            $employees = MasterReplica::connection()
                 ->table('karyawan_all')
                 ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
                 ->orderBy('nik')
@@ -135,7 +138,7 @@ class ProductionLineSupervisor extends Model
     public static function syncFromLoadingShifts(): int
     {
         try {
-            if ((bool) config('epindo_master.enabled', false)) {
+            if (MasterReplica::isAvailable()) {
                 $hrd = self::syncFromHrd();
                 if ($hrd !== []) {
                     return count($hrd);
@@ -165,7 +168,7 @@ class ProductionLineSupervisor extends Model
                     [
                         'supervisor_name' => $primary,
                         'is_active' => true,
-                        'notes' => 'Auto-synced from loading_shifts ' . now()->format('Y-m-d H:i'),
+                        'notes' => 'Auto-synced from loading_shifts '.now()->format('Y-m-d H:i'),
                     ]
                 );
                 cache()->forget("line_supervisor:{$line}");

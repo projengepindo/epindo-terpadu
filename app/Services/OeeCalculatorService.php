@@ -7,10 +7,10 @@ use App\Models\MasterLineMetric;
 use App\Models\OpacItem;
 use App\Models\OpacPlan;
 use App\Models\RepairOrder;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 
 class OeeCalculatorService
 {
@@ -1337,7 +1337,7 @@ class OeeCalculatorService
      */
     private function fetchIncomingRawVsCapacity(int $year, int $month, array $plannedHoursByLine): array
     {
-        $cacheKey = "oee_incoming_raw_cap:{$year}-{$month}:" . md5(json_encode($plannedHoursByLine));
+        $cacheKey = "oee_incoming_raw_cap:{$year}-{$month}:".md5(json_encode($plannedHoursByLine));
         if (Cache::has($cacheKey)) {
             return Cache::get($cacheKey);
         }
@@ -1351,15 +1351,12 @@ class OeeCalculatorService
         $incomingMap = [];
 
         $masterQueried = false;
-        $masterAllowed = (bool) env('EPINDO_MASTER_ENABLED', true)
-            && ! empty(config('database.connections.epindo_master.database'))
-            && Cache::get('epindo_master.available') !== false;
+        $masterAllowed = MasterReplica::isAvailable();
 
         if ($masterAllowed) {
             try {
-                $db = DB::connection('epindo_master');
+                $db = MasterReplica::connection();
                 $db->getPdo();
-                Cache::put('epindo_master.available', true, 60);
                 $masterQueried = true;
 
                 foreach ($db->table('kapasitas_dm_hanger')->get(['line', 'dm_hanger']) as $r) {
@@ -1404,7 +1401,6 @@ class OeeCalculatorService
                     }
                 }
             } catch (\Throwable) {
-                Cache::put('epindo_master.available', false, 60);
             }
         }
 

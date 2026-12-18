@@ -16,9 +16,13 @@ use App\Models\SolutionAnalysisSchedule;
 use App\Models\User;
 use App\Models\VerificationRecord;
 use App\Services\QaScheduleService;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Database\Seeders\InstrumentCalibrationSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class InstrumentCalibrationTest extends TestCase
@@ -318,14 +322,8 @@ class InstrumentCalibrationTest extends TestCase
 
     public function test_seeder_is_permanent_and_respects_crud_edits_and_deletes_and_syncs_active_employee_pics(): void
     {
-        // Mock tabel karyawan_all di koneksi epindo_master in-memory SQLite
-        config(['database.connections.epindo_master' => [
-            'driver' => 'sqlite',
-            'database' => ':memory:',
-            'prefix' => '',
-        ]]);
-        \Illuminate\Support\Facades\DB::purge('epindo_master');
-        $erp = \Illuminate\Support\Facades\DB::connection('epindo_master');
+        // Mock tabel karyawan_all di replika master (database lokal)
+        $erp = MasterReplica::connection();
         $erp->getSchemaBuilder()->create('karyawan_all', function ($t) {
             $t->increments('id');
             $t->string('nik')->nullable();
@@ -376,7 +374,7 @@ class InstrumentCalibrationTest extends TestCase
 
     public function test_certificate_download_requires_auth_and_check_due_command_marks_overdue(): void
     {
-        \Illuminate\Support\Facades\Storage::fake('local');
+        Storage::fake('local');
 
         $inst = MeasuringInstrument::create([
             'code' => 'EPD-CERT-001',
@@ -389,7 +387,7 @@ class InstrumentCalibrationTest extends TestCase
         ]);
 
         // Upload sertifikat ke disk private (local)
-        $file = \Illuminate\Http\UploadedFile::fake()->create('sertifikat-kan.pdf', 50, 'application/pdf');
+        $file = UploadedFile::fake()->create('sertifikat-kan.pdf', 50, 'application/pdf');
         $this->actingAs($this->staff)
             ->post(route('qa-calibration.records.calibration.store'), [
                 'measuring_instrument_id' => $inst->id,
@@ -402,10 +400,10 @@ class InstrumentCalibrationTest extends TestCase
             ->assertSessionHas('success');
 
         $record = CalibrationRecord::where('certificate_no', 'CERT-PRIV-001')->firstOrFail();
-        \Illuminate\Support\Facades\Storage::disk('local')->assertExists($record->certificate_file_path);
+        Storage::disk('local')->assertExists($record->certificate_file_path);
 
         // Guest ditolak (redirect ke login), user terautentikasi bisa unduh (200 OK)
-        \Illuminate\Support\Facades\Auth::logout();
+        Auth::logout();
         $this->get(route('qa-calibration.records.calibration.certificate', $record))
             ->assertRedirect(route('login'));
 

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\SolutionAnalysisItem;
 use App\Models\SolutionAnalysisSchedule;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -215,6 +216,7 @@ class SolutionAnalysisReportService
                     if (filled($sched->notes)) {
                         $notes[] = trim((string) $sched->notes);
                     }
+
                     continue;
                 }
                 $pKey = $this->solutionService->normalize((string) $sched->process_name);
@@ -566,13 +568,13 @@ class SolutionAnalysisReportService
      */
     private function fetchDailyErpReportDetails(Carbon $date): array
     {
-        if (! (bool) config('epindo_master.enabled', false)) {
+        if (! MasterReplica::isAvailable()) {
             return [];
         }
 
         $result = [];
         try {
-            $conn = DB::connection('epindo_master');
+            $conn = MasterReplica::connection();
             foreach (SolutionAnalysisService::LINE_ALIASES as $lineCode => $aliases) {
                 $sessions = $conn->table('hasil_analisa as h')
                     ->leftJoin('karyawan_all as k_pic', 'k_pic.id', '=', 'h.pic_lab')

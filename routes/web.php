@@ -14,6 +14,8 @@ use App\Http\Controllers\DigitalSignatureController;
 use App\Http\Controllers\DivisionController;
 use App\Http\Controllers\DivisionDashboardController;
 use App\Http\Controllers\DivisionPerformanceController;
+use App\Http\Controllers\EngAi\DocumentsAddController;
+use App\Http\Controllers\Erp\ErpToggleController;
 use App\Http\Controllers\GuideController;
 use App\Http\Controllers\HrdController;
 use App\Http\Controllers\ImportDummyController;
@@ -176,8 +178,8 @@ Route::get('/', fn () => redirect()->route('dashboard'))->name('home');
 |----------------------------------------------------------------------
 */
 Route::prefix('erp')->name('erp.')->group(function () {
-    Route::post('/toggle-sync-on-dashboard', [App\Http\Controllers\Erp\ErpToggleController::class, 'toggleSyncOnDashboard'])->name('toggle-sync-on-dashboard');
-    Route::get('/status', [App\Http\Controllers\Erp\ErpToggleController::class, 'status'])->name('status');
+    Route::post('/toggle-sync-on-dashboard', [ErpToggleController::class, 'toggleSyncOnDashboard'])->name('toggle-sync-on-dashboard');
+    Route::get('/status', [ErpToggleController::class, 'status'])->name('status');
 });
 
 Route::middleware('auth')->group(function () {
@@ -445,9 +447,9 @@ Route::middleware('auth')->group(function () {
 
     // Upgrade Kemampuan Engineering AI (tambah file internal / eksternal) — HANYA Super Admin.
     Route::middleware(['auth', 'role:super_admin'])->group(function () {
-        Route::get('/eng-ai/documents-add', [App\Http\Controllers\EngAi\DocumentsAddController::class, 'index'])
+        Route::get('/eng-ai/documents-add', [DocumentsAddController::class, 'index'])
             ->name('eng-ai.documents-add');
-        Route::post('/eng-ai/documents-add', [App\Http\Controllers\EngAi\DocumentsAddController::class, 'store'])
+        Route::post('/eng-ai/documents-add', [DocumentsAddController::class, 'store'])
             ->name('eng-ai.documents-add.store');
     });
 
@@ -614,7 +616,6 @@ Route::middleware('auth')->group(function () {
         */
         Route::get('/import-dummy', [ImportDummyController::class, 'index'])->name('import-dummy.index');
         Route::post('/import-dummy/delete', [ImportDummyController::class, 'deleteDummy'])->name('import-dummy.delete');
-        Route::post('/import-dummy/import-real', [ImportDummyController::class, 'importReal'])->name('import-dummy.import-real');
     });
 
     // Minute of Meeting (MoM) & Audit ISO 9001, 14001, Customer

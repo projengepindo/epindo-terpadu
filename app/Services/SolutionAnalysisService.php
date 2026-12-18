@@ -169,9 +169,7 @@ class SolutionAnalysisService
         ['table' => 'checksheet_ampere', 'value_column' => 'ampere', 'keywords' => ['ampere', 'arus', 'amp']],
     ];
 
-    public function __construct(private readonly QaScheduleService $qaScheduleService)
-    {
-    }
+    public function __construct(private readonly QaScheduleService $qaScheduleService) {}
 
     /**
      * Apakah koneksi database ERP project_epindo dapat dibaca.
@@ -179,7 +177,7 @@ class SolutionAnalysisService
     public function erpAvailable(): bool
     {
         try {
-            DB::connection('epindo_master')->getPdo();
+            MasterReplica::connection()->getPdo();
 
             return true;
         } catch (Throwable) {
@@ -200,7 +198,7 @@ class SolutionAnalysisService
             return $summary;
         }
 
-        $connection = DB::connection('epindo_master');
+        $connection = MasterReplica::connection();
 
         $rows = $connection->table('analisa_dan_proses as a')
             ->leftJoin('proses_chemical as p', 'p.id', '=', 'a.id_proses')
@@ -489,7 +487,7 @@ class SolutionAnalysisService
             return $summary;
         }
 
-        $connection = DB::connection('epindo_master');
+        $connection = MasterReplica::connection();
 
         foreach (self::LINE_ALIASES as $lineCode => $aliases) {
             $schedules = SolutionAnalysisSchedule::query()
@@ -561,7 +559,7 @@ class SolutionAnalysisService
             return $summary;
         }
 
-        $connection = DB::connection('epindo_master');
+        $connection = MasterReplica::connection();
 
         foreach (self::CHECKSHEET_SOURCES as $source) {
             foreach (self::LINE_ALIASES as $lineCode => $aliases) {
@@ -763,7 +761,7 @@ class SolutionAnalysisService
             }
         }
 
-        $connection = DB::connection('epindo_master');
+        $connection = MasterReplica::connection();
         $processedDates = [];
 
         // -----------------------------------------------------------------

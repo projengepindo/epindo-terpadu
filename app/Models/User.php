@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\Role;
 use App\Enums\UserLevel;
+use App\Support\MasterReplica;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -108,9 +109,9 @@ class User extends Authenticatable
      */
     public static function employeeDirectory()
     {
-        if ((bool) config('epindo_master.enabled', false)) {
+        if (MasterReplica::isAvailable()) {
             try {
-                $rows = \Illuminate\Support\Facades\DB::connection('epindo_master')
+                $rows = MasterReplica::connection()
                     ->table('karyawan_all')
                     ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
                     ->orderBy('nama')

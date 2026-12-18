@@ -382,7 +382,7 @@ class PreventiveMaintenanceService
             $hrdHolidays = Cache::remember($cacheKey, 600, function () use ($start, $end): array {
                 $found = [];
                 try {
-                    $conn = DB::connection('epindo_master');
+                    $conn = MasterReplica::connection();
                     $yStart = $start->copy()->startOfYear()->format('Y-m-d');
                     $yEnd = $end->copy()->endOfYear()->format('Y-m-d');
 
@@ -546,6 +546,7 @@ class PreventiveMaintenanceService
                     if (stripos($holidaysMap[$iso], 'HRD') !== false) {
                         $hrdCutiCount++;
                     }
+
                     continue;
                 }
 
@@ -563,6 +564,7 @@ class PreventiveMaintenanceService
 
             if ($workdays === []) {
                 $cursorMonth->addMonth();
+
                 continue;
             }
 
@@ -1889,7 +1891,7 @@ class PreventiveMaintenanceService
 
         $resolver = function () use ($defaults): array {
             try {
-                $employees = DB::connection('epindo_master')
+                $employees = MasterReplica::connection()
                     ->table('karyawan_all')
                     ->where('divisi', 'MAINTENANCE')
                     ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
@@ -1922,7 +1924,6 @@ class PreventiveMaintenanceService
                     $defaults['manager']['nik'] = (string) ($manager->nik ?? '-');
                 }
             } catch (\Throwable) {
-                Cache::put('epindo_master.available', false, 60);
             }
 
             return $defaults;
@@ -1934,32 +1935,11 @@ class PreventiveMaintenanceService
     }
 
     /**
-     * Cek ketersediaan koneksi epindo_master dengan circuit breaker lintas request.
+     * Apakah replika tabel master tersedia di database lokal.
      */
     private function canQueryMaster(): bool
     {
-        if (! (bool) env('EPINDO_MASTER_ENABLED', true)
-            || empty(config('database.connections.epindo_master.host'))
-            || empty(config('database.connections.epindo_master.database'))
-            || empty(config('database.connections.epindo_master.username'))) {
-            return false;
-        }
-
-        $cached = Cache::get('epindo_master.available');
-        if ($cached !== null) {
-            return (bool) $cached;
-        }
-
-        try {
-            DB::connection('epindo_master')->getPdo();
-            Cache::put('epindo_master.available', true, 60);
-
-            return true;
-        } catch (\Throwable) {
-            Cache::put('epindo_master.available', false, 60);
-
-            return false;
-        }
+        return MasterReplica::isAvailable();
     }
 
     /**
@@ -1987,7 +1967,7 @@ class PreventiveMaintenanceService
         try {
             $m = MasterReplica::isAvailable()
                 ? MasterReplica::connection()
-                : DB::connection('epindo_master');
+                : MasterReplica::connection();
 
             $machines = $m->table('listmesin_mtc as lm')
                 ->whereRaw("LOWER(TRIM(COALESCE(lm.line, ''))) <> 'line'")

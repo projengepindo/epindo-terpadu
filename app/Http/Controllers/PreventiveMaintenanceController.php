@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\RepairStatus;
 use App\Enums\Role;
 use App\Models\Kpi;
 use App\Models\KpiActual;
@@ -13,7 +12,6 @@ use App\Models\MaintenanceMachine;
 use App\Models\MaintenancePmExecution;
 use App\Models\MaintenancePmPlan;
 use App\Models\MaintenancePmSchedule;
-use App\Models\RepairOrder;
 use App\Services\AuditLogger;
 use App\Services\PreventiveMaintenanceService;
 use App\Services\RealtimeNotifier;
@@ -868,184 +866,6 @@ class PreventiveMaintenanceController extends Controller
         AuditLogger::log('update', $plan, "Nonaktifkan rencana PM '{$plan->name}'");
 
         return back()->with('success', "Rencana PM '{$plan->name}' dinonaktifkan.");
-    }
-
-    /** Sinkronisasi Master Mesin (listmesin_mtc) & Breakdown (mtc_mesin) dari ERP existing (epindo_master). */
-    public function syncFromErp(): RedirectResponse
-    {
-        $enabled = (bool) env('EPINDO_MASTER_ENABLED', true)
-            && ! empty(config('database.connections.epindo_master.host'))
-            && ! empty(config('database.connections.epindo_master.database'))
-            && ! empty(config('database.connections.epindo_master.username'));
-
-        if (! $enabled) {
-            return back()->with('error', 'Koneksi epindo_master belum aktif.');
-        }
-
-        $m = DB::connection('epindo_master');
-        $machinesCreated = 0;
-        $machinesUpdated = 0;
-        $machinesSkipped = 0;
-        $machineMap = [];
-
-        foreach ($m->table('listmesin_mtc')->orderBy('id')->get() as $lm) {
-            $rawName = trim((string) ($lm->nama_mesin ?? ''));
-            $rawLine = trim((string) ($lm->line ?? ''));
-
-            // Lewati baris header CSV kotor di listmesin_mtc (mis. id=321: line="line", nama_mesin="nama_mesin").
-            if (
-                $rawName === ''
-                || strcasecmp($rawName, 'nama_mesin') === 0
-                || strcasecmp($rawLine, 'line') === 0
-            ) {
-                $machinesSkipped++;
-
-                continue;
-            }
-
-            $line = strtoupper($rawLine !== '' ? $rawLine : 'GENERAL');
-            if ($line === 'PZ5') {
-                $line = 'PZ6';
-            } elseif ($line === 'PHC1') {
-                $line = 'PHC';
-            }
-            $line = substr($line, 0, 20);
-
-            $name = substr($rawName, 0, 150);
-            $sn = trim((string) ($lm->no_seri ?? ''));
-            $sn = $sn !== '' ? substr($sn, 0, 100) : null;
-            $loc = trim((string) ($lm->type_mesin ?? ''));
-            $loc = $loc !== '' ? substr($loc, 0, 100) : null;
-            $maker = trim((string) ($lm->maker ?? ''));
-            $maker = $maker !== '' ? substr($maker, 0, 100) : null;
-
-            $installedYear = null;
-            foreach ([$lm->tgl_pakai ?? null, $lm->tgl_beli ?? null] as $dateCandidate) {
-                if ($dateCandidate && preg_match('/^(\d{4})/', (string) $dateCandidate, $ym)) {
-                    $yr = (int) $ym[1];
-                    if ($yr >= 1970 && $yr <= 2100) {
-                        $installedYear = $yr;
-                        break;
-                    }
-                }
-            }
-
-            $candidateCode = substr($sn ?: ('ERP-M-'.$lm->id), 0, 40);
-
-            // Cocokkan ke mesin lokal yang sudah ada (code -> line+serial_number -> line+nama)
-            // agar mesin hasil impor Excel yang sudah punya rencana PM tidak terduplikasi.
-            $existing = MaintenanceMachine::where('code', $candidateCode)->first();
-            if (! $existing && $sn !== null) {
-                $existing = MaintenanceMachine::where('line_code', $line)
-                    ->where('serial_number', $sn)
-                    ->first();
-            }
-            if (! $existing) {
-                $existing = MaintenanceMachine::where('line_code', $line)
-                    ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($name)])
-                    ->first();
-            }
-
-            $hasErpIdCol = Schema::hasColumn('maintenance_machines', 'erp_listmesin_id');
-            if ($existing) {
-                $upd = [
-                    'location' => $existing->location ?: $loc,
-                    'manufacturer' => $maker ?: $existing->manufacturer,
-                    'serial_number' => $existing->serial_number ?: $sn,
-                    'installed_year' => $installedYear ?: $existing->installed_year,
-                    'is_active' => true,
-                ];
-                if ($hasErpIdCol && ! $existing->erp_listmesin_id) {
-                    $upd['erp_listmesin_id'] = (int) $lm->id;
-                }
-                $existing->update($upd);
-                $machineMap[$lm->id] = $existing;
-                $machinesUpdated++;
-            } else {
-                // Pastikan kode unik jika ada no_seri ganda di listmesin_mtc.
-                $code = $candidateCode;
-                if (MaintenanceMachine::where('code', $code)->exists()) {
-                    $code = substr('ERP-M-'.$lm->id, 0, 40);
-                }
-
-                $createData = [
-                    'code' => $code,
-                    'name' => $name,
-                    'line_code' => $line,
-                    'category' => 'Produksi',
-                    'location' => $loc,
-                    'manufacturer' => $maker,
-                    'serial_number' => $sn,
-                    'installed_year' => $installedYear,
-                    'is_active' => true,
-                ];
-                if ($hasErpIdCol) {
-                    $createData['erp_listmesin_id'] = (int) $lm->id;
-                }
-                $machine = MaintenanceMachine::create($createData);
-                $machineMap[$lm->id] = $machine;
-                $machinesCreated++;
-            }
-        }
-
-        $pmPlansSynced = 0;
-
-        $minDate = (string) config('epindo.sync_start_date', '2026-01-01');
-        $breakdownsCreated = 0;
-        $existingNomors = array_flip(
-            RepairOrder::where('nomor', 'like', 'ERP-MTC-%')->pluck('nomor')->all()
-        );
-        $mtcRows = $m->table('mtc_mesin')
-            ->where('tgl', '>=', $minDate)
-            ->orderByDesc('id')
-            ->get();
-        foreach ($mtcRows as $r) {
-            $nomor = 'ERP-MTC-'.$r->id;
-            if (isset($existingNomors[$nomor])) {
-                continue;
-            }
-            $existingNomors[$nomor] = true;
-
-            $mc = $machineMap[$r->id_mesin] ?? null;
-            $line = $mc?->line_code ?: 'PZ6';
-            $startedAt = ($r->tgl_mulai && $r->jam_mulai) ? "{$r->tgl_mulai} {$r->jam_mulai}" : null;
-            $completedAt = ($r->tgl_selesai && $r->jam_selesai) ? "{$r->tgl_selesai} {$r->jam_selesai}" : null;
-            $downtimeHours = 0.0;
-            if ($startedAt && $completedAt) {
-                try {
-                    $downtimeHours = round(max(0, Carbon::parse($startedAt)->diffInMinutes(Carbon::parse($completedAt)) / 60), 2);
-                } catch (\Throwable) {
-                }
-            }
-
-            $reqDate = $r->tgl ?: now()->toDateString();
-            $commitDate = $r->tgl_selesai ?: $reqDate;
-
-            RepairOrder::create([
-                'nomor' => $nomor,
-                'tanggal_request' => $reqDate,
-                'waktu_request' => $r->jam_buat,
-                'kepada' => 'Maintenance',
-                'dari_line' => $line,
-                'nama_alat' => $mc?->name ?: ('Mesin #'.$r->id_mesin),
-                'detail' => substr(trim((string) ($r->masalah ?: '-')), 0, 2000),
-                'penyebab' => $r->penyebab ? substr(trim((string) $r->penyebab), 0, 1000) : null,
-                'tindakan' => $r->perbaikan ? substr(trim((string) $r->perbaikan), 0, 2000) : null,
-                'hasil_pekerjaan' => $r->hasil_perbaikan ? substr(trim((string) $r->hasil_perbaikan), 0, 1000) : null,
-                'initial_commitment_date' => $commitDate,
-                'effective_commitment_date' => $commitDate,
-                'started_at' => $startedAt,
-                'completed_at' => $completedAt,
-                'repair_hours' => $downtimeHours,
-                'downtime_hours' => $downtimeHours,
-                'status' => $completedAt ? RepairStatus::Completed : RepairStatus::InProgress,
-            ]);
-            $breakdownsCreated++;
-        }
-
-        AuditLogger::log('sync', null, "Sinkron Maintenance ERP: {$machinesCreated} mesin baru, {$machinesUpdated} diperbarui, {$pmPlansSynced} rencana PM, {$breakdownsCreated} breakdown");
-
-        return back()->with('success', "Sinkronisasi Maintenance ERP selesai: {$machinesCreated} mesin baru, {$machinesUpdated} mesin diperbarui, {$pmPlansSynced} rencana PM disinkronkan, & {$breakdownsCreated} riwayat breakdown/SPP ditambahkan.");
     }
 
     /**

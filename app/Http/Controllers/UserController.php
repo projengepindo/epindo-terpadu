@@ -7,9 +7,10 @@ use App\Models\Department;
 use App\Models\Division;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Support\MasterReplica;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -52,7 +53,7 @@ class UserController extends Controller
         $data['password'] = $data['password'];
         $user = User::create($data);
 
-        AuditLogger::log('create', $user, "Membuat pengguna {$user->name} ({$user->email})", [], \Illuminate\Support\Arr::except($data, ['password']));
+        AuditLogger::log('create', $user, "Membuat pengguna {$user->name} ({$user->email})", [], Arr::except($data, ['password']));
 
         return redirect()->route('users.index')->with('status', 'Pengguna berhasil ditambahkan.');
     }
@@ -92,7 +93,7 @@ class UserController extends Controller
 
         $user->update($data);
 
-        AuditLogger::log('update', $user, "Mengubah pengguna {$user->name}", $old, \Illuminate\Support\Arr::except($data, ['password']));
+        AuditLogger::log('update', $user, "Mengubah pengguna {$user->name}", $old, Arr::except($data, ['password']));
 
         return redirect()->route('users.index')->with('status', 'Pengguna berhasil diperbarui.');
     }
@@ -146,12 +147,12 @@ class UserController extends Controller
      */
     private function hrdActiveEmployees(Collection $divisions, Collection $departments): array
     {
-        if (! (bool) config('epindo_master.enabled', false)) {
+        if (! MasterReplica::isAvailable()) {
             return [];
         }
 
         try {
-            $rows = DB::connection('epindo_master')
+            $rows = MasterReplica::connection()
                 ->table('karyawan_all')
                 ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
                 ->orderBy('nama')

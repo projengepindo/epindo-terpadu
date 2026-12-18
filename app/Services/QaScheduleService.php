@@ -6,9 +6,10 @@ use App\Models\QaColorGroup;
 use App\Models\QaProgram;
 use App\Models\QaRotationPointer;
 use App\Models\QaTestSchedule;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -24,11 +25,15 @@ use Illuminate\Support\Facades\Log;
 class QaScheduleService
 {
     const PROGRAM_SST = 'sst';
+
     const PROGRAM_CASS = 'cass';
+
     const PROGRAM_THICKNESS = 'thickness';
 
     const SST_LINES = ['PZ6', 'PZIR', 'PBR', 'PEN'];
+
     const CASS_LINES = ['PN1', 'PHC'];
+
     const THICKNESS_LINES = ['PZ6', 'PZIR', 'PN1', 'PBR', 'PHC', 'PEN'];
 
     /**
@@ -46,7 +51,6 @@ class QaScheduleService
     /**
      * Generate seluruh jadwal harian (SST + Thickness) untuk tanggal tertentu.
      *
-     * @param  \Carbon\Carbon|null  $date
      * @return array{'sst' => int, 'thickness' => int} Jumlah jadwal yang dibuat
      */
     public function generateDailySchedules(?Carbon $date = null): array
@@ -467,7 +471,7 @@ class QaScheduleService
     }
 
     /**
-     * Ambil pool part aktif dari part_all (DB induk ERP via epindo_master) sesuai line dan grup warna.
+     * Ambil pool part aktif dari part_all (replika lokal) sesuai line dan grup warna.
      *
      * @return array<int, array{part_id: string, partname: string, partno: string, part_code: string, customer_name: string, spec: string, mikron: float|null, color: string}>
      */
@@ -479,7 +483,7 @@ class QaScheduleService
 
         $cacheKey = 'qa_part_pool:'.strtoupper(trim($lineCode)).':'.strtolower(trim((string) ($groupName ?? 'all')));
 
-        return \Illuminate\Support\Facades\Cache::remember(
+        return Cache::remember(
             $cacheKey,
             now()->addMinutes(10),
             fn () => $this->fetchPartPool($lineCode, $groupName)
@@ -487,7 +491,7 @@ class QaScheduleService
     }
 
     /**
-     * Ambil pool part aktif dari part_all (DB induk ERP via epindo_master).
+     * Ambil pool part aktif dari part_all (replika lokal).
      *
      * Kolom line di project_epindo.part_all adalah processline1/processline2/processline3
      * (dengan alias PHC -> PHC1) dan warna di color1/color2/color3.
@@ -496,12 +500,12 @@ class QaScheduleService
      */
     protected function fetchPartPool(string $lineCode, ?string $groupName = null): array
     {
-        if (! (bool) Config::get('epindo_master.enabled', false)) {
+        if (! (bool) MasterReplica::isAvailable()) {
             return [];
         }
 
         try {
-            $conn = DB::connection('epindo_master');
+            $conn = MasterReplica::connection();
             $lineAliases = $this->erpLineAliases($lineCode);
             $hasProcessLine = $this->columnExistsOnMaster('part_all', 'processline1');
             $hasLineCode = ! $hasProcessLine && $this->columnExistsOnMaster('part_all', 'line_code');
@@ -571,7 +575,7 @@ class QaScheduleService
                 ];
             })->all();
         } catch (\Throwable $e) {
-            Log::warning("QaSchedule: Tidak dapat membuka part_all dari epindo_master: {$e->getMessage()}");
+            Log::warning("QaSchedule: Tidak dapat membuka part_all dari replika master: {$e->getMessage()}");
 
             return [];
         }
@@ -617,12 +621,12 @@ class QaScheduleService
     }
 
     /**
-     * Periksa apakah kolom ada pada tabel di database master (epindo_master).
+     * Periksa apakah kolom ada pada tabel replika master di database lokal.
      */
     protected function columnExistsOnMaster(string $table, string $column): bool
     {
         try {
-            $result = DB::connection('epindo_master')
+            $result = MasterReplica::connection()
                 ->select("SHOW COLUMNS FROM `{$table}` LIKE ?", [$column]);
 
             return ! empty($result);

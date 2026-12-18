@@ -28,9 +28,6 @@ class ImportDummyProductionTest extends TestCase
         $this->actingAs($admin)->withSession(['_token' => 'token'])
             ->post(route('import-dummy.delete'), ['_token' => 'token'])
             ->assertNotFound();
-        $this->actingAs($admin)->withSession(['_token' => 'token'])
-            ->post(route('import-dummy.import-real'), ['_token' => 'token', 'confirm_delete_dummy' => '1'])
-            ->assertNotFound();
     }
 
     private function makeSuperAdmin(): User

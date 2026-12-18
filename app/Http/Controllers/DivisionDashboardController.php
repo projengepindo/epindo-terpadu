@@ -10,10 +10,10 @@ use App\Models\KpiPeriod;
 use App\Models\User;
 use App\Services\GaDashboardService;
 use App\Services\KpiScoringService;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class DivisionDashboardController extends Controller
@@ -166,7 +166,7 @@ class DivisionDashboardController extends Controller
                 ];
             }
 
-            $allEmp = DB::connection('epindo_master')
+            $allEmp = MasterReplica::connection()
                 ->table('karyawan_all')
                 ->get(['tgl_lahir', 'keterangan', 'waktu_bergabung', 'tgl_berakhir_kontrak', 'updated_at']);
 
@@ -307,25 +307,11 @@ class DivisionDashboardController extends Controller
     }
 
     /**
-     * Pre-flight: cek ketersediaan MySQL ERP dengan socket 1.5 detik.
-     * Hasil di-cache 60 detik agar satu halaman tidak membuka koneksi
-     * berulang ke ERP yang offline (fatal max_execution_time).
+     * Cek ketersediaan replika master di database lokal.
      */
     private function erpReachable(): bool
     {
-        $host = (string) config('database.connections.epindo_master.host', '192.168.1.121');
-        $port = (int) config('database.connections.epindo_master.port', 3306);
-
-        return cache()->remember("erp_reachable_{$host}_{$port}", 60, function () use ($host, $port) {
-            $fp = @fsockopen($host, $port, $errno, $errstr, 1.5);
-            if (is_resource($fp)) {
-                fclose($fp);
-
-                return true;
-            }
-
-            return false;
-        });
+        return MasterReplica::isAvailable();
     }
 
     private function fetchKaryawanForDivision(string $divCode): Collection
@@ -335,7 +321,7 @@ class DivisionDashboardController extends Controller
                 return collect();
             }
 
-            $q = DB::connection('epindo_master')
+            $q = MasterReplica::connection()
                 ->table('karyawan_all')
                 ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
                 ->orderBy('lane')
@@ -365,7 +351,7 @@ class DivisionDashboardController extends Controller
                 return collect();
             }
 
-            $q = DB::connection('epindo_master')
+            $q = MasterReplica::connection()
                 ->table('karyawan_all')
                 ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
                 ->orderBy('jabatan')

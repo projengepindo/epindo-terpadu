@@ -4,10 +4,12 @@ namespace Tests\Feature;
 
 use App\Enums\Role;
 use App\Enums\UserLevel;
+use App\Models\SolutionAnalysisErpMapping;
 use App\Models\SolutionAnalysisItem;
 use App\Models\SolutionAnalysisSchedule;
 use App\Models\User;
 use App\Services\SolutionAnalysisService;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Database\Seeders\SolutionAnalysisSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -207,7 +209,7 @@ class SolutionAnalysisTest extends TestCase
     {
         $this->makeSchedule();
 
-        // ERP connection is available in this test environment, so sync succeeds.
+        // Replika tidak memiliki tabel sumber di test ini: sumber ditandai gagal, request tetap berhasil.
         $this->actingAs($this->admin)
             ->post(route('solution-analysis.sync'), ['date' => '2026-12-16'])
             ->assertRedirect()
@@ -215,7 +217,7 @@ class SolutionAnalysisTest extends TestCase
 
         $this->assertDatabaseHas('solution_analysis_sync_logs', [
             'erp_table' => 'item_hasil_analisa',
-            'status' => 'success',
+            'status' => 'failed',
         ]);
     }
 
@@ -248,7 +250,7 @@ class SolutionAnalysisTest extends TestCase
 
         $this->assertTrue(SolutionAnalysisSchedule::where('process_group', 'like', 'I.%')->exists());
         $this->assertTrue(SolutionAnalysisSchedule::where('process_group', 'like', 'VI.%')->exists());
-        $this->assertGreaterThan(0, \App\Models\SolutionAnalysisErpMapping::count());
+        $this->assertGreaterThan(0, SolutionAnalysisErpMapping::count());
     }
 
     public function test_daily_print_renders_excel_report_analisa_harian_with_separate_tabs_per_line(): void
@@ -345,14 +347,8 @@ class SolutionAnalysisTest extends TestCase
 
     public function test_sync_year_batch_imports_2026_lab_results_protects_locked_and_manual_items_and_runs_via_command_and_route(): void
     {
-        // Siapkan koneksi epindo_master in-memory SQLite agar test cepat & deterministik
-        config(['database.connections.epindo_master' => [
-            'driver' => 'sqlite',
-            'database' => ':memory:',
-            'prefix' => '',
-        ]]);
-        \Illuminate\Support\Facades\DB::purge('epindo_master');
-        $erp = \Illuminate\Support\Facades\DB::connection('epindo_master');
+        // Siapkan replika master (database lokal) untuk tabel analisa
+        $erp = MasterReplica::connection();
         $schema = $erp->getSchemaBuilder();
 
         $schema->create('proses_chemical', function ($t) {

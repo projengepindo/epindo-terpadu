@@ -50,7 +50,7 @@ if errorlevel 1 (
 
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\check-service.ps1" -Pattern "schedule:work" >nul 2>&1
 if errorlevel 1 (
-    echo [START] Scheduler (sinkron otomatis epindo:sync tiap 5 menit)
+    echo [START] Scheduler (jadwal sinkron otomatis)
     start "EPINDO - Scheduler" /min cmd /k ""%PHP%" artisan schedule:work"
 ) else (
     echo [SKIP]  Scheduler sudah berjalan.

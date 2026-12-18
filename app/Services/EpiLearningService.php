@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\User;
+use App\Support\MasterReplica;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -250,7 +251,7 @@ class EpiLearningService
         }
 
         try {
-            $rows = DB::connection('epindo_master')->table('karyawan_all')
+            $rows = MasterReplica::connection()->table('karyawan_all')
                 ->select([
                     'id', 'nik', 'nama', 'no_hp',
                     'alamat_ktp', 'rt_ktp', 'rw_ktp', 'kelurahan_ktp', 'kecamatan_ktp', 'kabupaten_ktp', 'provinsi_ktp',

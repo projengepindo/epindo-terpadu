@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\QaTestSchedule;
-use Illuminate\Support\Facades\DB;
+use App\Support\MasterReplica;
 
 /**
  * Builder data form laporan uji kualitas (Excel-matching):
@@ -27,16 +27,16 @@ class QaReportFormService
     }
 
     /**
-     * Ambil data referensi part & customer dari `epindo_master.part_all` + `mstcustomer`.
+     * Ambil data referensi part & customer dari replika `part_all` + `mstcustomer`.
      */
     public function lookupErpPart(QaTestSchedule $schedule): ?object
     {
-        if (! (bool) config('epindo_master.enabled', false) || (! $schedule->part_id && ! $schedule->part_name)) {
+        if (! MasterReplica::isAvailable() || (! $schedule->part_id && ! $schedule->part_name)) {
             return null;
         }
 
         try {
-            $q = DB::connection('epindo_master')
+            $q = MasterReplica::connection()
                 ->table('part_all as p')
                 ->leftJoin('mstcustomer as c', 'c.cus_id', '=', 'p.cus_id')
                 ->select([

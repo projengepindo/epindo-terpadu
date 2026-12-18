@@ -10,7 +10,9 @@ use App\Models\InstrumentStatusLog;
 use App\Models\MeasuringInstrument;
 use App\Models\User;
 use App\Models\VerificationRecord;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -638,12 +640,12 @@ class InstrumentCalibrationService
      * Ambil daftar seluruh karyawan aktif dari ERP `project_epindo.karyawan_all`
      * (fallback ke tabel `users` aktif jika koneksi ERP tidak tersedia).
      *
-     * @return \Illuminate\Support\Collection<int, array{id:int, nik:string, nama:string, lane:string, sub_departemen:string, jabatan:string, status:string}>
+     * @return Collection<int, array{id:int, nik:string, nama:string, lane:string, sub_departemen:string, jabatan:string, status:string}>
      */
-    public function activeEmployees(bool $fresh = false): \Illuminate\Support\Collection
+    public function activeEmployees(bool $fresh = false): Collection
     {
         if (! $fresh && ! app()->runningUnitTests()) {
-            return \Illuminate\Support\Facades\Cache::remember(
+            return Cache::remember(
                 'qa_calibration_active_employees',
                 now()->addMinutes(10),
                 fn () => $this->fetchActiveEmployeesFresh()
@@ -654,14 +656,14 @@ class InstrumentCalibrationService
     }
 
     /**
-     * @return \Illuminate\Support\Collection<int, array{id:int, nik:string, nama:string, lane:string, sub_departemen:string, jabatan:string, status:string}>
+     * @return Collection<int, array{id:int, nik:string, nama:string, lane:string, sub_departemen:string, jabatan:string, status:string}>
      */
-    private function fetchActiveEmployeesFresh(): \Illuminate\Support\Collection
+    private function fetchActiveEmployeesFresh(): Collection
     {
         $inactiveStatuses = ['RESIGN', 'OUT', 'NON AKTIF', 'TIDAK AKTIF', 'PHK', 'BERHENTI', 'KELUAR'];
 
         try {
-            $rows = DB::connection('epindo_master')
+            $rows = MasterReplica::connection()
                 ->table('karyawan_all')
                 ->whereNotNull('nama')
                 ->where('nama', '!=', '')
@@ -800,10 +802,10 @@ class InstrumentCalibrationService
     /**
      * Pilih karyawan aktif terbaik untuk lokasi/line alat ukur.
      *
-     * @param  \Illuminate\Support\Collection<int, array{id:int, nik:string, nama:string, lane:string, sub_departemen:string, jabatan:string, status:string}>  $employees
+     * @param  Collection<int, array{id:int, nik:string, nama:string, lane:string, sub_departemen:string, jabatan:string, status:string}>  $employees
      * @return array{id:int, nik:string, nama:string, lane:string, sub_departemen:string, jabatan:string, status:string}|null
      */
-    private function pickActiveEmployeeForLocation(\Illuminate\Support\Collection $employees, string $location): ?array
+    private function pickActiveEmployeeForLocation(Collection $employees, string $location): ?array
     {
         $loc = strtoupper(trim($location));
 

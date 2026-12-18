@@ -3,15 +3,14 @@
 namespace App\Services;
 
 use App\Enums\Role;
-use App\Models\Department;
 use App\Models\MeetingActionItem;
 use App\Models\MeetingAudit;
 use App\Models\MeetingNotification;
 use App\Models\User;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 
 class MeetingNotificationService
 {
@@ -149,7 +148,7 @@ class MeetingNotificationService
     }
 
     /**
-     * Daftar karyawan aktif dikelompokkan per department_id (HRD epindo_master + fallback users aktif).
+     * Daftar karyawan aktif dikelompokkan per department_id (replika HRD + fallback users aktif).
      *
      * @return array<int, array<int, array{name: string, jabatan: string, user_id: ?int, department_id: int, department_code: string}>>
      */
@@ -188,9 +187,9 @@ class MeetingNotificationService
             ];
         }
 
-        if ((bool) config('epindo_master.enabled', false)) {
+        if (MasterReplica::isAvailable()) {
             try {
-                $rows = DB::connection('epindo_master')
+                $rows = MasterReplica::connection()
                     ->table('karyawan_all')
                     ->whereRaw("UPPER(TRIM(COALESCE(keterangan, ''))) = 'AKTIF'")
                     ->orderBy('nama')

@@ -2,12 +2,14 @@
 
 namespace App\Services;
 
-use Illuminate\Support\Facades\DB;
+use App\Models\ProductionLineSupervisor;
+use App\Support\MasterReplica;
+use Carbon\Carbon;
 use Throwable;
 
 /**
  * Live read-only reader untuk 7 modul checksheet & proses produksi
- * dari database induk `project_epindo` (koneksi `epindo_master`):
+ * dari replika tabel `project_epindo` di database lokal:
  *
  *  1. Monitor Temperature     (`monitor_temperatures`)
  *  2. Checksheet pH           (`checksheet_ph`)
@@ -58,8 +60,8 @@ class LineChecksheetLiveService
             'dozing_pump' => [],
         ];
 
-        if (! config('epindo_master.enabled', false) || empty(config('database.connections.epindo_master.username'))) {
-            $empty['error'] = 'Koneksi epindo_master belum diaktifkan di .env.';
+        if (! MasterReplica::isAvailable()) {
+            $empty['error'] = 'Replika data master belum tersedia di database lokal.';
 
             return $empty;
         }
@@ -78,7 +80,7 @@ class LineChecksheetLiveService
         };
 
         try {
-            $master = DB::connection('epindo_master');
+            $master = MasterReplica::connection();
             $master->getPdo();
             $empty['connected'] = true;
 
@@ -608,9 +610,9 @@ class LineChecksheetLiveService
         ][$chromateKey];
 
         // Bangun daftar minggu (Senin–Minggu) yang mencakup bulan terpilih
-        $firstOfMonth = \Carbon\Carbon::create($year, $month, 1)->startOfDay();
+        $firstOfMonth = Carbon::create($year, $month, 1)->startOfDay();
         $lastOfMonth = $firstOfMonth->copy()->endOfMonth()->startOfDay();
-        $cursor = $firstOfMonth->copy()->startOfWeek(\Carbon\Carbon::MONDAY);
+        $cursor = $firstOfMonth->copy()->startOfWeek(Carbon::MONDAY);
 
         $weeks = [];
         $wIdx = 1;
@@ -640,8 +642,8 @@ class LineChecksheetLiveService
         }
 
         $selectedWeek = $weeks[$week];
-        $startDate = \Carbon\Carbon::parse($selectedWeek['start'])->startOfDay();
-        $endDate = \Carbon\Carbon::parse($selectedWeek['end'])->endOfDay();
+        $startDate = Carbon::parse($selectedWeek['start'])->startOfDay();
+        $endDate = Carbon::parse($selectedWeek['end'])->endOfDay();
 
         $dayNames = ['SENIN', 'SELASA', 'RABU', 'KAMIS', 'JUMAT', 'SABTU', 'MINGGU'];
         $slotHours = [0, 4, 8, 12, 16, 20];
@@ -682,12 +684,12 @@ class LineChecksheetLiveService
         $spvSigner = null;
         $mgrSigner = null;
 
-        if (config('epindo_master.enabled', false) && ! empty(config('database.connections.epindo_master.username'))) {
+        if (MasterReplica::isAvailable()) {
             $lineAliases = $this->lineAliases($lineCode);
             $inSql = implode(',', array_fill(0, count($lineAliases), '?'));
 
             try {
-                $master = DB::connection('epindo_master');
+                $master = MasterReplica::connection();
                 $master->getPdo();
                 $connected = true;
 
@@ -745,7 +747,7 @@ class LineChecksheetLiveService
                     }
 
                     // Konversi timestamp ke WIB (Asia/Jakarta)
-                    $ts = \Carbon\Carbon::parse((string) $r->shift);
+                    $ts = Carbon::parse((string) $r->shift);
                     $dateKey = $ts->toDateString();
                     if (! isset($days[$dateKey])) {
                         continue;
@@ -795,7 +797,7 @@ class LineChecksheetLiveService
                     }
                     if ($picName !== '') {
                         $signedAtStr = $r->lead_signed_at
-                            ? \Carbon\Carbon::parse((string) $r->lead_signed_at)->format('d/m H:i')
+                            ? Carbon::parse((string) $r->lead_signed_at)->format('d/m H:i')
                             : $ts->format('d/m H:i');
                         $leaderSigners[$picName] = [
                             'name' => $picName,
@@ -810,7 +812,7 @@ class LineChecksheetLiveService
                         $spvSigner = [
                             'name' => $spvFull,
                             'short' => explode(' ', trim($spvFull))[0],
-                            'signed_at' => $r->spv_signed_at ? \Carbon\Carbon::parse((string) $r->spv_signed_at)->format('d/m H:i') : $ts->format('d/m H:i'),
+                            'signed_at' => $r->spv_signed_at ? Carbon::parse((string) $r->spv_signed_at)->format('d/m H:i') : $ts->format('d/m H:i'),
                             'hash' => strtoupper(substr(hash('sha256', "EPINDO-PH-SPV-{$lineCode}-{$prosesName}-{$spvFull}-{$selectedWeek['start']}"), 0, 8)),
                         ];
                     }
@@ -819,7 +821,7 @@ class LineChecksheetLiveService
                         $mgrSigner = [
                             'name' => $mgrFull,
                             'short' => explode(' ', trim($mgrFull))[0],
-                            'signed_at' => $r->manager_signed_at ? \Carbon\Carbon::parse((string) $r->manager_signed_at)->format('d/m H:i') : $ts->format('d/m H:i'),
+                            'signed_at' => $r->manager_signed_at ? Carbon::parse((string) $r->manager_signed_at)->format('d/m H:i') : $ts->format('d/m H:i'),
                             'hash' => strtoupper(substr(hash('sha256', "EPINDO-PH-MGR-{$lineCode}-{$prosesName}-{$mgrFull}-{$selectedWeek['start']}"), 0, 8)),
                         ];
                     }
@@ -927,7 +929,7 @@ class LineChecksheetLiveService
                         ->get(['cam.periode', 'cam.checked', 'aml.item_check'])
                     );
                     foreach ($amRows as $ar) {
-                        $ts = \Carbon\Carbon::parse((string) $ar->periode);
+                        $ts = Carbon::parse((string) $ar->periode);
                         $dKey = $ts->toDateString();
                         if (! isset($days[$dKey])) {
                             continue;
@@ -1029,7 +1031,7 @@ class LineChecksheetLiveService
                 $leaderHeader[0] ?? 'Leader 1',
                 $leaderHeader[1] ?? 'Leader 2',
             ],
-            'spv_name' => $spvHeader ?: (\App\Models\ProductionLineSupervisor::getSupervisor($lineCode) ?: 'Ka. Line'),
+            'spv_name' => $spvHeader ?: (ProductionLineSupervisor::getSupervisor($lineCode) ?: 'Ka. Line'),
             'digital_signatures' => [
                 'manager' => $mgrSigner,
                 'supervisor' => $spvSigner,
@@ -1058,9 +1060,9 @@ class LineChecksheetLiveService
         $formCode = 'FES-'.$lineUpper.'-0-008-0225';
 
         // Bangun daftar minggu (Senin–Minggu) untuk bulan terpilih
-        $firstOfMonth = \Carbon\Carbon::create($year, $month, 1)->startOfDay();
+        $firstOfMonth = Carbon::create($year, $month, 1)->startOfDay();
         $lastOfMonth = $firstOfMonth->copy()->endOfMonth()->startOfDay();
-        $cursor = $firstOfMonth->copy()->startOfWeek(\Carbon\Carbon::MONDAY);
+        $cursor = $firstOfMonth->copy()->startOfWeek(Carbon::MONDAY);
 
         $weeks = [];
         $wIdx = 1;
@@ -1089,8 +1091,8 @@ class LineChecksheetLiveService
         }
 
         $selectedWeek = $weeks[$week];
-        $startDate = \Carbon\Carbon::parse($selectedWeek['start'])->startOfDay();
-        $endDate = \Carbon\Carbon::parse($selectedWeek['end'])->endOfDay();
+        $startDate = Carbon::parse($selectedWeek['start'])->startOfDay();
+        $endDate = Carbon::parse($selectedWeek['end'])->endOfDay();
 
         $dayNames = ['SENIN', 'SELASA', 'RABU', 'KAMIS', "JUM'AT", 'SABTU', 'MINGGU'];
         $slotHours = [0, 4, 8, 12, 16, 20];
@@ -1117,7 +1119,7 @@ class LineChecksheetLiveService
         $sigLeaders = [];
         $sigSpv = null;
         $sigMgr = null;
-        $defaultKaLine = \App\Models\ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
+        $defaultKaLine = ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
 
         $shortName = static function (string $full): string {
             $parts = preg_split('/\s+/', trim($full)) ?: [];
@@ -1134,9 +1136,9 @@ class LineChecksheetLiveService
             return $p === "oven {$ovenNo}" || $p === "oven{$ovenNo}";
         };
 
-        if ((bool) config('epindo_master.enabled', false)) {
+        if (MasterReplica::isAvailable()) {
             try {
-                $conn = DB::connection('epindo_master');
+                $conn = MasterReplica::connection();
                 $aliases = $this->lineAliases($lineUpper);
                 $inSql = implode(',', array_fill(0, count($aliases), '?'));
 
@@ -1175,7 +1177,7 @@ class LineChecksheetLiveService
                         $stdMax = (float) $r->std_max;
                     }
 
-                    $dt = \Carbon\Carbon::parse($r->shift);
+                    $dt = Carbon::parse($r->shift);
                     $iso = $dt->toDateString();
                     if (! isset($days[$iso])) {
                         continue;
@@ -1272,7 +1274,7 @@ class LineChecksheetLiveService
                     if (! $matchOvenProc((string) ($ar->nama_proses ?? ''))) {
                         continue;
                     }
-                    $dt = \Carbon\Carbon::parse($ar->periode);
+                    $dt = Carbon::parse($ar->periode);
                     $iso = $dt->toDateString();
                     if (! isset($days[$iso])) {
                         continue;
@@ -1403,9 +1405,9 @@ class LineChecksheetLiveService
         $formCode = 'FES-'.$lineUpper.'-0-'.$meta['form_no'].'-0225';
 
         // Bangun daftar minggu (Senin–Minggu) untuk bulan terpilih
-        $firstOfMonth = \Carbon\Carbon::create($year, $month, 1)->startOfDay();
+        $firstOfMonth = Carbon::create($year, $month, 1)->startOfDay();
         $lastOfMonth = $firstOfMonth->copy()->endOfMonth()->startOfDay();
-        $cursor = $firstOfMonth->copy()->startOfWeek(\Carbon\Carbon::MONDAY);
+        $cursor = $firstOfMonth->copy()->startOfWeek(Carbon::MONDAY);
 
         $weeks = [];
         $wIdx = 1;
@@ -1434,8 +1436,8 @@ class LineChecksheetLiveService
         }
 
         $selectedWeek = $weeks[$week];
-        $startDate = \Carbon\Carbon::parse($selectedWeek['start'])->startOfDay();
-        $endDate = \Carbon\Carbon::parse($selectedWeek['end'])->endOfDay();
+        $startDate = Carbon::parse($selectedWeek['start'])->startOfDay();
+        $endDate = Carbon::parse($selectedWeek['end'])->endOfDay();
 
         $dayNames = ['SENIN', 'SELASA', 'RABU', 'KAMIS', "JUM'AT", 'SABTU', 'MINGGU'];
         $slotHours = [0, 4, 8, 12, 16, 20];
@@ -1466,7 +1468,7 @@ class LineChecksheetLiveService
         $sigLeaders = [];
         $sigSpv = null;
         $sigMgr = null;
-        $defaultKaLine = \App\Models\ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
+        $defaultKaLine = ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
 
         $shortName = static function (string $full): string {
             $parts = preg_split('/\s+/', trim($full)) ?: [];
@@ -1486,9 +1488,9 @@ class LineChecksheetLiveService
             };
         };
 
-        if ((bool) config('epindo_master.enabled', false)) {
+        if (MasterReplica::isAvailable()) {
             try {
-                $conn = DB::connection('epindo_master');
+                $conn = MasterReplica::connection();
                 $aliases = $this->lineAliases($lineUpper);
                 $inSql = implode(',', array_fill(0, count($aliases), '?'));
 
@@ -1541,7 +1543,7 @@ class LineChecksheetLiveService
                         $stdMax = (float) $r->std_max;
                     }
 
-                    $dt = \Carbon\Carbon::parse($r->shift);
+                    $dt = Carbon::parse($r->shift);
                     $iso = $dt->toDateString();
                     if (! isset($days[$iso])) {
                         continue;
@@ -1623,7 +1625,7 @@ class LineChecksheetLiveService
                     if (! $matchProc((string) ($ar->nama_proses ?? ''))) {
                         continue;
                     }
-                    $dt = \Carbon\Carbon::parse($ar->periode);
+                    $dt = Carbon::parse($ar->periode);
                     $iso = $dt->toDateString();
                     if (! isset($days[$iso])) {
                         continue;
@@ -1728,15 +1730,15 @@ class LineChecksheetLiveService
 
         // Daftar 35 tangki proses sesuai urutan standar Form 13.Lap.Pemagnetan
         $tankDefs = [
-            1  => ['label' => 'Degreasing',       'match' => ['degres', 'degreas']],
-            2  => ['label' => 'Anodic 1',         'match' => ['anodic 1', 'anodic1']],
-            3  => ['label' => 'Water rinse 1',    'match' => ['rinse 1', 'rensing 1', 'rinsing 1']],
-            4  => ['label' => 'Pickling 1',       'match' => ['pickling 1', 'pickling1']],
-            5  => ['label' => 'Pickling 2',       'match' => ['pickling 2', 'pickling2']],
-            6  => ['label' => 'Water rinse 3',    'match' => ['rinse 3', 'rensing 3', 'rinsing 3']],
-            7  => ['label' => 'Water rinse 4',    'match' => ['rinse 4', 'rensing 4', 'rinsing 4']],
-            8  => ['label' => 'Cathodic',         'match' => ['cathod', 'chatod']],
-            9  => ['label' => 'Anodic 2',         'match' => ['anodic 2', 'anodic2'], 'exclude' => ['cathod', 'chatod']],
+            1 => ['label' => 'Degreasing',       'match' => ['degres', 'degreas']],
+            2 => ['label' => 'Anodic 1',         'match' => ['anodic 1', 'anodic1']],
+            3 => ['label' => 'Water rinse 1',    'match' => ['rinse 1', 'rensing 1', 'rinsing 1']],
+            4 => ['label' => 'Pickling 1',       'match' => ['pickling 1', 'pickling1']],
+            5 => ['label' => 'Pickling 2',       'match' => ['pickling 2', 'pickling2']],
+            6 => ['label' => 'Water rinse 3',    'match' => ['rinse 3', 'rensing 3', 'rinsing 3']],
+            7 => ['label' => 'Water rinse 4',    'match' => ['rinse 4', 'rensing 4', 'rinsing 4']],
+            8 => ['label' => 'Cathodic',         'match' => ['cathod', 'chatod']],
+            9 => ['label' => 'Anodic 2',         'match' => ['anodic 2', 'anodic2'], 'exclude' => ['cathod', 'chatod']],
             10 => ['label' => 'Water rinse 5',    'match' => ['rinse 5', 'rensing 5', 'rinsing 5']],
             11 => ['label' => 'Water rinse 6',    'match' => ['rinse 6', 'rensing 6', 'rinsing 6']],
             12 => ['label' => 'Neutral HCL',      'match' => ['neutral hcl', 'netral hcl']],
@@ -1755,7 +1757,7 @@ class LineChecksheetLiveService
             25 => ['label' => 'Blue Chromating',  'match' => ['blue chrom', 'chromating blue', 'blue']],
             26 => ['label' => 'Water rinse 13',   'match' => ['rinse 13', 'rensing 13', 'rinsing 13']],
             27 => ['label' => 'Water rinse 14',   'match' => ['rinse 14', 'rensing 14', 'rinsing 14']],
-            28 => ['label' => 'Yellow Chromating','match' => ['yellow chrom', 'chromating yellow', 'yellow']],
+            28 => ['label' => 'Yellow Chromating', 'match' => ['yellow chrom', 'chromating yellow', 'yellow']],
             29 => ['label' => 'Water rinse 15',   'match' => ['rinse 15', 'rensing 15', 'rinsing 15']],
             30 => ['label' => 'Water rinse 16',   'match' => ['rinse 16', 'rensing 16', 'rinsing 16']],
             31 => ['label' => 'Black Chromating', 'match' => ['black chrom', 'chromating black']],
@@ -1766,9 +1768,9 @@ class LineChecksheetLiveService
         ];
 
         // Bangun daftar minggu (Senin–Sabtu) untuk bulan terpilih
-        $firstOfMonth = \Carbon\Carbon::create($year, $month, 1)->startOfDay();
+        $firstOfMonth = Carbon::create($year, $month, 1)->startOfDay();
         $lastOfMonth = $firstOfMonth->copy()->endOfMonth()->startOfDay();
-        $cursor = $firstOfMonth->copy()->startOfWeek(\Carbon\Carbon::MONDAY);
+        $cursor = $firstOfMonth->copy()->startOfWeek(Carbon::MONDAY);
 
         $weeks = [];
         $wIdx = 1;
@@ -1797,8 +1799,8 @@ class LineChecksheetLiveService
         }
 
         $selectedWeek = $weeks[$week];
-        $startDate = \Carbon\Carbon::parse($selectedWeek['start'])->startOfDay();
-        $endDate = \Carbon\Carbon::parse($selectedWeek['end'])->endOfDay();
+        $startDate = Carbon::parse($selectedWeek['start'])->startOfDay();
+        $endDate = Carbon::parse($selectedWeek['end'])->endOfDay();
 
         $dayNames = ['SENIN', 'SELASA', 'RABU', 'KAMIS', "JUM'AT", 'SABTU'];
         $days = [];
@@ -1864,16 +1866,16 @@ class LineChecksheetLiveService
 
         $sigLeaders = [];
         $sigSpv = null;
-        $defaultKaLine = \App\Models\ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
+        $defaultKaLine = ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
         $shortName = static function (string $full): string {
             $parts = preg_split('/\s+/', trim($full)) ?: [];
 
             return $parts[0] ?? $full;
         };
 
-        if ((bool) config('epindo_master.enabled', false)) {
+        if (MasterReplica::isAvailable()) {
             try {
-                $conn = DB::connection('epindo_master');
+                $conn = MasterReplica::connection();
                 $aliases = $this->lineAliases($lineUpper);
                 $inSql = implode(',', array_fill(0, count($aliases), '?'));
 
@@ -1917,7 +1919,7 @@ class LineChecksheetLiveService
                 }
 
                 foreach ($magRows as $r) {
-                    $iso = \Carbon\Carbon::parse((string) $r->periode)->toDateString();
+                    $iso = Carbon::parse((string) $r->periode)->toDateString();
                     if (! isset($days[$iso])) {
                         continue;
                     }
@@ -1986,7 +1988,7 @@ class LineChecksheetLiveService
                     ]);
 
                 foreach ($amRows as $ar) {
-                    $dt = \Carbon\Carbon::parse((string) $ar->periode);
+                    $dt = Carbon::parse((string) $ar->periode);
                     $iso = $dt->toDateString();
                     if (! isset($days[$iso])) {
                         continue;
@@ -2062,9 +2064,9 @@ class LineChecksheetLiveService
         $formCode = 'FES-'.$lineUpper.'-0-018-0325';
 
         // Bangun daftar minggu (Senin–Minggu) untuk bulan terpilih
-        $firstOfMonth = \Carbon\Carbon::create($year, $month, 1)->startOfDay();
+        $firstOfMonth = Carbon::create($year, $month, 1)->startOfDay();
         $lastOfMonth = $firstOfMonth->copy()->endOfMonth()->startOfDay();
-        $cursor = $firstOfMonth->copy()->startOfWeek(\Carbon\Carbon::MONDAY);
+        $cursor = $firstOfMonth->copy()->startOfWeek(Carbon::MONDAY);
 
         $weeks = [];
         $wIdx = 1;
@@ -2093,8 +2095,8 @@ class LineChecksheetLiveService
         }
 
         $selectedWeek = $weeks[$week];
-        $startDate = \Carbon\Carbon::parse($selectedWeek['start'])->startOfDay();
-        $endDate = \Carbon\Carbon::parse($selectedWeek['end'])->endOfDay();
+        $startDate = Carbon::parse($selectedWeek['start'])->startOfDay();
+        $endDate = Carbon::parse($selectedWeek['end'])->endOfDay();
 
         $dayNames = ['SENIN', 'SELASA', 'RABU', 'KAMIS', 'JUMAT', 'SABTU', 'MINGGU'];
         $days = [];
@@ -2135,16 +2137,16 @@ class LineChecksheetLiveService
 
         $sigLeaders = [];
         $sigSpv = null;
-        $defaultKaLine = \App\Models\ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
+        $defaultKaLine = ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
         $shortName = static function (string $full): string {
             $parts = preg_split('/\s+/', trim($full)) ?: [];
 
             return $parts[0] ?? $full;
         };
 
-        if ((bool) config('epindo_master.enabled', false)) {
+        if (MasterReplica::isAvailable()) {
             try {
-                $conn = DB::connection('epindo_master');
+                $conn = MasterReplica::connection();
                 $aliases = $this->lineAliases($lineUpper);
                 $inSql = implode(',', array_fill(0, count($aliases), '?'));
 
@@ -2182,7 +2184,7 @@ class LineChecksheetLiveService
                         continue;
                     }
 
-                    $dt = \Carbon\Carbon::parse((string) $ar->periode);
+                    $dt = Carbon::parse((string) $ar->periode);
                     $iso = $dt->toDateString();
                     if (! isset($days[$iso])) {
                         continue;
@@ -2287,9 +2289,9 @@ class LineChecksheetLiveService
         $formCode = 'FES-'.$lineUpper.'-0-012-0225';
 
         // Bangun daftar minggu (Senin–Minggu) untuk bulan terpilih
-        $firstOfMonth = \Carbon\Carbon::create($year, $month, 1)->startOfDay();
+        $firstOfMonth = Carbon::create($year, $month, 1)->startOfDay();
         $lastOfMonth = $firstOfMonth->copy()->endOfMonth()->startOfDay();
-        $cursor = $firstOfMonth->copy()->startOfWeek(\Carbon\Carbon::MONDAY);
+        $cursor = $firstOfMonth->copy()->startOfWeek(Carbon::MONDAY);
 
         $weeks = [];
         $wIdx = 1;
@@ -2318,8 +2320,8 @@ class LineChecksheetLiveService
         }
 
         $selectedWeek = $weeks[$week];
-        $startDate = \Carbon\Carbon::parse($selectedWeek['start'])->startOfDay();
-        $endDate = \Carbon\Carbon::parse($selectedWeek['end'])->endOfDay();
+        $startDate = Carbon::parse($selectedWeek['start'])->startOfDay();
+        $endDate = Carbon::parse($selectedWeek['end'])->endOfDay();
 
         $dayNames = ['SENIN', 'SELASA', 'RABU', 'KAMIS', "JUM'AT", 'SABTU', 'MINGGU'];
         $slotHours = [0, 4, 8, 12, 16, 20];
@@ -2345,16 +2347,16 @@ class LineChecksheetLiveService
         $sigLeaders = [];
         $sigSpv = null;
         $sigMgr = null;
-        $defaultKaLine = \App\Models\ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
+        $defaultKaLine = ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
         $shortName = static function (string $full): string {
             $parts = preg_split('/\s+/', trim($full)) ?: [];
 
             return $parts[0] ?? $full;
         };
 
-        if ((bool) config('epindo_master.enabled', false)) {
+        if (MasterReplica::isAvailable()) {
             try {
-                $conn = DB::connection('epindo_master');
+                $conn = MasterReplica::connection();
                 $aliases = $this->lineAliases($lineUpper);
                 $inSql = implode(',', array_fill(0, count($aliases), '?'));
 
@@ -2405,7 +2407,7 @@ class LineChecksheetLiveService
                         continue;
                     }
 
-                    $dt = \Carbon\Carbon::parse((string) $ar->periode);
+                    $dt = Carbon::parse((string) $ar->periode);
                     $iso = $dt->toDateString();
                     if (! isset($days[$iso])) {
                         continue;
@@ -2499,9 +2501,9 @@ class LineChecksheetLiveService
         $formCode = 'FES-'.$lineUpper.'-0-011-0225';
 
         // Bangun daftar minggu (Senin–Minggu) untuk bulan terpilih
-        $firstOfMonth = \Carbon\Carbon::create($year, $month, 1)->startOfDay();
+        $firstOfMonth = Carbon::create($year, $month, 1)->startOfDay();
         $lastOfMonth = $firstOfMonth->copy()->endOfMonth()->startOfDay();
-        $cursor = $firstOfMonth->copy()->startOfWeek(\Carbon\Carbon::MONDAY);
+        $cursor = $firstOfMonth->copy()->startOfWeek(Carbon::MONDAY);
 
         $weeks = [];
         $wIdx = 1;
@@ -2530,8 +2532,8 @@ class LineChecksheetLiveService
         }
 
         $selectedWeek = $weeks[$week];
-        $startDate = \Carbon\Carbon::parse($selectedWeek['start'])->startOfDay();
-        $endDate = \Carbon\Carbon::parse($selectedWeek['end'])->endOfDay();
+        $startDate = Carbon::parse($selectedWeek['start'])->startOfDay();
+        $endDate = Carbon::parse($selectedWeek['end'])->endOfDay();
 
         $dayNames = ['SENIN', 'SELASA', 'RABU', 'KAMIS', "JUM'AT", 'SABTU', 'MINGGU'];
         $slotHours = [0, 4, 8, 12, 16, 20];
@@ -2558,16 +2560,16 @@ class LineChecksheetLiveService
         $sigLeaders = [];
         $sigSpv = null;
         $sigMgr = null;
-        $defaultKaLine = \App\Models\ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
+        $defaultKaLine = ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
         $shortName = static function (string $full): string {
             $parts = preg_split('/\s+/', trim($full)) ?: [];
 
             return $parts[0] ?? $full;
         };
 
-        if ((bool) config('epindo_master.enabled', false)) {
+        if (MasterReplica::isAvailable()) {
             try {
-                $conn = DB::connection('epindo_master');
+                $conn = MasterReplica::connection();
                 $aliases = $this->lineAliases($lineUpper);
                 $inSql = implode(',', array_fill(0, count($aliases), '?'));
 
@@ -2629,7 +2631,7 @@ class LineChecksheetLiveService
                         continue;
                     }
 
-                    $dt = \Carbon\Carbon::parse((string) $ar->periode);
+                    $dt = Carbon::parse((string) $ar->periode);
                     $iso = $dt->toDateString();
                     if (! isset($days[$iso])) {
                         continue;
@@ -2788,11 +2790,11 @@ class LineChecksheetLiveService
             }
         }
 
-        $defaultKaLine = \App\Models\ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
+        $defaultKaLine = ProductionLineSupervisor::getSupervisor($lineUpper) ?: 'Ka. Line';
 
-        if ((bool) config('epindo_master.enabled', false)) {
+        if (MasterReplica::isAvailable()) {
             try {
-                $conn = DB::connection('epindo_master');
+                $conn = MasterReplica::connection();
                 $aliases = $this->lineAliases($lineUpper);
                 $inSql = implode(',', array_fill(0, count($aliases), '?'));
                 $ym = sprintf('%04d-%02d', $year, $month);
@@ -2861,7 +2863,7 @@ class LineChecksheetLiveService
                     $slot = max(1, min(3, (int) ($r->input_ke ?: 1)));
 
                     if ($weeks[$w]['tgl'] === '' && ! empty($r->periode)) {
-                        $weeks[$w]['tgl'] = \Carbon\Carbon::parse($r->periode)->format('d/m/y');
+                        $weeks[$w]['tgl'] = Carbon::parse($r->periode)->format('d/m/y');
                     }
 
                     $weeks[$w]['groups'][$gk]['rows'][$slot] = [
@@ -2981,7 +2983,7 @@ class LineChecksheetLiveService
         $amNg = count(array_filter($live['autonomous_mtc'] ?? [], fn ($r) => empty($r['checked'])));
         $dozTotal = (int) ($counts['dozing_pump'] ?? 0);
         $dozNg = count(array_filter($live['dozing_pump'] ?? [], fn ($r) => ! empty($r['is_ng'])));
-        $lines[] = "- Pemagnetan: ".($counts['pemagnetan'] ?? 0)." laporan ({$fallenQty} pcs part jatuh) | Autonomous MTC: {$amTotal} cek ({$amNg} belum/NG) | Dozing Pump: {$dozTotal} cek ({$dozNg} NG)";
+        $lines[] = '- Pemagnetan: '.($counts['pemagnetan'] ?? 0)." laporan ({$fallenQty} pcs part jatuh) | Autonomous MTC: {$amTotal} cek ({$amNg} belum/NG) | Dozing Pump: {$dozTotal} cek ({$dozNg} NG)";
 
         // Ringkasan penambahan chemical terbaru (maks 5 item)
         $chemItems = array_slice($live['penambahan_chemical'] ?? [], 0, 5);

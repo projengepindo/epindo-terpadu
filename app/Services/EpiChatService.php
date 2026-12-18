@@ -5,9 +5,11 @@ namespace App\Services;
 use App\Enums\Role;
 use App\Models\Kpi;
 use App\Models\KpiActual;
+use App\Models\LoadingShift;
 use App\Models\OpacCostDown;
 use App\Models\SalesTargetMonthly;
 use App\Models\User;
+use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -157,7 +159,7 @@ class EpiChatService
             ."Saya sudah terhubung langsung ke data ERP & operasional ({$scopeText}, periode {$monthName}). {$firstName} bisa ketik atau klik mikrofon untuk ngobrol atau cek:\n"
             ."• **Preventive Maintenance & Machine Performance**: jadwal harian PM, checksheet, MTBF/MTTR mesin, & carry-over\n"
             ."• **Luas Permukaan (dm²) & Chemical QCPC**: hitung luas dm² per warna chromate / per line / seluruh EPINDO, serta daftar & pemakaian chemical tiap proses\n"
-            ."• **Utility & KPI Sistem (OPAC)**: pemakaian Solar/CNG/Listrik/Air, KPI departemen, OEE, Forecast, Incoming, Part Return Customer, QCPC, Jig, Manpower, & SPP";
+            .'• **Utility & KPI Sistem (OPAC)**: pemakaian Solar/CNG/Listrik/Air, KPI departemen, OEE, Forecast, Incoming, Part Return Customer, QCPC, Jig, Manpower, & SPP';
 
         $speech = "{$timeGreeting} {$firstName}! Senang sekali bisa menyapa {$firstName} hari ini. Saya Epi, asisten cerdas dan ramah di P T Elektroplating Superindo. Saya siap bantu {$firstName} cek jadwal preventive maintenance, K P I, O E E, kualitas Q C P C, sampai laporan S P P. Ada yang bisa Epi bantu sekarang, {$firstName}?";
 
@@ -211,19 +213,19 @@ class EpiChatService
             try {
                 $targetDate = Carbon::create($year, $month, min($dNum, Carbon::create($year, $month, 1)->daysInMonth));
                 $dateLabel = 'Tanggal '.$targetDate->format('d M Y');
-            } catch (\Throwable) {
+            } catch (Throwable) {
             }
         }
 
         $dateStr = $targetDate->format('Y-m-d');
         $linesToShow = $line === 'ALL' ? ['PZ6', 'PZIR', 'PN1', 'PBR', 'PHC', 'PEN'] : [$line];
 
-        $shiftsByLine = \App\Models\LoadingShift::whereDate('shift_date', $dateStr)
+        $shiftsByLine = LoadingShift::whereDate('shift_date', $dateStr)
             ->whereIn('line', $linesToShow)
             ->get()
             ->groupBy(fn ($s) => strtoupper((string) $s->line));
 
-        // Jika lokal kosong pada tanggal tersebut, fallback langsung ke epindo_master
+        // Jika lokal kosong pada tanggal tersebut, fallback langsung ke replika master
         $lineStats = [];
         $totalDm = 0.0;
         $totalInspDm = 0.0;
@@ -791,8 +793,8 @@ class EpiChatService
             .($costDowns->isNotEmpty() ? '• **Inisiatif Cost Down:** '.$costDowns->pluck('title')->take(3)->implode('; ') : '');
 
         $speech = "Ringkasan sales dan biaya bulan {$monthName} {$year}. "
-            ."Target sales bulan ini adalah ".number_format((float) $salesTarget, 0, ',', '.')." rupiah. "
-            .($estSalesRp !== null ? "Realisasi sales tercatat {$this->idNum($salesPct)} persen atau sekitar ".number_format((float) $estSalesRp, 0, ',', '.')." rupiah. " : '')
+            .'Target sales bulan ini adalah '.number_format((float) $salesTarget, 0, ',', '.').' rupiah. '
+            .($estSalesRp !== null ? "Realisasi sales tercatat {$this->idNum($salesPct)} persen atau sekitar ".number_format((float) $estSalesRp, 0, ',', '.').' rupiah. ' : '')
             ."Penghematan cost down bulan ini mencapai {$this->idNum($savingJuta, 2)} juta rupiah.";
 
         return $this->pack(
@@ -822,16 +824,16 @@ class EpiChatService
 
         $reply = "**Monitoring Material per Part — Line {$targetLine} ({$monthName} {$year})**\n"
             ."• **Total Part Aktif:** {$t['parts']} part (hari kerja {$data['elapsed_workdays']}/{$data['workdays']})\n"
-            ."• **Forecast / Target s/d Hari Ini:** ".number_format($t['forecast'], 0, ',', '.')." / ".number_format($t['target_to_date'], 0, ',', '.')." pcs\n"
-            ."• **Incoming → Produksi:** ".number_format($t['incoming'], 0, ',', '.')." → ".number_format($t['production'], 0, ',', '.')." pcs\n"
-            ."• **Inspeksi OK / NG:** ".number_format($t['ok'], 0, ',', '.')." OK / ".number_format($t['ng'], 0, ',', '.')." NG\n"
-            ."• **Delivery / Stok Finish Good:** ".number_format($t['delivery'], 0, ',', '.')." terkirim / **".number_format($t['stock_fg'], 0, ',', '.')." pcs** di FG ({$this->idNum($t['delivery_pct'] ?? 0)}% vs target)";
+            .'• **Forecast / Target s/d Hari Ini:** '.number_format($t['forecast'], 0, ',', '.').' / '.number_format($t['target_to_date'], 0, ',', '.')." pcs\n"
+            .'• **Incoming → Produksi:** '.number_format($t['incoming'], 0, ',', '.').' → '.number_format($t['production'], 0, ',', '.')." pcs\n"
+            .'• **Inspeksi OK / NG:** '.number_format($t['ok'], 0, ',', '.').' OK / '.number_format($t['ng'], 0, ',', '.')." NG\n"
+            .'• **Delivery / Stok Finish Good:** '.number_format($t['delivery'], 0, ',', '.').' terkirim / **'.number_format($t['stock_fg'], 0, ',', '.')." pcs** di FG ({$this->idNum($t['delivery_pct'] ?? 0)}% vs target)";
 
         $speech = "Monitoring material untuk {$this->speakLine($targetLine)} bulan {$monthName}. "
-            ."Terdapat {$t['parts']} part dengan total incoming ".number_format($t['incoming'], 0, ',', '.')." pcs, "
-            ."hasil produksi ".number_format($t['production'], 0, ',', '.')." pcs, "
-            ."delivery ".number_format($t['delivery'], 0, ',', '.')." pcs atau {$this->idNum($t['delivery_pct'] ?? 0)} persen dari target, "
-            ."dan stok finish good tersisa ".number_format($t['stock_fg'], 0, ',', '.')." pcs.";
+            ."Terdapat {$t['parts']} part dengan total incoming ".number_format($t['incoming'], 0, ',', '.').' pcs, '
+            .'hasil produksi '.number_format($t['production'], 0, ',', '.').' pcs, '
+            .'delivery '.number_format($t['delivery'], 0, ',', '.')." pcs atau {$this->idNum($t['delivery_pct'] ?? 0)} persen dari target, "
+            .'dan stok finish good tersisa '.number_format($t['stock_fg'], 0, ',', '.').' pcs.';
 
         return $this->pack(
             'material_monitoring',
@@ -1023,7 +1025,7 @@ class EpiChatService
         return $this->pack(
             'teach_pronunciation',
             "Untuk mengajari pelafalan baru, ketik format: **baca [kata] sebagai [pelafalan]**.\nContoh: `baca chromate sebagai kromeit` atau `baca sealing sebagai siling`.",
-            "Untuk mengajari pelafalan baru, ketik format: baca kata sebagai pelafalannya. Contohnya, baca chromate sebagai kromeit.",
+            'Untuk mengajari pelafalan baru, ketik format: baca kata sebagai pelafalannya. Contohnya, baca chromate sebagai kromeit.',
             ['epi-learning'],
             [],
             ['baca chromate sebagai kromeit', 'baca sealer sebagai siler'],
@@ -1071,7 +1073,7 @@ class EpiChatService
     {
         [$fromIso, $toIso, $periodLabel] = $this->detectPeriodRange($qLower, $year, $month, $monthName, $dateFrom, $dateTo, $referenceDate);
         try {
-            $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
+            $db = MasterReplica::connection();
             $solar = (float) ($db->table('solar')->whereBetween('tgl', [$fromIso, $toIso])->sum('solar_pakai') ?? 0);
             $cng = (float) ($db->table('cng')->whereBetween('tgl', [$fromIso, $toIso])->sum('cng') ?? 0);
             $air = (float) ($db->table('air')->whereBetween('tgl', [$fromIso, $toIso])->sum('total_total') ?? 0);
@@ -1093,12 +1095,12 @@ class EpiChatService
             }
 
             $reply = "**Monitoring Utility & Energi — {$periodLabel}**\n"
-                ."• **Solar:** ".$this->idNum($solar, 1)." Liter\n"
-                ."• **CNG:** ".$this->idNum($cng, 1)." m³\n"
-                ."• **Listrik:** ".$this->idNum($kwh, 0)." kWh\n"
-                ."• **Air:** ".$this->idNum($air, 1)." m³";
+                .'• **Solar:** '.$this->idNum($solar, 1)." Liter\n"
+                .'• **CNG:** '.$this->idNum($cng, 1)." m³\n"
+                .'• **Listrik:** '.$this->idNum($kwh, 0)." kWh\n"
+                .'• **Air:** '.$this->idNum($air, 1).' m³';
 
-            $speech = "Laporan utility periode {$periodLabel}: pemakaian solar ".$this->idNum($solar, 0)." liter, C N G ".$this->idNum($cng, 0)." meter kubik, listrik ".$this->idNum($kwh, 0)." kilowatt hour, dan air ".$this->idNum($air, 0)." meter kubik.";
+            $speech = "Laporan utility periode {$periodLabel}: pemakaian solar ".$this->idNum($solar, 0).' liter, C N G '.$this->idNum($cng, 0).' meter kubik, listrik '.$this->idNum($kwh, 0).' kilowatt hour, dan air '.$this->idNum($air, 0).' meter kubik.';
 
             return $this->pack(
                 'utility_energy',
@@ -1132,7 +1134,7 @@ class EpiChatService
     {
         [$fromIso, $toIso, $periodLabel] = $this->detectPeriodRange($qLower, $year, $month, $monthName, $dateFrom, $dateTo, $referenceDate);
         try {
-            $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
+            $db = MasterReplica::connection();
             $rows = $db->table('mtc_mesin as m')
                 ->leftJoin('listmesin_mtc as lm', 'lm.id', '=', 'm.id_mesin')
                 ->whereBetween('m.tgl', [$fromIso, $toIso])
@@ -1146,12 +1148,12 @@ class EpiChatService
             $totalDt = (float) $rows->sum('dt');
             $mttr = $totalCases > 0 ? $totalDt / $totalCases : 0.0;
 
-            $topList = $rows->map(fn ($r, $idx) => ($idx + 1).". **{$r->mesin}**: {$r->cases}x rusak (".$this->idNum((float) $r->dt, 1)." jam)")->implode("\n");
+            $topList = $rows->map(fn ($r, $idx) => ($idx + 1).". **{$r->mesin}**: {$r->cases}x rusak (".$this->idNum((float) $r->dt, 1).' jam)')->implode("\n");
             $reply = "**Machine Performance (MTTR & Top Downtime) — {$periodLabel}**\n"
-                ."• **Rata-rata MTTR:** ".$this->idNum($mttr, 1)." jam/kasus\n"
+                .'• **Rata-rata MTTR:** '.$this->idNum($mttr, 1)." jam/kasus\n"
                 ."• **Top Mesin Bermasalah:**\n".($topList ?: '- Tidak ada downtime tercatat.');
             $top1 = $rows->first();
-            $speech = "Performa mesin periode {$periodLabel}: rata-rata M T T R ".$this->idNum($mttr, 1)." jam. "
+            $speech = "Performa mesin periode {$periodLabel}: rata-rata M T T R ".$this->idNum($mttr, 1).' jam. '
                 .($top1 ? "Mesin dengan downtime tertinggi adalah {$top1->mesin} sebanyak {$top1->cases} kasus." : 'Belum ada catatan downtime.');
 
             return $this->pack(
@@ -1207,7 +1209,7 @@ class EpiChatService
         $targetLines = array_filter($targetLines);
 
         try {
-            $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
+            $db = MasterReplica::connection();
             $grandDm2 = 0.0;
             $grandLots = 0;
             $perLine = [];
@@ -1251,7 +1253,7 @@ class EpiChatService
 
             $reply = "**Perhitungan Luas Permukaan (dm²) — {$scopeText}{$colorTitle}**\n"
                 ."Periode: **{$periodLabel}**\n"
-                ."• **Total Luas:** **".$this->idNum($grandDm2, 1)." dm²** (".$this->idNum($grandLots, 0)." lot loading)\n";
+                .'• **Total Luas:** **'.$this->idNum($grandDm2, 1).' dm²** ('.$this->idNum($grandLots, 0)." lot loading)\n";
 
             if ($line === 'ALL' && $perLine !== []) {
                 $lineStr = collect($perLine)
@@ -1277,11 +1279,11 @@ class EpiChatService
 
             $spokenScope = $line === 'ALL' ? 'seluruh Epindo' : $this->speakLine($line);
             $spokenColor = $colorLabel ? " khusus {$colorLabel}" : '';
-            $speech = "Total luas permukaan{$spokenColor} untuk {$spokenScope} pada periode {$periodLabel} adalah ".$this->idNum($grandDm2, 0)." desimeter persegi dari ".$this->idNum($grandLots, 0)." lot.";
+            $speech = "Total luas permukaan{$spokenColor} untuk {$spokenScope} pada periode {$periodLabel} adalah ".$this->idNum($grandDm2, 0).' desimeter persegi dari '.$this->idNum($grandLots, 0).' lot.';
             if ($perColor !== [] && $colorLabel === null) {
                 $topClr = array_key_first($perColor);
                 $topVal = $perColor[$topClr];
-                $speech .= " Paling banyak adalah {$topClr} sebesar ".$this->idNum($topVal, 0)." desimeter persegi.";
+                $speech .= " Paling banyak adalah {$topClr} sebesar ".$this->idNum($topVal, 0).' desimeter persegi.';
             }
 
             $highlights = [
@@ -1429,7 +1431,7 @@ class EpiChatService
         }
 
         try {
-            $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
+            $db = MasterReplica::connection();
             $q = $db->table('analisa_dan_proses as a')
                 ->leftJoin('proses_chemical as p', 'p.id', '=', 'a.id_proses')
                 ->where('a.aktif', 1)
@@ -1615,7 +1617,7 @@ class EpiChatService
         }
 
         try {
-            $db = \Illuminate\Support\Facades\DB::connection('epindo_master');
+            $db = MasterReplica::connection();
             $q = $db->table('do_cus_replatting as d')
                 ->leftJoin('mstcustomer as c', 'c.cus_id', '=', 'd.cus_id')
                 ->leftJoin('part_all as p', 'p.part_id', '=', 'd.part_id')
@@ -1678,7 +1680,7 @@ class EpiChatService
             $scopeText = $line === 'ALL' ? 'Semua Line' : "Line {$line}";
             $filterNote = $searchTerm ? " · Filter: \"{$searchTerm}\"" : '';
             $reply = "**Status Part Return Customer (`project_epindo`) — {$scopeText} ({$periodLabel}{$filterNote})**\n"
-                ."• **Total Return:** **{$totalCases} item** (".$this->idNum($totalQtyIn, 0)." pcs) | **Belum Dikirim:** ".$this->idNum($totalQtyRemain, 0)." pcs\n"
+                ."• **Total Return:** **{$totalCases} item** (".$this->idNum($totalQtyIn, 0).' pcs) | **Belum Dikirim:** '.$this->idNum($totalQtyRemain, 0)." pcs\n"
                 ."• **Ringkasan Pengiriman Balik:** Sudah dikirim semua **{$sentAllCount}** · Dikirim sebagian **{$partialCount}** · Belum dikirim **{$unsentCount}**\n";
 
             if ($rows->isEmpty()) {
@@ -1712,8 +1714,8 @@ class EpiChatService
                 $reply .= "\n**Rincian Terbaru (maks. 8 item):**\n{$detail}";
             }
 
-            $speech = "Status part return customer periode {$periodLabel}: tercatat {$totalCases} item dengan total ".$this->idNum($totalQtyIn, 0)." pieces. "
-                ."{$sentAllCount} item sudah dikirim kembali semua, {$partialCount} item dikirim sebagian, dan {$unsentCount} item belum dikirim dengan sisa ".$this->idNum($totalQtyRemain, 0)." pieces.";
+            $speech = "Status part return customer periode {$periodLabel}: tercatat {$totalCases} item dengan total ".$this->idNum($totalQtyIn, 0).' pieces. '
+                ."{$sentAllCount} item sudah dikirim kembali semua, {$partialCount} item dikirim sebagian, dan {$unsentCount} item belum dikirim dengan sisa ".$this->idNum($totalQtyRemain, 0).' pieces.';
 
             return $this->pack(
                 'part_return_status',
@@ -1748,7 +1750,7 @@ class EpiChatService
         // Batasi pertanyaan data pribadi sensitif (tanggal lahir, NPWP, No Rekening, No KTP, No KK)
         if (preg_match('/(tanggal\s*lahir|tgl\s*lahir|lahir\s*kapan|ulang\s*tahun|\bultah\b|\bumur\b|\busia\b|\bbirthday\b|\bdob\b|\bttl\b|\bnpwp\b|no\.?\s*rek(?:ening)?|nomor\s*rekening|\brekening\b|no\.?\s*ktp|nomor\s*ktp|\bktp\b|no\.?\s*kk|nomor\s*kk|kartu\s*keluarga)/u', $qLower)) {
             $reply = "Maaf {$firstName}, akses informasi **data pribadi sensitif (Tanggal Lahir, NPWP, No Rekening, No KTP, dan No KK)** karyawan dibatasi oleh kebijakan privasi EPINDO.\n\n"
-                ."Saya tetap bisa membantu atribut karyawan lainnya dari memori EPI: **NIK, Jabatan, Divisi, Line, Status Kerja, Masa Kontrak, Pendidikan/Jurusan, Sisa Cuti, No HP, Alamat, atau BPJS**.";
+                .'Saya tetap bisa membantu atribut karyawan lainnya dari memori EPI: **NIK, Jabatan, Divisi, Line, Status Kerja, Masa Kontrak, Pendidikan/Jurusan, Sisa Cuti, No HP, Alamat, atau BPJS**.';
             $speech = "Maaf {$firstName}, informasi tanggal lahir, N P W P, nomor rekening, K T P, dan K K karyawan dibatasi demi privasi data. Saya bisa membantu info lainnya seperti N I K, jabatan, divisi, line, sisa cuti, atau masa kontrak.";
 
             return $this->pack(
@@ -1768,7 +1770,7 @@ class EpiChatService
             $reply = "**Sinkronisasi Memori Karyawan Selesai**\n"
                 ."• Total karyawan di memori EPI: **{$sync['total']}**\n"
                 ."• Baru ditambahkan: **{$sync['inserted']}** · Diperbarui: **{$sync['updated']}** · Tidak berubah: **{$sync['unchanged']}**\n"
-                ."• Atribut sensitif (`tgl_lahir`, `npwp`, `no_rek`, `no_ktp`, `no_kk`) dikecualikan secara otomatis.";
+                .'• Atribut sensitif (`tgl_lahir`, `npwp`, `no_rek`, `no_ktp`, `no_kk`) dikecualikan secara otomatis.';
             $speech = "Sinkronisasi data karyawan ke memori Epi selesai. Total {$sync['total']} karyawan, {$sync['inserted']} baru, {$sync['updated']} diperbarui.";
 
             return $this->pack('employee_profile', $reply, $speech, ['karyawan_all', 'epi-employee-memory'], [['label' => 'Total Karyawan', 'value' => (string) $sync['total']]], ['Cek info karyawan Deni Aripiandi'], $line, $monthName);
@@ -1821,7 +1823,7 @@ class EpiChatService
                 ['label' => 'Jabatan', 'value' => $val('jabatan')],
                 ['label' => 'Sisa Cuti', 'value' => $val('cuti_sisa').' hr'],
             ],
-            ["Berapa sisa cuti {$emp['nama']}?", "Update data karyawan"],
+            ["Berapa sisa cuti {$emp['nama']}?", 'Update data karyawan'],
             $line,
             $monthName
         );
@@ -1879,7 +1881,7 @@ class EpiChatService
         }
 
         $reply = "Maaf {$firstName}, saya belum menemukan jawaban spesifik untuk pertanyaan tersebut di data ERP maupun referensi eksternal.\n\n"
-            ."Coba tanyakan dengan kata kunci yang lebih spesifik, atau tanyakan data operasional EPINDO (OEE, QCPC, material, stok FG, jig, manpower, SPP).";
+            .'Coba tanyakan dengan kata kunci yang lebih spesifik, atau tanyakan data operasional EPINDO (OEE, QCPC, material, stok FG, jig, manpower, SPP).';
 
         return $this->pack(
             'external_knowledge',

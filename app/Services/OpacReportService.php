@@ -15,8 +15,8 @@ use App\Models\OpacSafetyRecord;
 use App\Models\OpacSuggestion;
 use App\Models\PartReturn;
 use App\Models\SuratJalan;
+use App\Support\MasterReplica;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
@@ -203,6 +203,7 @@ class OpacReportService
                             $ngHeaderActualsDm2[(int) $mKey] = round((float) $val * 1000, 0);
                         }
                     }
+
                     continue;
                 }
                 if (! $item->production_line) {
@@ -219,9 +220,9 @@ class OpacReportService
 
         // Ambil data live NG Internal (dm²) dan Customer Claim (item_laporan_qc) dari project_epindo
         $customerClaimByMonth = [];
-        if (config('epindo_master.enabled', false) && ! empty(config('database.connections.epindo_master.username'))) {
+        if (MasterReplica::isAvailable()) {
             try {
-                $master = DB::connection('epindo_master');
+                $master = MasterReplica::connection();
                 $master->getPdo();
 
                 // Total NG Internal aktual (dm²) & NG Rate (%) per line dari seluruh tabel inspeksi per line
@@ -283,7 +284,7 @@ class OpacReportService
                     }
                 }
             } catch (Throwable) {
-                // Fallback ke data lokal bila koneksi epindo_master tidak tersedia
+                // Fallback ke data lokal bila replika master tidak tersedia
             }
         }
 

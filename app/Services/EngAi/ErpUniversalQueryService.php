@@ -2,15 +2,15 @@
 
 namespace App\Services\EngAi;
 
+use App\Support\MasterReplica;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
 /**
  * Universal read-only reader untuk SEMUA tabel di database ERP `project_epindo`
- * (koneksi `epindo_master`).
+ * (replika lokal melalui `MasterReplica`).
  *
  * Fitur:
  * - Penemuan skema otomatis dari `information_schema.TABLES` & `COLUMNS` (di-cache 1 jam).
@@ -22,8 +22,6 @@ use Throwable;
  */
 class ErpUniversalQueryService
 {
-    private const CONNECTION = 'epindo_master';
-
     private const CACHE_TTL = 3600;
 
     /**
@@ -89,12 +87,12 @@ class ErpUniversalQueryService
 
     public function isEnabled(): bool
     {
-        return (bool) config('epindo_master.enabled', false);
+        return MasterReplica::isAvailable();
     }
 
     public function databaseName(): string
     {
-        return (string) config('epindo_master.database', 'project_epindo');
+        return MasterReplica::databaseName();
     }
 
     /**
@@ -112,7 +110,7 @@ class ErpUniversalQueryService
 
         return Cache::remember("erp_universal_tables_{$db}", self::CACHE_TTL, function () use ($db) {
             try {
-                $rows = DB::connection(self::CONNECTION)->select(
+                $rows = MasterReplica::connection()->select(
                     'SELECT TABLE_NAME, COALESCE(TABLE_ROWS, 0) AS TABLE_ROWS
                      FROM information_schema.TABLES
                      WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = ?
@@ -154,7 +152,7 @@ class ErpUniversalQueryService
 
         return Cache::remember("erp_universal_cols_{$db}_{$table}", self::CACHE_TTL, function () use ($db, $table) {
             try {
-                $rows = DB::connection(self::CONNECTION)->select(
+                $rows = MasterReplica::connection()->select(
                     'SELECT COLUMN_NAME, DATA_TYPE, COLUMN_KEY
                      FROM information_schema.COLUMNS
                      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
@@ -192,7 +190,7 @@ class ErpUniversalQueryService
     public function executeReadOnlySql(string $sql, int $maxRows = 20): array
     {
         if (! $this->isEnabled()) {
-            return ['ok' => false, 'error' => 'Koneksi ERP epindo_master belum aktif.'];
+            return ['ok' => false, 'error' => 'Replika data ERP belum tersedia di database lokal.'];
         }
 
         $clean = trim($sql);
@@ -221,7 +219,7 @@ class ErpUniversalQueryService
         }
 
         try {
-            $raw = DB::connection(self::CONNECTION)->select($clean);
+            $raw = MasterReplica::connection()->select($clean);
             $rows = [];
             foreach (array_slice($raw, 0, $maxRows) as $item) {
                 $arr = (array) $item;
@@ -452,7 +450,7 @@ class ErpUniversalQueryService
         $periodCount = null;
 
         try {
-            $rows = DB::connection(self::CONNECTION)->select(
+            $rows = MasterReplica::connection()->select(
                 "SELECT /*+ MAX_EXECUTION_TIME(3000) */ {$selectSql} FROM `{$table}`{$whereSql}{$orderSql} LIMIT 6",
                 $bindings
             );
@@ -461,7 +459,7 @@ class ErpUniversalQueryService
             if ($rows === [] && $periodApplied) {
                 $fallbackWhere = ($line !== '' && $lineCol !== null) ? " WHERE UPPER(`{$lineCol}`) = ?" : '';
                 $fallbackBindings = ($line !== '' && $lineCol !== null) ? [$line] : [];
-                $rows = DB::connection(self::CONNECTION)->select(
+                $rows = MasterReplica::connection()->select(
                     "SELECT /*+ MAX_EXECUTION_TIME(3000) */ {$selectSql} FROM `{$table}`{$fallbackWhere}{$orderSql} LIMIT 6",
                     $fallbackBindings
                 );
@@ -471,7 +469,7 @@ class ErpUniversalQueryService
 
             // Hitung jumlah baris periode secara aman jika tabel tidak terlalu besar atau ada filter
             if ($periodApplied || $estRows <= 150000) {
-                $cntRow = DB::connection(self::CONNECTION)->selectOne(
+                $cntRow = MasterReplica::connection()->selectOne(
                     "SELECT /*+ MAX_EXECUTION_TIME(2500) */ COUNT(*) AS cnt FROM `{$table}`{$whereSql}",
                     $bindings
                 );
