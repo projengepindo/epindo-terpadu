@@ -502,9 +502,18 @@ class QaScheduleController extends Controller
             'valid' => 0, 'due_soon' => 0, 'overdue' => 0, 'quarantine' => 0,
             'budget_estimated' => 0.0, 'budget_actual' => 0.0, 'open_nc' => 0, 'need_review' => 0,
         ];
+        $thermoVerificationSheets = [];
+        $thermoSheetByRecordId = [];
 
         if ($tab === 'kalibrasi' && Schema::hasTable('measuring_instruments')) {
             $calService = app(\App\Services\InstrumentCalibrationService::class);
+            $thermoSheetService = app(\App\Services\ThermoVerificationSheetService::class);
+            $thermoVerificationSheets = $thermoSheetService->listAll($year);
+            foreach ($thermoVerificationSheets as $tSheet) {
+                foreach ((array) ($tSheet['verification_record_ids'] ?? []) as $vrId) {
+                    $thermoSheetByRecordId[(int) $vrId] = (string) ($tSheet['id'] ?? '');
+                }
+            }
             $locFilter = $request->filled('location') ? strtoupper(trim((string) $request->input('location'))) : null;
 
             $instruments = \App\Models\MeasuringInstrument::with(['category', 'latestCalibration'])
@@ -558,6 +567,9 @@ class QaScheduleController extends Controller
             ? QaColorGroup::orderBy('line_code')->orderBy('sort_order')->orderBy('group_name')->get()
             : collect();
         $thicknessLineStatus = [];
+        $thicknessInstruments = collect();
+        $thicknessDailySheets = [];
+        $thicknessSchedulesPayload = [];
         if ($tab === 'thickness') {
             $thicknessProgram = QaProgram::where('code', 'thickness')->first();
             $thicknessConfiguredLines = $thicknessProgram ? $thicknessProgram->programLines()->pluck('is_active', 'line_code')->all() : [];
@@ -565,6 +577,57 @@ class QaScheduleController extends Controller
                 $thicknessLineStatus[$lc] = $thicknessConfiguredLines !== []
                     ? (bool) ($thicknessConfiguredLines[$lc] ?? false)
                     : true;
+            }
+
+            if (Schema::hasTable('measuring_instruments')) {
+                $thicknessInstruments = \App\Models\MeasuringInstrument::with('category')
+                    ->where('is_active', true)
+                    ->orderBy('sort_order')
+                    ->orderBy('id')
+                    ->get()
+                    ->sortBy(function ($mi) {
+                        $cat = strtoupper((string) ($mi->category?->code ?? ''));
+                        $nm = strtolower((string) $mi->name);
+                        if ($cat === 'THK' || str_contains($nm, 'thickness') || str_contains($nm, 'x ray') || str_contains($nm, 'x-ray')) {
+                            return '0_'.sprintf('%04d', $mi->sort_order ?? $mi->id);
+                        }
+                        if (str_contains($nm, 'micrometer')) {
+                            return '1_'.sprintf('%04d', $mi->sort_order ?? $mi->id);
+                        }
+
+                        return '2_'.sprintf('%04d', $mi->sort_order ?? $mi->id);
+                    })
+                    ->values();
+            }
+
+            $sheetService = app(\App\Services\ThicknessDailySheetService::class);
+        $thicknessDailySheets = $sheetService->listAll($year, $month);
+
+        $editingSheet = null;
+        if ($request->filled('edit')) {
+            $candidate = $sheetService->find((string) $request->input('edit'));
+            if ($candidate) {
+                $isLocked = (bool) ($candidate['is_locked'] ?? (! empty($candidate['dibuat_by']) && ! empty($candidate['diperiksa_by']) && ! empty($candidate['disetujui_by'])));
+                if (! $isLocked || Auth::user()?->isSuperAdmin()) {
+                    $editingSheet = $candidate;
+                }
+            }
+        }
+
+            foreach ($allTabSchedules as $sc) {
+                $dIso = $sc->test_date->format('Y-m-d');
+                $rData = is_array($sc->result?->report_data) ? $sc->result->report_data : [];
+                $thicknessSchedulesPayload[$dIso][] = [
+                    'qa_test_schedule_id' => $sc->id,
+                    'schedule_ref' => $sc->document_no ?: sprintf('QA-THK-%s-%04d', $sc->test_date->format('Ym'), $sc->id),
+                    'line_code' => $sc->line_code,
+                    'id_cust' => (string) ($rData['customer_name'] ?? ''),
+                    'nama_part' => (string) ($sc->part_name ?: ($rData['part_name'] ?? '')),
+                    'specification' => (string) ($rData['plating_spec'] ?? ''),
+                    'std_min' => $rData['min_required_mikron'] ?? '',
+                    'std_max' => $rData['max_required_mikron'] ?? '',
+                    'status' => $sc->status,
+                ];
             }
         }
         $allAnalisaMasterSchedules = ($tab === 'analisa' && Schema::hasTable('solution_analysis_schedules'))
@@ -598,10 +661,15 @@ class QaScheduleController extends Controller
             'activeCalibrationEmployees' => $activeCalibrationEmployees,
             'calibrationRecords' => $calibrationRecords,
             'verificationRecords' => $verificationRecords,
+            'thermoVerificationSheets' => $thermoVerificationSheets,
+            'thermoSheetByRecordId' => $thermoSheetByRecordId,
             'instrumentNonconformities' => $instrumentNonconformities,
             'calibrationStats' => $calibrationStats,
             'allColorGroups' => $allColorGroups,
             'thicknessLineStatus' => $thicknessLineStatus,
+            'thicknessInstruments' => $thicknessInstruments,
+            'thicknessDailySheets' => $thicknessDailySheets,
+            'thicknessSchedulesPayload' => $thicknessSchedulesPayload,
             'allAnalisaMasterSchedules' => $allAnalisaMasterSchedules,
             'audits' => $audits,
             'auditStats' => $auditStats,
@@ -1681,5 +1749,1090 @@ class QaScheduleController extends Controller
     private function buildThicknessReportData(QaTestSchedule $schedule): array
     {
         return app(\App\Services\QaReportFormService::class)->buildThicknessReportData($schedule);
+    }
+
+    /**
+     * Halaman khusus Schedule & Pelaksanaan Input Thickness Harian (FES-PQA-1-017).
+     */
+    public function thicknessDailyPage(Request $request): View
+    {
+        $year = max(2024, min(2035, (int) $request->input('year', now()->year)));
+        $month = max(1, min(12, (int) $request->input('month', now()->month)));
+        $lineFilter = strtoupper(trim((string) $request->input('line', '')));
+        $validLines = array_values(array_unique(array_merge(
+            QaScheduleService::SST_LINES,
+            QaScheduleService::THICKNESS_LINES,
+            QaScheduleService::CASS_LINES
+        )));
+        if (! in_array($lineFilter, $validLines, true)) {
+            $lineFilter = '';
+        }
+
+        $from = Carbon::create($year, $month, 1)->startOfMonth();
+        $to = $from->copy()->endOfMonth();
+        $refDate = now()->startOfDay();
+
+        $allTabSchedules = QaTestSchedule::with(['program', 'result', 'approvedBy'])
+            ->whereBetween('test_date', [$from, $to])
+            ->whereHas('program', fn ($q) => $q->where('code', 'thickness'))
+            ->when($lineFilter !== '', fn ($q) => $q->where('line_code', $lineFilter))
+            ->orderBy('test_date')
+            ->orderBy('line_code')
+            ->orderBy('id')
+            ->get();
+
+        // Bangun hari 1..N dan matriks bulanan Thickness
+        $daysInMonth = [];
+        $daysCount = (int) $from->daysInMonth;
+        $dowShort = [0 => 'Mg', 1 => 'Sn', 2 => 'Sl', 3 => 'Rb', 4 => 'Km', 5 => 'Jm', 6 => 'Sb'];
+        for ($d = 1; $d <= $daysCount; $d++) {
+            $dt = Carbon::create($year, $month, $d);
+            $offReason = $this->scheduleService->nonWorkingReason($dt);
+            $holidayLabel = $this->scheduleService->holidayLabel($dt);
+            $isOff = $offReason !== null;
+            $daysInMonth[$d] = [
+                'day' => $d,
+                'iso' => $dt->format('Y-m-d'),
+                'dow' => $dowShort[$dt->dayOfWeek] ?? '',
+                'is_sunday' => $dt->isSunday() || $dt->isSaturday() || $isOff,
+                'is_holiday' => $holidayLabel !== null,
+                'off_reason' => $offReason,
+                'is_today' => $dt->isSameDay($refDate),
+            ];
+        }
+
+        $extraLines = $allTabSchedules->pluck('line_code')->unique()->all();
+        $targetLines = array_values(array_unique(array_merge(QaScheduleService::THICKNESS_LINES, $extraLines)));
+        if ($lineFilter !== '') {
+            $targetLines = array_values(array_filter($targetLines, fn ($lc) => $lc === $lineFilter));
+        }
+
+        $matrixRows = [];
+        foreach ($targetLines as $lc) {
+            $lineSchedules = $allTabSchedules->where('line_code', $lc);
+            $cells = [];
+            foreach ($lineSchedules as $sc) {
+                $cells[(int) $sc->test_date->day][] = $sc;
+            }
+            $matrixRows[] = [
+                'line_code' => $lc,
+                'cells' => $cells,
+                'total' => $lineSchedules->count(),
+                'done' => $lineSchedules->where('status', 'done')->count(),
+                'in_progress' => $lineSchedules->where('status', 'in_progress')->count(),
+            ];
+        }
+
+        $thicknessInstruments = collect();
+        if (Schema::hasTable('measuring_instruments')) {
+            $thicknessInstruments = \App\Models\MeasuringInstrument::with('category')
+                ->where('is_active', true)
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->get()
+                ->sortBy(function ($mi) {
+                    $cat = strtoupper((string) ($mi->category?->code ?? ''));
+                    $nm = strtolower((string) $mi->name);
+                    if ($cat === 'THK' || str_contains($nm, 'thickness') || str_contains($nm, 'x ray') || str_contains($nm, 'x-ray')) {
+                        return '0_'.sprintf('%04d', $mi->sort_order ?? $mi->id);
+                    }
+                    if (str_contains($nm, 'micrometer')) {
+                        return '1_'.sprintf('%04d', $mi->sort_order ?? $mi->id);
+                    }
+
+                    return '2_'.sprintf('%04d', $mi->sort_order ?? $mi->id);
+                })
+                ->values();
+        }
+
+        $sheetService = app(\App\Services\ThicknessDailySheetService::class);
+        $thicknessDailySheets = $sheetService->listAll($year, $month);
+
+        $editingSheet = null;
+        if ($request->filled('edit')) {
+            $candidate = $sheetService->find((string) $request->input('edit'));
+            if ($candidate) {
+                $isLocked = (bool) ($candidate['is_locked'] ?? (! empty($candidate['dibuat_by']) && ! empty($candidate['diperiksa_by']) && ! empty($candidate['disetujui_by'])));
+                if (! $isLocked || Auth::user()?->isSuperAdmin()) {
+                    $editingSheet = $candidate;
+                }
+            }
+        }
+
+        $thicknessSchedulesPayload = [];
+        foreach ($allTabSchedules as $sc) {
+            $dIso = $sc->test_date->format('Y-m-d');
+            $rData = is_array($sc->result?->report_data) ? $sc->result->report_data : [];
+            $thicknessSchedulesPayload[$dIso][] = [
+                'qa_test_schedule_id' => $sc->id,
+                'schedule_ref' => $sc->document_no ?: sprintf('QA-THK-%s-%04d', $sc->test_date->format('Ym'), $sc->id),
+                'line_code' => $sc->line_code,
+                'id_cust' => (string) ($rData['customer_name'] ?? ''),
+                'part_id' => (string) ($sc->part_id ?? ''),
+                'nama_part' => (string) ($sc->part_name ?: ($rData['part_name'] ?? '')),
+                'specification' => (string) ($rData['plating_spec'] ?? ''),
+                'std_min' => $rData['min_required_mikron'] ?? '',
+                'std_max' => $rData['max_required_mikron'] ?? '',
+                'status' => $sc->status,
+            ];
+        }
+
+        $user = Auth::user();
+        $monthNames = [
+            1 => 'Jan', 2 => 'Feb', 3 => 'Mar', 4 => 'Apr', 5 => 'Mei', 6 => 'Jun',
+            7 => 'Jul', 8 => 'Agu', 9 => 'Sep', 10 => 'Okt', 11 => 'Nov', 12 => 'Des',
+        ];
+
+        return view('qa-schedule.thickness-daily', [
+            'year' => $year,
+            'month' => $month,
+            'monthNames' => $monthNames,
+            'lineFilter' => $lineFilter,
+            'lines' => $validLines,
+            'daysInMonth' => $daysInMonth,
+            'matrixRows' => $matrixRows,
+            'thicknessInstruments' => $thicknessInstruments,
+            'thicknessDailySheets' => $thicknessDailySheets,
+            'editingSheet' => $editingSheet,
+            'thicknessSchedulesPayload' => $thicknessSchedulesPayload,
+            'initialParts' => $this->queryPartsForThicknessPopup('', $lineFilter, 40),
+            'canApproveQa' => (bool) ($user && ($user->role?->canApprove() || $user->isSuperAdmin())),
+            'isSuperAdmin' => (bool) ($user?->isSuperAdmin()),
+        ]);
+    }
+
+    /**
+     * API pencarian Customer dari database `project_epindo.mstcustomer` untuk Popup Selector Customer.
+     */
+    public function searchThicknessCustomers(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $q = trim((string) $request->input('q', ''));
+
+        return response()->json([
+            'items' => $this->queryCustomersForPopup($q, 60),
+        ]);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function queryCustomersForPopup(string $q = '', int $limit = 60): array
+    {
+        $items = [];
+        if ((bool) config('epindo_master.enabled', false)) {
+            try {
+                $query = \Illuminate\Support\Facades\DB::connection('epindo_master')
+                    ->table('mstcustomer as c')
+                    ->select(['c.cus_id', 'c.cus_code', 'c.cus_name']);
+
+                if ($q !== '') {
+                    $like = '%'.$q.'%';
+                    $query->where(function ($w) use ($like, $q) {
+                        $w->where('c.cus_code', 'like', $like)
+                            ->orWhere('c.cus_name', 'like', $like);
+                        if (ctype_digit($q)) {
+                            $w->orWhere('c.cus_id', (int) $q);
+                        }
+                    });
+                }
+
+                $rows = $query->orderBy('c.cus_name')->limit($limit)->get();
+                foreach ($rows as $r) {
+                    $code = trim((string) ($r->cus_code ?? ''));
+                    $name = trim((string) ($r->cus_name ?? ''));
+                    if ($code === '' && $name === '') {
+                        continue;
+                    }
+                    $items[] = [
+                        'cus_id' => (int) $r->cus_id,
+                        'cus_code' => $code,
+                        'cus_name' => $name,
+                        'display' => $name !== '' ? ($code !== '' ? $code.' · '.$name : $name) : $code,
+                    ];
+                }
+            } catch (\Throwable) {
+                // Abaikan bila koneksi ERP tidak tersedia
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * API pencarian Customer & Part dari database part (`epindo_master.part_all` + fallback lokal)
+     * untuk Popup Selector pada Form Thickness Harian (FES-PQA-1-017) & Customer Report (FES-PQA-0-009).
+     */
+    public function searchThicknessParts(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $q = trim((string) $request->input('q', ''));
+        $line = strtoupper(trim((string) $request->input('line', '')));
+        $cusId = $request->filled('cus_id') ? (int) $request->input('cus_id') : null;
+        $cusCode = strtoupper(trim((string) $request->input('cus_code', '')));
+
+        return response()->json([
+            'items' => $this->queryPartsForThicknessPopup($q, $line, 60, $cusId, $cusCode),
+        ]);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function queryPartsForThicknessPopup(string $q = '', string $line = '', int $limit = 50, ?int $cusId = null, string $cusCode = ''): array
+    {
+        $items = [];
+        $seen = [];
+
+        // 1) Sumber utama: project_epindo (epindo_master.part_all + mstcustomer)
+        if ((bool) config('epindo_master.enabled', false)) {
+            try {
+                $query = \Illuminate\Support\Facades\DB::connection('epindo_master')
+                    ->table('part_all as p')
+                    ->leftJoin('mstcustomer as c', 'c.cus_id', '=', 'p.cus_id')
+                    ->select([
+                        'p.part_id',
+                        'p.part_code',
+                        'p.partno',
+                        'p.partname',
+                        'p.spec',
+                        'p.spec_baru',
+                        'p.mikron',
+                        'p.mikron_cr',
+                        'p.color1',
+                        'p.plattingtype',
+                        'p.processline1',
+                        'p.partstatus',
+                        'p.cus_id',
+                        'p.cus_code',
+                        'c.cus_name',
+                    ]);
+
+                if ($q !== '') {
+                    $like = '%'.$q.'%';
+                    $query->where(function ($w) use ($like, $q) {
+                        $w->where('p.partname', 'like', $like)
+                            ->orWhere('p.partno', 'like', $like)
+                            ->orWhere('p.part_code', 'like', $like)
+                            ->orWhere('p.cus_code', 'like', $like)
+                            ->orWhere('c.cus_name', 'like', $like)
+                            ->orWhere('p.spec_baru', 'like', $like)
+                            ->orWhere('p.spec', 'like', $like)
+                            ->orWhere('p.processline1', 'like', $like);
+                        if (ctype_digit($q)) {
+                            $w->orWhere('p.part_id', (int) $q);
+                        }
+                    });
+                }
+
+                if ($line !== '') {
+                    $query->where('p.processline1', $line);
+                }
+
+                if ($cusId !== null && $cusId > 0) {
+                    $query->where('p.cus_id', $cusId);
+                } elseif ($cusCode !== '') {
+                    $query->where('p.cus_code', $cusCode);
+                }
+
+                $rows = $query
+                    ->orderByRaw("CASE WHEN p.partstatus = 'Continue' THEN 0 ELSE 1 END")
+                    ->orderBy('p.part_id')
+                    ->limit($limit)
+                    ->get();
+
+                foreach ($rows as $r) {
+                    // Ambil langsung kolom Spesifikasi Baru (spec_baru); fallback ke spec / plattingtype bila kosong
+                    $specBaru = trim((string) ($r->spec_baru ?? ''));
+                    if ($specBaru === '' || strtolower($specBaru) === 'null') {
+                        $specBaru = trim((string) ($r->spec ?? ''));
+                    }
+                    if ($specBaru === '' || strtolower($specBaru) === 'null') {
+                        $specBaru = trim((string) ($r->plattingtype ?? ''));
+                    }
+                    $spec = $specBaru;
+
+                    [$stdMin, $stdMax] = $this->parseMikronRange((string) ($r->mikron ?? ''), $spec);
+                    $cusCode = trim((string) ($r->cus_code ?? ''));
+                    $cusName = trim((string) ($r->cus_name ?? ''));
+                    $customerDisplay = $cusName !== ''
+                        ? ($cusCode !== '' ? $cusCode.' · '.$cusName : $cusName)
+                        : $cusCode;
+                    $partNo = trim((string) ($r->partno ?: ($r->part_code ?? '')));
+                    $partName = trim((string) ($r->partname ?? ''));
+                    $procLine = strtoupper(trim((string) ($r->processline1 ?? '')));
+                    if ($procLine === 'NULL') {
+                        $procLine = '';
+                    }
+                    $key = strtolower($r->part_id.'|'.$partName);
+                    if ($partName === '' || isset($seen[$key])) {
+                        continue;
+                    }
+                    $seen[$key] = true;
+
+                    $items[] = [
+                        'source' => 'project-epindo',
+                        'part_id' => (string) $r->part_id,
+                        'part_no' => $partNo,
+                        'cus_code' => $cusCode,
+                        'id_cust' => $customerDisplay,
+                        'customer_name' => $cusName,
+                        'nama_part' => $partName,
+                        'specification' => $spec,
+                        'std_min' => $stdMin,
+                        'std_max' => $stdMax,
+                        'mikron_raw' => trim((string) ($r->mikron ?? '')),
+                        'line_code' => $procLine,
+                    ];
+                }
+            } catch (\Throwable) {
+                // Lanjut ke fallback lokal bila koneksi ERP tidak tersedia
+            }
+        }
+
+        // 2) Tambahan dari MarketingNewPart lokal (jika tersedia)
+        if (count($items) < $limit && Schema::hasTable('marketing_new_parts')) {
+            try {
+                $npQ = \App\Models\MarketingNewPart::query();
+                if ($q !== '') {
+                    $like = '%'.$q.'%';
+                    $npQ->where(function ($w) use ($like) {
+                        $w->where('part_name', 'like', $like)
+                            ->orWhere('part_no', 'like', $like)
+                            ->orWhere('customer_name', 'like', $like)
+                            ->orWhere('document_no', 'like', $like);
+                    });
+                }
+                if ($line !== '') {
+                    $npQ->where('line_code', $line);
+                }
+                foreach ($npQ->orderByDesc('id')->limit(max(10, $limit - count($items)))->get() as $np) {
+                    $key = strtolower(($np->customer_name ?? '').'|'.($np->part_name ?? '').'|'.($np->part_no ?? ''));
+                    if (empty($np->part_name) || isset($seen[$key])) {
+                        continue;
+                    }
+                    $seen[$key] = true;
+                    $items[] = [
+                        'source' => 'New Part',
+                        'part_id' => (string) ($np->part_no ?: $np->document_no),
+                        'part_no' => (string) ($np->part_no ?: $np->document_no),
+                        'id_cust' => (string) ($np->customer_name ?: '-'),
+                        'customer_name' => (string) ($np->customer_name ?: ''),
+                        'nama_part' => (string) $np->part_name,
+                        'specification' => (string) ($np->plating_spec ?? $np->color_name ?? ''),
+                        'std_min' => $np->thickness_mikron ?? '',
+                        'std_max' => '',
+                        'mikron_raw' => (string) ($np->thickness_mikron ?? ''),
+                        'line_code' => (string) ($np->line_code ?? ''),
+                    ];
+                }
+            } catch (\Throwable) {
+                // Abaikan bila kolom tidak cocok
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * Parse standar mikron dari kolom `mikron` dan (jika mengandung range) dari `spec_baru`
+     * (mis. "MFNi5-7", "MFNi-P 5-7", "MFiCr 10-25u", "5 ~ 15 µm") menjadi [min, max].
+     * Jika tidak ada range, nilai kolom `mikron` diisikan ke MIN dan MAK dibiarkan kosong.
+     *
+     * @return array{0: string|float, 1: string|float}
+     */
+    private function parseMikronRange(string $rawMikron, string $specBaru = ''): array
+    {
+        $clean = str_replace(',', '.', trim($rawMikron));
+
+        // 1) Jika kolom mikron sendiri sudah berupa range (mis. "5-12" atau "5 ~ 12")
+        if ($clean !== '' && preg_match('/(\d+(?:\.\d+)?)\s*(?:-|~|s\/d|to)\s*(\d+(?:\.\d+)?)/i', $clean, $m)) {
+            $a = (float) $m[1];
+            $b = (float) $m[2];
+            if ($b > $a) {
+                return [$a, $b];
+            }
+        }
+
+        $mikronNum = ($clean !== '' && preg_match('/(\d+(?:\.\d+)?)/', $clean, $mNum))
+            ? (float) $mNum[1]
+            : null;
+
+        // 2) Cek apakah spec_baru mengandung range ketebalan mikron (mis. "MFNi5-7", "MFNi-P 5-7", "MFiCr 10-25u")
+        $cleanSpec = str_replace(',', '.', trim($specBaru));
+        if ($cleanSpec !== '' && preg_match_all('/(?<![0-9])(\d+(?:\.\d+)?)\s*(?:-|~|s\/d)\s*(\d+(?:\.\d+)?)(?:\s*(?:u|µm|um|mikron|micron)\b|\b)/i', $cleanSpec, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $rm) {
+                $a = (float) $rm[1];
+                $b = (float) $rm[2];
+                // Hindari angka tahun/kode standar besar; pastikan rentang mikron wajar
+                if ($a > 0 && $b > $a && $b <= 500) {
+                    if ($mikronNum === null || $mikronNum <= 0 || ($mikronNum >= $a && $mikronNum <= $b)) {
+                        return [$a, $b];
+                    }
+                }
+            }
+        }
+
+        // 3) Tidak ada range -> isi MIN dari kolom mikron, MAK kosong
+        if ($mikronNum !== null && $mikronNum > 0) {
+            return [$mikronNum, ''];
+        }
+
+        return ['', ''];
+    }
+
+    /**
+     * Simpan Laporan Pengechekan Thickness Harian (FES-PQA-1-017) beserta lampiran opsional (hingga 10 titik).
+     */
+    public function storeThicknessDaily(Request $request, \App\Services\ThicknessDailySheetService $sheetService): RedirectResponse
+    {
+        $user = Auth::user();
+        abort_unless($user && $user->is_active && $user->role !== Role::Viewer, 403, 'Akses ditolak.');
+
+        $pointRules = [];
+        for ($p = 1; $p <= 10; $p++) {
+            $pointRules["rows.*.poin_{$p}"] = ['nullable', 'numeric'];
+        }
+
+        $validated = $request->validate(array_merge([
+            'sheet_id' => ['nullable', 'string', 'max:80'],
+            'report_date' => ['required', 'date'],
+            'point_count' => ['nullable', 'integer', 'min:2', 'max:10'],
+            'notes' => ['nullable', 'string', 'max:1500'],
+            'rows' => ['required', 'array', 'min:1'],
+            'rows.*.qa_test_schedule_id' => ['nullable', 'integer', 'exists:qa_test_schedules,id'],
+            'rows.*.schedule_ref' => ['nullable', 'string', 'max:80'],
+            'rows.*.line_code' => ['nullable', 'string', 'max:20'],
+            'rows.*.id_cust' => ['nullable', 'string', 'max:160'],
+            'rows.*.part_id' => ['nullable', 'string', 'max:80'],
+            'rows.*.nama_part' => ['nullable', 'string', 'max:180'],
+            'rows.*.specification' => ['nullable', 'string', 'max:180'],
+            'rows.*.measuring_instrument_id' => ['nullable', 'integer', 'exists:measuring_instruments,id'],
+            'rows.*.std_min' => ['nullable', 'numeric'],
+            'rows.*.std_max' => ['nullable', 'numeric'],
+            'rows.*.keputusan' => ['nullable', 'string', 'max:10'],
+            'rows.*.tindakan' => ['nullable', 'string', 'max:255'],
+            'rows.*.pic' => ['nullable', 'string', 'max:100'],
+            'rows.*.existing_attachment_path' => ['nullable', 'string', 'max:255'],
+            'rows.*.existing_attachment_name' => ['nullable', 'string', 'max:255'],
+            'rows.*.attachment' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp,xlsx,xls,doc,docx', 'max:10240'],
+        ], $pointRules));
+
+        $existingSheet = null;
+        if (! empty($validated['sheet_id'])) {
+            $existingSheet = $sheetService->find((string) $validated['sheet_id']);
+            if ($existingSheet) {
+                $existingLocked = (bool) ($existingSheet['is_locked'] ?? (! empty($existingSheet['dibuat_by']) && ! empty($existingSheet['diperiksa_by']) && ! empty($existingSheet['disetujui_by'])));
+                if ($existingLocked && ! $user->isSuperAdmin()) {
+                    return back()->withErrors(['sheet_id' => 'Dokumen '.$existingSheet['document_no'].' sudah diapproval semua bagian terkait dan terkunci.']);
+                }
+            }
+        }
+
+        $reportDate = Carbon::parse((string) $validated['report_date']);
+        $pointCount = max(2, min(10, (int) ($validated['point_count'] ?? 2)));
+        $instrumentMap = Schema::hasTable('measuring_instruments')
+            ? \App\Models\MeasuringInstrument::all()->keyBy('id')
+            : collect();
+
+        $normalizedRows = [];
+        $linkedScheduleIds = [];
+        $okCount = 0;
+        $ngCount = 0;
+
+        foreach ((array) $request->input('rows', []) as $rowIdx => $rawRow) {
+            $hasAnyPoint = false;
+            for ($p = 1; $p <= 10; $p++) {
+                if (isset($rawRow["poin_{$p}"]) && $rawRow["poin_{$p}"] !== '') {
+                    $hasAnyPoint = true;
+                    break;
+                }
+            }
+            $hasContent = ! empty($rawRow['nama_part'])
+                || ! empty($rawRow['line_code'])
+                || ! empty($rawRow['schedule_ref'])
+                || $hasAnyPoint;
+
+            if (! $hasContent) {
+                continue;
+            }
+
+            if (! empty($rawRow['measuring_instrument_id']) && $instrumentMap->has((int) $rawRow['measuring_instrument_id'])) {
+                $mi = $instrumentMap->get((int) $rawRow['measuring_instrument_id']);
+                $rawRow['alat_ukur_label'] = trim($mi->code.' · '.$mi->name.($mi->brand ? ' ('.$mi->brand.')' : '').($mi->serial_number ? ' · SN: '.$mi->serial_number : ''));
+            }
+
+            // Simpan file lampiran opsional per baris (atau pertahankan lampiran lama saat edit)
+            $file = $request->file("rows.{$rowIdx}.attachment");
+            if ($file && $file->isValid()) {
+                $storedPath = $file->store('qa-thickness-attachments', 'local');
+                $rawRow['attachment_path'] = $storedPath;
+                $rawRow['attachment_name'] = $file->getClientOriginalName();
+            } elseif (! empty($rawRow['existing_attachment_path'])) {
+                $rawRow['attachment_path'] = (string) $rawRow['existing_attachment_path'];
+                $rawRow['attachment_name'] = (string) ($rawRow['existing_attachment_name'] ?? basename((string) $rawRow['existing_attachment_path']));
+            }
+
+            if (empty($rawRow['pic'])) {
+                $rawRow['pic'] = $user->name;
+            }
+
+            $row = $sheetService->normalizeRow($rawRow);
+
+            // Kumpulkan semua titik terisi (1..10)
+            $vals = [];
+            for ($p = 1; $p <= 10; $p++) {
+                if ($row["poin_{$p}"] !== null) {
+                    $vals[] = $row["poin_{$p}"];
+                    if ($p > $pointCount) {
+                        $pointCount = $p;
+                    }
+                }
+            }
+
+            // Sinkronkan ke QaTestSchedule & QaTestResult jika terhubung ke jadwal Thickness
+            $schedule = null;
+            if (! empty($row['qa_test_schedule_id'])) {
+                $schedule = QaTestSchedule::with(['program', 'result'])->find((int) $row['qa_test_schedule_id']);
+            } elseif ($row['line_code'] !== '') {
+                $schedule = QaTestSchedule::with(['program', 'result'])
+                    ->whereDate('test_date', $reportDate->toDateString())
+                    ->where('line_code', $row['line_code'])
+                    ->whereHas('program', fn ($q) => $q->where('code', 'thickness'))
+                    ->first();
+            }
+
+            if ($schedule && $schedule->canBeEditedBy($user) && $vals !== []) {
+                $avgMikron = round(array_sum($vals) / count($vals), 2);
+                $verdict = $row['keputusan'] === 'NG' ? 'fail' : 'pass';
+
+                $existingReport = is_array($schedule->result?->report_data) ? $schedule->result->report_data : [];
+                $pointMap = [];
+                for ($p = 1; $p <= 10; $p++) {
+                    if ($row["poin_{$p}"] !== null) {
+                        $pointMap["poin_{$p}"] = $row["poin_{$p}"];
+                    }
+                }
+                $mergedReport = array_merge($existingReport, [
+                    'form_code' => 'FES-PQA-1-017',
+                    'customer_name' => $row['id_cust'] ?: ($existingReport['customer_name'] ?? ''),
+                    'part_name' => $row['nama_part'] ?: ($existingReport['part_name'] ?? ''),
+                    'plating_spec' => $row['specification'] ?: ($existingReport['plating_spec'] ?? ''),
+                    'alat_ukur' => $row['alat_ukur_label'],
+                    'min_required_mikron' => $row['std_min'],
+                    'max_required_mikron' => $row['std_max'],
+                    'tindakan' => $row['tindakan'],
+                    'pic' => $row['pic'],
+                ], $pointMap);
+
+                $resultPayload = [
+                    'measured_mikron' => $avgMikron,
+                    'verdict' => $verdict,
+                    'tested_by' => $user->id,
+                    'tested_at' => now(),
+                    'notes' => trim(implode(' | ', array_filter([
+                        'FES-PQA-1-017',
+                        $row['alat_ukur_label'] !== '' ? 'Alat: '.$row['alat_ukur_label'] : null,
+                        $row['tindakan'] !== '' ? 'Tindakan: '.$row['tindakan'] : null,
+                    ]))),
+                ];
+                if (Schema::hasColumn('qa_test_results', 'report_data')) {
+                    $resultPayload['report_data'] = $mergedReport;
+                }
+
+                $schedule->result()->updateOrCreate(
+                    ['qa_test_schedule_id' => $schedule->id],
+                    $resultPayload
+                );
+
+                $schedule->update([
+                    'status' => 'done',
+                    'part_id' => $row['part_id'] !== '' ? $row['part_id'] : $schedule->part_id,
+                    'part_name' => $row['nama_part'] !== '' ? $row['nama_part'] : $schedule->part_name,
+                ]);
+
+                $row['qa_test_schedule_id'] = $schedule->id;
+                if ($row['schedule_ref'] === '') {
+                    $row['schedule_ref'] = $schedule->document_no ?: sprintf('QA-THK-%s-%04d', $schedule->test_date->format('Ym'), $schedule->id);
+                }
+                $linkedScheduleIds[] = $schedule->id;
+            }
+
+            if ($row['keputusan'] === 'NG') {
+                $ngCount++;
+            } elseif ($row['keputusan'] === 'OK') {
+                $okCount++;
+            }
+
+            $normalizedRows[] = $row;
+        }
+
+        if ($normalizedRows === []) {
+            return back()->withErrors(['rows' => 'Minimal isi 1 baris pengecekan Thickness sebelum menyimpan.']);
+        }
+
+        $seq = count($sheetService->listAll($reportDate->year, $reportDate->month)) + 1;
+        $sheetPayload = [
+            'id' => $existingSheet['id'] ?? null,
+            'document_no' => $existingSheet['document_no'] ?? sprintf('FES-PQA-1-017-%s-%03d', $reportDate->format('Ymd'), $seq),
+            'created_at' => $existingSheet['created_at'] ?? null,
+            'report_date' => $reportDate->toDateString(),
+            'point_count' => $pointCount,
+            'notes' => $validated['notes'] ?? null,
+            'rows' => $normalizedRows,
+            'summary' => [
+                'total' => count($normalizedRows),
+                'ok' => $okCount,
+                'ng' => $ngCount,
+                'attachments' => count(array_filter($normalizedRows, fn ($r) => ! empty($r['attachment_path']))),
+            ],
+            'linked_schedule_ids' => array_values(array_unique($linkedScheduleIds)),
+            'dibuat_by' => $existingSheet['dibuat_by'] ?? $user->name,
+            'dibuat_at' => $existingSheet['dibuat_at'] ?? now()->format('d/m/Y H:i'),
+            'diperiksa_by' => $existingSheet['diperiksa_by'] ?? null,
+            'diperiksa_at' => $existingSheet['diperiksa_at'] ?? null,
+            'disetujui_by' => $existingSheet['disetujui_by'] ?? null,
+            'disetujui_at' => $existingSheet['disetujui_at'] ?? null,
+            'is_locked' => false,
+        ];
+        if ($sheetPayload['id'] === null) {
+            unset($sheetPayload['id']);
+        }
+        if ($sheetPayload['created_at'] === null) {
+            unset($sheetPayload['created_at']);
+        }
+        $sheet = $sheetService->save($sheetPayload);
+
+        AuditLogger::log($existingSheet ? 'update' : 'create', $user, "Simpan Laporan Pengechekan Thickness Harian {$sheet['document_no']} ({$okCount} OK, {$ngCount} NG)");
+
+        return redirect()
+            ->route('qa-schedule.thickness-daily.index', ['year' => $reportDate->year, 'month' => $reportDate->month])
+            ->with(
+                'success',
+                sprintf(
+                    'Laporan Pengechekan Thickness Harian %s (%s) tersimpan: %d item (%d OK, %d NG). Dokumen dapat diedit sampai seluruh bagian terkait menyetujui.',
+                    $sheet['document_no'],
+                    $reportDate->format('d/m/Y'),
+                    count($normalizedRows),
+                    $okCount,
+                    $ngCount
+                )
+            )->with('thickness_sheet_id', $sheet['id']);
+    }
+
+    /**
+     * Cetak / preview Laporan Pengechekan Thickness Harian (FES-PQA-1-017) — A4 Landscape.
+     */
+    public function printThicknessDaily(string $sheetId, \App\Services\ThicknessDailySheetService $sheetService): View
+    {
+        $sheet = $sheetService->find($sheetId);
+        abort_if(! $sheet, 404, 'Laporan Pengechekan Thickness Harian tidak ditemukan.');
+
+        $user = Auth::user();
+
+        return view('qa-schedule.print-thickness-daily', [
+            'sheet' => $sheet,
+            'canApproveQa' => (bool) ($user && ($user->role?->canApprove() || $user->isSuperAdmin())),
+        ]);
+    }
+
+    /**
+     * Pengesahan (Diperiksa / Disetujui SPV QA) untuk Laporan Thickness Harian FES-PQA-1-017.
+     * Dokumen otomatis TERKUNCI hanya setelah SEMUA bagian terkait (Dibuat + Diperiksa + Disetujui) selesai.
+     */
+    public function approveThicknessDaily(Request $request, string $sheetId, \App\Services\ThicknessDailySheetService $sheetService): RedirectResponse
+    {
+        $user = Auth::user();
+        abort_unless($user && ($user->role?->canApprove() || $user->isSuperAdmin()), 403, 'Hanya Supervisor/Kepala Divisi QA yang dapat mengesahkan.');
+
+        $sheet = $sheetService->find($sheetId);
+        abort_if(! $sheet, 404, 'Laporan Pengechekan Thickness Harian tidak ditemukan.');
+
+        $stage = $request->input('stage') === 'diperiksa' ? 'diperiksa' : 'disetujui';
+        if ($stage === 'diperiksa') {
+            $sheet['diperiksa_by'] = $user->name;
+            $sheet['diperiksa_at'] = now()->format('d/m/Y H:i');
+        } else {
+            $sheet['disetujui_by'] = $user->name;
+            $sheet['disetujui_at'] = now()->format('d/m/Y H:i');
+        }
+
+        // Terkunci hanya setelah semua bagian terkait (Dibuat + Diperiksa + Disetujui) menyetujui
+        $allApproved = ! empty($sheet['dibuat_by']) && ! empty($sheet['diperiksa_by']) && ! empty($sheet['disetujui_by']);
+        $sheet['is_locked'] = $allApproved;
+
+        if ($allApproved) {
+            $schedIds = array_map('intval', (array) ($sheet['linked_schedule_ids'] ?? []));
+            if ($schedIds !== []) {
+                QaTestSchedule::whereIn('id', $schedIds)->update([
+                    'approval_status' => 'approved',
+                    'approved_by' => $user->id,
+                    'approved_at' => now(),
+                    'is_locked' => true,
+                ]);
+            }
+        }
+
+        $sheetService->save($sheet);
+
+        $msg = 'Laporan Thickness Harian '.$sheet['document_no'].' ditandai '.($stage === 'diperiksa' ? 'Diperiksa (SPV QA)' : 'Disetujui (SPV QA)').' oleh '.$user->name.'.';
+        if ($allApproved) {
+            $msg .= ' Semua bagian terkait telah menyetujui — dokumen sekarang TERKUNCI (🔒).';
+        } else {
+            $msg .= ' Menunggu persetujuan bagian terkait lainnya sebelum terkunci.';
+        }
+
+        return back()->with('success', $msg);
+    }
+
+    /**
+     * Buka kunci dokumen Laporan Thickness Harian FES-PQA-1-017 (khusus Super Admin).
+     */
+    public function unlockThicknessDaily(string $sheetId, \App\Services\ThicknessDailySheetService $sheetService): RedirectResponse
+    {
+        $user = Auth::user();
+        abort_unless($user && $user->isSuperAdmin(), 403, 'Hanya Super Admin yang dapat membuka kunci dokumen.');
+
+        $sheet = $sheetService->find($sheetId);
+        abort_if(! $sheet, 404, 'Laporan Pengechekan Thickness Harian tidak ditemukan.');
+
+        $sheet['is_locked'] = false;
+        $sheet['diperiksa_by'] = null;
+        $sheet['diperiksa_at'] = null;
+        $sheet['disetujui_by'] = null;
+        $sheet['disetujui_at'] = null;
+        $sheetService->save($sheet);
+
+        $schedIds = array_map('intval', (array) ($sheet['linked_schedule_ids'] ?? []));
+        if ($schedIds !== []) {
+            QaTestSchedule::whereIn('id', $schedIds)->update([
+                'approval_status' => 'draft',
+                'is_locked' => false,
+            ]);
+        }
+
+        return back()->with('success', 'Kunci dokumen '.$sheet['document_no'].' dibuka oleh Super Admin untuk revisi.');
+    }
+
+    /**
+     * Unduh/lihat file lampiran pada baris tertentu di Laporan Thickness Harian FES-PQA-1-017.
+     */
+    public function downloadThicknessAttachment(string $sheetId, int $rowIndex, \App\Services\ThicknessDailySheetService $sheetService)
+    {
+        $sheet = $sheetService->find($sheetId);
+        abort_if(! $sheet, 404, 'Laporan tidak ditemukan.');
+
+        $row = $sheet['rows'][$rowIndex] ?? null;
+        $path = trim((string) ($row['attachment_path'] ?? ''));
+        abort_if($path === '' || ! \Illuminate\Support\Facades\Storage::disk('local')->exists($path), 404, 'File lampiran tidak ditemukan.');
+
+        $name = (string) ($row['attachment_name'] ?? basename($path));
+
+        return \Illuminate\Support\Facades\Storage::disk('local')->download($path, $name);
+    }
+
+    /**
+     * Halaman Thickness Test Report Request Customer (FES-PQA-0-009):
+     * Form pengisian (auto penomoran & tanggal, popup part project-epindo, upload skets drawing) + list arsip berfilter.
+     */
+    public function customerThicknessIndex(Request $request, \App\Services\CustomerThicknessReportService $reportService): View
+    {
+        $filters = [
+            'customer' => trim((string) $request->input('customer', '')),
+            'date' => trim((string) $request->input('date', '')),
+            'part_name' => trim((string) $request->input('part_name', '')),
+        ];
+
+        $reports = $reportService->listAll($filters);
+        $user = Auth::user();
+
+        $editingReport = null;
+        if ($request->filled('edit')) {
+            $candidate = $reportService->find((string) $request->input('edit'));
+            if ($candidate && (! ($candidate['is_locked'] ?? false) || $user?->isSuperAdmin())) {
+                $editingReport = $candidate;
+            }
+        }
+
+        $nextReportNo = $editingReport['report_no'] ?? $reportService->nextReportNo(now()->toDateString());
+
+        $thicknessInstruments = collect();
+        if (Schema::hasTable('measuring_instruments')) {
+            $thicknessInstruments = \App\Models\MeasuringInstrument::with('category')
+                ->where('is_active', true)
+                ->orderBy('sort_order')
+                ->get()
+                ->filter(function ($mi) {
+                    $cat = strtoupper((string) ($mi->category?->code ?? ''));
+                    $nm = strtolower((string) $mi->name);
+
+                    return $cat === 'THK' || str_contains($nm, 'thickness') || str_contains($nm, 'x ray') || str_contains($nm, 'x-ray') || str_contains($nm, 'micrometer');
+                })
+                ->values();
+        }
+
+        return view('qa-schedule.thickness-customer-report', [
+            'reports' => $reports,
+            'filters' => $filters,
+            'editingReport' => $editingReport,
+            'nextReportNo' => $nextReportNo,
+            'initialCustomers' => $this->queryCustomersForPopup('', 60),
+            'initialParts' => $this->queryPartsForThicknessPopup('', '', 40),
+            'thicknessInstruments' => $thicknessInstruments,
+            'canApproveQa' => (bool) ($user && ($user->role?->canApprove() || $user->isSuperAdmin())),
+            'isSuperAdmin' => (bool) ($user?->isSuperAdmin()),
+        ]);
+    }
+
+    /**
+     * Simpan / perbarui Thickness Test Report Request Customer (FES-PQA-0-009).
+     */
+    public function storeCustomerThickness(Request $request, \App\Services\CustomerThicknessReportService $reportService): RedirectResponse
+    {
+        $user = Auth::user();
+        abort_unless($user && $user->is_active && $user->role !== Role::Viewer, 403, 'Akses ditolak.');
+
+        $validated = $request->validate([
+            'report_id' => ['nullable', 'string', 'max:80'],
+            'customer' => ['required', 'string', 'max:180'],
+            'part_id' => ['nullable', 'string', 'max:60'],
+            'part_name' => ['required', 'string', 'max:200'],
+            'part_no' => ['nullable', 'string', 'max:100'],
+            'prod_no' => ['nullable', 'string', 'max:100'],
+            'specification' => ['nullable', 'string', 'max:200'],
+            'received_date' => ['required', 'date'],
+            'testing_date' => ['required', 'date'],
+            'std_min' => ['nullable', 'numeric'],
+            'std_max' => ['nullable', 'numeric'],
+            'std_text' => ['nullable', 'string', 'max:120'],
+            'testing_method' => ['nullable', 'string', 'max:200'],
+            'result' => ['nullable', 'in:OK,NG'],
+            'customer_comment' => ['nullable', 'string', 'max:2000'],
+            'inherited_sketch_report_id' => ['nullable', 'string', 'max:80'],
+            'sketch_image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
+            'samples' => ['nullable', 'array'],
+            'samples.*.sample_no' => ['nullable', 'string', 'max:40'],
+            'samples.*.p1' => ['nullable', 'numeric'],
+            'samples.*.p2' => ['nullable', 'numeric'],
+            'samples.*.p3' => ['nullable', 'numeric'],
+            'samples.*.p4' => ['nullable', 'numeric'],
+            'samples.*.p5' => ['nullable', 'numeric'],
+            'samples.*.comment' => ['nullable', 'string', 'max:200'],
+        ]);
+
+        $existing = null;
+        if (! empty($validated['report_id'])) {
+            $existing = $reportService->find((string) $validated['report_id']);
+            if ($existing && ! empty($existing['is_locked']) && ! $user->isSuperAdmin()) {
+                return back()->withErrors(['report_id' => 'Dokumen '.$existing['report_no'].' sudah di-approve dan terkunci.']);
+            }
+        }
+
+        $sketchPath = $existing['sketch_path'] ?? null;
+        $sketchName = $existing['sketch_name'] ?? null;
+        $sketchFile = $request->file('sketch_image');
+        if ($sketchFile && $sketchFile->isValid()) {
+            $sketchPath = $sketchFile->store('qa-thickness-sketches', 'local');
+            $sketchName = $sketchFile->getClientOriginalName();
+        } elseif (empty($sketchPath)) {
+            // Gunakan default gambar sketsa dari report sebelumnya untuk part yang sama jika belum upload gambar baru
+            $inherited = null;
+            if (! empty($validated['inherited_sketch_report_id'])) {
+                $src = $reportService->find((string) $validated['inherited_sketch_report_id']);
+                if ($src && ! empty($src['sketch_path']) && \Illuminate\Support\Facades\Storage::disk('local')->exists((string) $src['sketch_path'])) {
+                    $inherited = [
+                        'sketch_path' => (string) $src['sketch_path'],
+                        'sketch_name' => (string) ($src['sketch_name'] ?? basename((string) $src['sketch_path'])),
+                    ];
+                }
+            }
+            if (! $inherited) {
+                $inherited = $reportService->findLatestSketchForPart(
+                    $validated['part_id'] ?? null,
+                    $validated['part_no'] ?? null,
+                    $validated['part_name'] ?? null
+                );
+            }
+            if ($inherited) {
+                $sketchPath = $inherited['sketch_path'];
+                $sketchName = $inherited['sketch_name'];
+            }
+        }
+
+        $stdMin = isset($validated['std_min']) && $validated['std_min'] !== '' ? (float) $validated['std_min'] : null;
+        $stdMax = isset($validated['std_max']) && $validated['std_max'] !== '' ? (float) $validated['std_max'] : null;
+
+        $normalizedSamples = [];
+        $anyNg = false;
+        $hasAnyMeasurement = false;
+        foreach ((array) ($validated['samples'] ?? []) as $sIdx => $sRow) {
+            $pts = [];
+            $filled = [];
+            for ($k = 1; $k <= 5; $k++) {
+                $raw = $sRow['p'.$k] ?? null;
+                $v = ($raw !== null && $raw !== '') ? round((float) $raw, 2) : null;
+                $pts['p'.$k] = $v;
+                if ($v !== null) {
+                    $filled[] = $v;
+                    $hasAnyMeasurement = true;
+                    if ($stdMin !== null && $v < $stdMin) {
+                        $anyNg = true;
+                    }
+                    if ($stdMax !== null && $v > $stdMax) {
+                        $anyNg = true;
+                    }
+                }
+            }
+            $avg = $filled !== [] ? round(array_sum($filled) / count($filled), 2) : null;
+            $normalizedSamples[] = array_merge([
+                'sample_no' => trim((string) ($sRow['sample_no'] ?? (string) ($sIdx + 1))),
+                'avg' => $avg,
+                'comment' => trim((string) ($sRow['comment'] ?? '')),
+            ], $pts);
+        }
+
+        $resultVerdict = ! empty($validated['result'])
+            ? strtoupper((string) $validated['result'])
+            : ($hasAnyMeasurement ? ($anyNg ? 'NG' : 'OK') : 'OK');
+
+        $stdText = trim((string) ($validated['std_text'] ?? ''));
+        if ($stdText === '' && ($stdMin !== null || $stdMax !== null)) {
+            $stdText = $stdMax !== null ? ($stdMin.' - '.$stdMax.' µm') : ('Min '.$stdMin.' µm');
+        }
+
+        $reportNo = $existing['report_no'] ?? $reportService->nextReportNo((string) $validated['testing_date']);
+
+        $payload = [
+            'id' => $existing['id'] ?? null,
+            'created_at' => $existing['created_at'] ?? null,
+            'report_no' => $reportNo,
+            'customer' => trim((string) $validated['customer']),
+            'part_id' => trim((string) ($validated['part_id'] ?? '')),
+            'part_name' => trim((string) $validated['part_name']),
+            'part_no' => trim((string) ($validated['part_no'] ?? '')),
+            'prod_no' => trim((string) ($validated['prod_no'] ?? '')),
+            'specification' => trim((string) ($validated['specification'] ?? '')),
+            'received_date' => Carbon::parse((string) $validated['received_date'])->toDateString(),
+            'testing_date' => Carbon::parse((string) $validated['testing_date'])->toDateString(),
+            'std_min' => $stdMin,
+            'std_max' => $stdMax,
+            'std_text' => $stdText,
+            'testing_method' => trim((string) ($validated['testing_method'] ?? '')),
+            'samples' => $normalizedSamples,
+            'result' => $resultVerdict,
+            'customer_comment' => trim((string) ($validated['customer_comment'] ?? '')),
+            'sketch_path' => $sketchPath,
+            'sketch_name' => $sketchName,
+            'tested_by' => $existing['tested_by'] ?? $user->name,
+            'tested_at' => $existing['tested_at'] ?? now()->format('d/m/Y H:i'),
+            'approved_by' => $existing['approved_by'] ?? null,
+            'approved_at' => $existing['approved_at'] ?? null,
+            'is_locked' => false,
+        ];
+        if ($payload['id'] === null) {
+            unset($payload['id']);
+        }
+        if ($payload['created_at'] === null) {
+            unset($payload['created_at']);
+        }
+
+        $saved = $reportService->save($payload);
+
+        AuditLogger::log($existing ? 'update' : 'create', $user, "Simpan Thickness Test Report Customer (FES-PQA-0-009) {$saved['report_no']} ({$saved['customer']} · {$saved['part_name']})");
+
+        return redirect()
+            ->route('qa-schedule.thickness-customer.index')
+            ->with('success', "Thickness Test Report {$saved['report_no']} ({$saved['part_name']}) tersimpan. Silakan klik Approve untuk mengunci dokumen.")
+            ->with('customer_thickness_id', $saved['id']);
+    }
+
+    /**
+     * Cetak / preview Thickness Test Report Request Customer (FES-PQA-0-009) — A4 Portrait.
+     */
+    public function printCustomerThickness(string $reportId, \App\Services\CustomerThicknessReportService $reportService): View
+    {
+        $report = $reportService->find($reportId);
+        abort_if(! $report, 404, 'Thickness Test Report tidak ditemukan.');
+
+        $user = Auth::user();
+
+        return view('qa-schedule.print-thickness-customer', [
+            'report' => $report,
+            'canApproveQa' => (bool) ($user && ($user->role?->canApprove() || $user->isSuperAdmin())),
+        ]);
+    }
+
+    /**
+     * Approve & kunci Thickness Test Report Request Customer (FES-PQA-0-009).
+     */
+    public function approveCustomerThickness(string $reportId, \App\Services\CustomerThicknessReportService $reportService): RedirectResponse
+    {
+        $user = Auth::user();
+        abort_unless($user && ($user->role?->canApprove() || $user->isSuperAdmin()), 403, 'Hanya Supervisor/Kepala Divisi QA yang dapat mengesahkan.');
+
+        $report = $reportService->find($reportId);
+        abort_if(! $report, 404, 'Thickness Test Report tidak ditemukan.');
+
+        $report['approved_by'] = $user->name;
+        $report['approved_at'] = now()->format('d/m/Y H:i');
+        $report['is_locked'] = true;
+        $reportService->save($report);
+
+        AuditLogger::log('approve', $user, "Approve & kunci Thickness Test Report Customer {$report['report_no']}");
+
+        return back()->with('success', "Thickness Test Report {$report['report_no']} telah di-approve oleh {$user->name} dan sekarang TERKUNCI (🔒).");
+    }
+
+    /**
+     * Buka kunci Thickness Test Report Request Customer (khusus Super Admin).
+     */
+    public function unlockCustomerThickness(string $reportId, \App\Services\CustomerThicknessReportService $reportService): RedirectResponse
+    {
+        $user = Auth::user();
+        abort_unless($user && $user->isSuperAdmin(), 403, 'Hanya Super Admin yang dapat membuka kunci dokumen.');
+
+        $report = $reportService->find($reportId);
+        abort_if(! $report, 404, 'Thickness Test Report tidak ditemukan.');
+
+        $report['approved_by'] = null;
+        $report['approved_at'] = null;
+        $report['is_locked'] = false;
+        $reportService->save($report);
+
+        return back()->with('success', "Kunci Thickness Test Report {$report['report_no']} dibuka oleh Super Admin untuk revisi.");
+    }
+
+    /**
+     * API: ambil gambar sketsa drawing default dari report sebelumnya untuk part yang sama.
+     */
+    public function latestCustomerThicknessSketch(Request $request, \App\Services\CustomerThicknessReportService $reportService): \Illuminate\Http\JsonResponse
+    {
+        $found = $reportService->findLatestSketchForPart(
+            $request->input('part_id'),
+            $request->input('part_no'),
+            $request->input('part_name')
+        );
+
+        if (! $found) {
+            return response()->json(['found' => false]);
+        }
+
+        return response()->json([
+            'found' => true,
+            'report_id' => $found['report_id'],
+            'report_no' => $found['report_no'],
+            'sketch_name' => $found['sketch_name'],
+            'sketch_url' => route('qa-schedule.thickness-customer.sketch', $found['report_id']),
+        ]);
+    }
+
+    /**
+     * Tampilkan gambar sketsa drawing (FES-PQA-0-009) secara aman.
+     */
+    public function showCustomerThicknessSketch(string $reportId, \App\Services\CustomerThicknessReportService $reportService)
+    {
+        $report = $reportService->find($reportId);
+        $path = trim((string) ($report['sketch_path'] ?? ''));
+        abort_if($path === '' || ! \Illuminate\Support\Facades\Storage::disk('local')->exists($path), 404, 'Gambar sketsa tidak ditemukan.');
+
+        return \Illuminate\Support\Facades\Storage::disk('local')->response($path);
     }
 }

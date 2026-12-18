@@ -643,11 +643,13 @@ class InstrumentCalibrationService
     public function activeEmployees(bool $fresh = false): \Illuminate\Support\Collection
     {
         if (! $fresh && ! app()->runningUnitTests()) {
-            return \Illuminate\Support\Facades\Cache::remember(
-                'qa_calibration_active_employees',
+            $cached = \Illuminate\Support\Facades\Cache::remember(
+                'qa_calibration_active_qa_staff_v5',
                 now()->addMinutes(10),
-                fn () => $this->fetchActiveEmployeesFresh()
+                fn (): array => $this->fetchActiveEmployeesFresh()->all()
             );
+
+            return collect(is_array($cached) ? $cached : $this->fetchActiveEmployeesFresh()->all());
         }
 
         return $this->fetchActiveEmployeesFresh();
@@ -670,8 +672,21 @@ class InstrumentCalibrationService
 
             $active = $rows->filter(function ($r) use ($inactiveStatuses) {
                 $st = strtoupper(trim((string) ($r->status ?? '')));
+                if (in_array($st, $inactiveStatuses, true)) {
+                    return false;
+                }
 
-                return ! in_array($st, $inactiveStatuses, true);
+                // Khusus karyawan QA aktif & sub_departemen QC TEST (PIC Kalibrasi/Verifikasi: ADE SAEPUL ROHMAN, NIK 1070)
+                $lane = strtoupper(trim((string) ($r->lane ?? '')));
+                $sub = strtoupper(trim((string) ($r->sub_departemen ?? '')));
+                $jab = strtoupper(trim((string) ($r->jabatan ?? '')));
+                $nik = trim((string) ($r->nik ?? ''));
+
+                return $nik === '1070'
+                    || str_contains($sub, 'QC TEST')
+                    || in_array($lane, ['QA', 'PQA'], true)
+                    || str_contains($sub, 'QA')
+                    || str_contains($jab, 'QA');
             })->map(fn ($r) => [
                 'id' => (int) $r->id,
                 'nik' => trim((string) ($r->nik ?? '')),
@@ -680,7 +695,15 @@ class InstrumentCalibrationService
                 'sub_departemen' => strtoupper(trim((string) ($r->sub_departemen ?? ''))),
                 'jabatan' => strtoupper(trim((string) ($r->jabatan ?? ''))),
                 'status' => strtoupper(trim((string) ($r->status ?? 'AKTIF'))),
-            ])->values();
+            ])->sortBy(function (array $e): string {
+                if ($e['nik'] === '1070' || str_contains($e['sub_departemen'], 'QC TEST')) {
+                    return '0|'.$e['nama'];
+                }
+                $j = $e['jabatan'];
+                $rank = str_contains($j, 'STAFF') ? 1 : (str_contains($j, 'SUPERVISOR') || str_contains($j, 'SPV') ? 2 : (str_contains($j, 'LEADER') ? 3 : 4));
+
+                return sprintf('%d|%s', $rank, $e['nama']);
+            })->values();
 
             if ($active->isNotEmpty()) {
                 return $active;
@@ -798,56 +821,36 @@ class InstrumentCalibrationService
     }
 
     /**
-     * Pilih karyawan aktif terbaik untuk lokasi/line alat ukur.
+     * Pilih QA Staff aktif terbaik sebagai PIC alat ukur kalibrasi / verifikasi.
      *
      * @param  \Illuminate\Support\Collection<int, array{id:int, nik:string, nama:string, lane:string, sub_departemen:string, jabatan:string, status:string}>  $employees
      * @return array{id:int, nik:string, nama:string, lane:string, sub_departemen:string, jabatan:string, status:string}|null
      */
     private function pickActiveEmployeeForLocation(\Illuminate\Support\Collection $employees, string $location): ?array
     {
-        $loc = strtoupper(trim($location));
-
-        $candidates = match ($loc) {
-            'PLB', 'LAB' => $employees->filter(fn ($e) => $e['lane'] === 'QA' && str_contains($e['sub_departemen'], 'LAB'))
-                ->whenEmpty(fn () => $employees->filter(fn ($e) => in_array($e['lane'], ['QA', 'QC'], true))),
-            'PQA', 'QA', 'QC' => $employees->filter(fn ($e) => in_array($e['lane'], ['QA', 'QC'], true)),
-            'PWH', 'WH', 'WAREHOUSE' => $employees->filter(fn ($e) => str_contains($e['lane'], 'WAREHOUSE')),
-            'APC' => $employees->filter(fn ($e) => in_array($e['lane'], ['PURCHASING', 'CSO', 'ACCOUNTING'], true)),
-            'MTC' => $employees->filter(fn ($e) => str_contains($e['lane'], 'MTC') || str_contains($e['sub_departemen'], 'MTC')),
-            'PHC', 'PHC1' => $employees->filter(fn ($e) => in_array($e['lane'], ['PHC1', 'PHC'], true)),
-            'PZI', 'PZIR' => $employees->filter(fn ($e) => in_array($e['lane'], ['PZIR', 'PZI'], true)),
-            'PZ6' => $employees->filter(fn ($e) => $e['lane'] === 'PZ6'),
-            'PN1' => $employees->filter(fn ($e) => $e['lane'] === 'PN1'),
-            'PBR' => $employees->filter(fn ($e) => $e['lane'] === 'PBR'),
-            'PEN' => $employees->filter(fn ($e) => $e['lane'] === 'PEN'),
-            default => $employees->filter(fn ($e) => $e['lane'] === $loc || str_contains($e['sub_departemen'], $loc)),
-        };
-
-        if ($candidates->isEmpty()) {
-            $candidates = $employees->filter(fn ($e) => in_array($e['lane'], ['QA', 'QC'], true));
+        // Prioritas utama PIC Kalibrasi & Verifikasi: QC TEST (NIK 1070 — ADE SAEPUL ROHMAN)
+        $qcTest = $employees->first(fn ($e) => $e['nik'] === '1070' || str_contains($e['sub_departemen'], 'QC TEST'));
+        if ($qcTest) {
+            return $qcTest;
         }
+
+        $candidates = $employees->filter(fn ($e) => str_contains($e['jabatan'], 'STAFF'));
         if ($candidates->isEmpty()) {
             $candidates = $employees;
         }
 
         $rankJabatan = function (string $jabatan): int {
-            if (str_contains($jabatan, 'SUPERVISOR') || str_contains($jabatan, 'SPV')) {
+            if (str_contains($jabatan, 'STAFF') || str_contains($jabatan, 'ADMIN')) {
                 return 1;
             }
-            if (str_contains($jabatan, 'SENIOR LEADER')) {
+            if (str_contains($jabatan, 'SUPERVISOR') || str_contains($jabatan, 'SPV')) {
                 return 2;
             }
             if (str_contains($jabatan, 'LEADER')) {
                 return 3;
             }
-            if (str_contains($jabatan, 'STAFF') || str_contains($jabatan, 'ADMIN')) {
-                return 4;
-            }
-            if (str_contains($jabatan, 'MANAGER')) {
-                return 5;
-            }
 
-            return 6;
+            return 4;
         };
 
         return $candidates

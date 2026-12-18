@@ -64,8 +64,9 @@
             @if(!empty($canManageQaSchedule))
                 <form method="POST" action="{{ route('qa-calibration.sync-pics') }}" class="inline">
                     @csrf
+                    <input type="hidden" name="overwrite" value="1">
                     <button type="submit" class="px-2.5 py-1 rounded bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-bold">
-                        Sinkron PIC Karyawan Aktif
+                        Sinkron PIC (QC Test / QA Aktif)
                     </button>
                 </form>
                 <form method="POST" action="{{ route('qa-calibration.schedules.generate-year') }}" class="inline">
@@ -110,7 +111,7 @@
                             <th class="py-1.5 px-2 border-r border-slate-300">Merek</th>
                             <th class="py-1.5 px-2 border-r border-slate-300">No Seri / Range</th>
                             <th class="py-1.5 px-2 border-r border-slate-300 text-center">Tempat</th>
-                            <th class="py-1.5 px-2 border-r border-slate-300">PIC (Karyawan Aktif)</th>
+                            <th class="py-1.5 px-2 border-r border-slate-300">PIC (QA Staff Aktif)</th>
                             <th class="py-1.5 px-2 border-r border-slate-300 text-center whitespace-nowrap">Periode Kalibrasi</th>
                             <th class="py-1.5 px-2 border-r border-slate-300 text-center whitespace-nowrap">Aktual Kalibrasi</th>
                             <th class="py-1.5 px-2 border-r border-slate-300 text-center whitespace-nowrap">Next Kalibrasi</th>
@@ -409,87 +410,190 @@
             </div>
         </div>
 
-        <div class="bg-white border border-slate-300 rounded-lg p-4 space-y-3">
-            <div>
-                <h3 class="text-xs font-extrabold uppercase text-slate-800">Input Verifikasi Internal Alat Ukur</h3>
-                <p class="text-[11px] text-slate-500">Wajib memilih <strong>Alat Acuan (Master Standard)</strong> yang sudah dikalibrasi eksternal (KAN) dengan status PASS dan belum kedaluwarsa.</p>
+        @if(session('thermo_sheet_id'))
+            <div class="px-4 py-2.5 rounded-lg border-2 border-indigo-600 bg-indigo-50 text-indigo-950 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+                <span>Check Sheet Verifikasi Internal Thermocontroler (<strong>FES-PQA-0-043</strong>) siap dicetak dalam format A4 Landscape.</span>
+                <a href="{{ route('qa-calibration.thermo-sheets.print', session('thermo_sheet_id')) }}" target="_blank"
+                   class="px-3 py-1 rounded bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-extrabold">
+                    🖨️ Cetak Check Sheet FES-PQA-0-043
+                </a>
             </div>
-            <form method="POST" action="{{ route('qa-calibration.records.verification.store') }}" class="space-y-3 text-xs">
-                @csrf
-                <div class="grid grid-cols-1 md:grid-cols-6 gap-2.5">
-                    <div class="md:col-span-2">
-                        <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Alat yang Diverifikasi *</label>
-                        <select name="measuring_instrument_id" required class="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
-                            <option value="">-- Pilih Alat Internal --</option>
-                            @foreach($instruments->where('is_active', true) as $mi)
-                                <option value="{{ $mi->id }}">{{ $mi->code }} · {{ $mi->name }} ({{ $mi->location ?: $mi->line_code }})</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div class="md:col-span-2">
-                        <label class="block text-[10px] font-bold text-indigo-700 mb-0.5">Alat Acuan Terkalibrasi Eksternal *</label>
-                        <select name="reference_instrument_id" required class="w-full px-2 py-1.5 border border-indigo-300 rounded bg-indigo-50/40 font-semibold">
-                            <option value="">-- Pilih Alat Acuan (KAN Valid) --</option>
-                            @foreach($referenceInstruments as $ref)
-                                <option value="{{ $ref->id }}">{{ $ref->code }} · {{ $ref->name }} (Exp: {{ $ref->next_calibration_due?->format('d/m/Y') ?? '-' }})</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Tgl Verifikasi *</label>
-                        <input type="date" name="verification_date" value="{{ now()->format('Y-m-d') }}" required class="w-full px-2 py-1.5 border border-slate-300 rounded font-mono">
-                    </div>
-                    <div>
-                        <label class="block text-[10px] font-bold text-slate-600 mb-0.5">No. IK / Metode</label>
-                        <input type="text" name="method_ref" value="IK-QA-VER-01" class="w-full px-2 py-1.5 border border-slate-300 rounded font-mono">
-                    </div>
-                    <div>
-                        <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Suhu Ruang (°C)</label>
-                        <input type="number" step="0.1" name="ambient_temperature" value="25.0" class="w-full px-2 py-1.5 border border-slate-300 rounded font-mono">
-                    </div>
-                    <div>
-                        <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Kelembaban (%RH)</label>
-                        <input type="number" step="0.1" name="ambient_humidity" value="55.0" class="w-full px-2 py-1.5 border border-slate-300 rounded font-mono">
-                    </div>
-                    <div class="md:col-span-4">
-                        <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Catatan</label>
-                        <input type="text" name="notes" placeholder="Catatan verifikasi internal..." class="w-full px-2 py-1.5 border border-slate-300 rounded">
-                    </div>
-                </div>
+        @endif
 
-                <div class="border border-slate-200 rounded overflow-hidden">
-                    <div class="bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-700">Titik Ukur Verifikasi (3x Pembacaan — Deviasi &amp; Verdict Otomatis)</div>
+        <div class="bg-white border border-slate-300 rounded-lg p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+                <div>
+                    <h3 class="text-xs font-extrabold uppercase text-slate-800">Input Verifikasi Internal Alat Ukur</h3>
+                    <p class="text-[11px] text-slate-500">Wajib memilih <strong>Alat Acuan (Master Standard)</strong> yang sudah dikalibrasi eksternal (KAN) dengan status PASS dan belum kedaluwarsa. Memilih <strong>Thermo Controller</strong> otomatis membuka form <strong>FES-PQA-0-043</strong>.</p>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <button type="button" id="btn-verif-mode-general" onclick="setVerificationMode('general')"
+                            class="px-2.5 py-1 rounded text-[11px] font-extrabold border bg-slate-900 text-white border-slate-900 shadow-xs">
+                        Form Umum
+                    </button>
+                    <button type="button" id="btn-verif-mode-thermo" onclick="setVerificationMode('thermo')"
+                            class="px-2.5 py-1 rounded text-[11px] font-bold border bg-indigo-50 text-indigo-800 border-indigo-300 hover:bg-indigo-100">
+                        🌡️ Form Thermocontroler (FES-PQA-0-043)
+                    </button>
+                </div>
+            </div>
+
+            <div id="verif-mode-general">
+                <form method="POST" action="{{ route('qa-calibration.records.verification.store') }}" class="space-y-3 text-xs">
+                    @csrf
+                    <div class="grid grid-cols-1 md:grid-cols-6 gap-2.5">
+                        <div class="md:col-span-2">
+                            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Alat yang Diverifikasi *</label>
+                            <select name="measuring_instrument_id" onchange="onGeneralInstrumentChange(this)" required class="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
+                                <option value="">-- Pilih Alat Internal --</option>
+                                @foreach($instruments->where('is_active', true) as $mi)
+                                    <option value="{{ $mi->id }}">{{ $mi->code }} · {{ $mi->name }} ({{ $mi->location ?: $mi->line_code }})</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div class="md:col-span-2">
+                            <label class="block text-[10px] font-bold text-indigo-700 mb-0.5">Alat Acuan Terkalibrasi Eksternal *</label>
+                            <select name="reference_instrument_id" required class="w-full px-2 py-1.5 border border-indigo-300 rounded bg-indigo-50/40 font-semibold">
+                                <option value="">-- Pilih Alat Acuan (KAN Valid) --</option>
+                                @foreach($referenceInstruments as $ref)
+                                    <option value="{{ $ref->id }}">{{ $ref->code }} · {{ $ref->name }} (Exp: {{ $ref->next_calibration_due?->format('d/m/Y') ?? '-' }})</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Tgl Verifikasi *</label>
+                            <input type="date" name="verification_date" value="{{ now()->format('Y-m-d') }}" required class="w-full px-2 py-1.5 border border-slate-300 rounded font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">No. IK / Metode</label>
+                            <input type="text" name="method_ref" value="IK-QA-VER-01" class="w-full px-2 py-1.5 border border-slate-300 rounded font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Suhu Ruang (°C)</label>
+                            <input type="number" step="0.1" name="ambient_temperature" value="25.0" class="w-full px-2 py-1.5 border border-slate-300 rounded font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Kelembaban (%RH)</label>
+                            <input type="number" step="0.1" name="ambient_humidity" value="55.0" class="w-full px-2 py-1.5 border border-slate-300 rounded font-mono">
+                        </div>
+                        <div class="md:col-span-4">
+                            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Catatan</label>
+                            <input type="text" name="notes" placeholder="Catatan verifikasi internal..." class="w-full px-2 py-1.5 border border-slate-300 rounded">
+                        </div>
+                    </div>
+
+                    <div class="border border-slate-200 rounded overflow-hidden">
+                        <div class="bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-700">Titik Ukur Verifikasi (3x Pembacaan — Deviasi &amp; Verdict Otomatis)</div>
+                        <table class="w-full text-left border-collapse text-[11px]">
+                            <thead>
+                                <tr class="bg-slate-50 border-b border-slate-200 text-slate-600">
+                                    <th class="py-1 px-2">Nilai Standar (Acuan)</th>
+                                    <th class="py-1 px-2">Baca 1</th>
+                                    <th class="py-1 px-2">Baca 2</th>
+                                    <th class="py-1 px-2">Baca 3</th>
+                                    <th class="py-1 px-2">Toleransi (±)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @for($p = 0; $p < 3; $p++)
+                                    <tr class="border-b border-slate-100">
+                                        <td class="p-1"><input type="number" step="any" name="points[{{ $p }}][standard_value]" placeholder="mis. 10.00" class="w-full px-2 py-1 border border-slate-300 rounded font-mono"></td>
+                                        <td class="p-1"><input type="number" step="any" name="points[{{ $p }}][reading_1]" class="w-full px-2 py-1 border border-slate-300 rounded font-mono"></td>
+                                        <td class="p-1"><input type="number" step="any" name="points[{{ $p }}][reading_2]" class="w-full px-2 py-1 border border-slate-300 rounded font-mono"></td>
+                                        <td class="p-1"><input type="number" step="any" name="points[{{ $p }}][reading_3]" class="w-full px-2 py-1 border border-slate-300 rounded font-mono"></td>
+                                        <td class="p-1"><input type="number" step="any" name="points[{{ $p }}][tolerance]" placeholder="mis. 0.05" class="w-full px-2 py-1 border border-slate-300 rounded font-mono"></td>
+                                    </tr>
+                                @endfor
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="flex justify-end">
+                        <button type="submit" class="px-4 py-1.5 bg-indigo-700 hover:bg-indigo-800 text-white rounded font-bold">
+                            Simpan Hasil Verifikasi Internal
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            {{-- FORM KHUSUS THERMOCONTROLER (FES-PQA-0-043) --}}
+            @include('qa-schedule.partials.thermo-verification-form')
+        </div>
+
+        {{-- ARSIP CHECK SHEET VERIFIKASI INTERNAL THERMOCONTROLER (FES-PQA-0-043) --}}
+        @if(!empty($thermoVerificationSheets))
+            <div class="bg-white border border-indigo-300 rounded-lg overflow-hidden">
+                <div class="px-3.5 py-2 bg-indigo-950 text-white text-xs font-extrabold flex items-center justify-between">
+                    <span>Arsip Check Sheet Verifikasi Internal Thermocontroler (FES-PQA-0-043) — Tahun {{ $year }} ({{ count($thermoVerificationSheets) }} dokumen)</span>
+                    <span class="text-[10px] font-mono text-indigo-200">ISO 9001 · A4 Landscape</span>
+                </div>
+                <div class="overflow-x-auto">
                     <table class="w-full text-left border-collapse text-[11px]">
                         <thead>
-                            <tr class="bg-slate-50 border-b border-slate-200 text-slate-600">
-                                <th class="py-1 px-2">Nilai Standar (Acuan)</th>
-                                <th class="py-1 px-2">Baca 1</th>
-                                <th class="py-1 px-2">Baca 2</th>
-                                <th class="py-1 px-2">Baca 3</th>
-                                <th class="py-1 px-2">Toleransi (±)</th>
+                            <tr class="bg-indigo-50 border-b border-indigo-200 text-indigo-950">
+                                <th class="py-1.5 px-2.5">No. Dokumen</th>
+                                <th class="py-1.5 px-2.5">Periode &amp; Tgl</th>
+                                <th class="py-1.5 px-2.5">Lokasi</th>
+                                <th class="py-1.5 px-2.5">Alat Acuan</th>
+                                <th class="py-1.5 px-2.5 text-center">Ringkasan (OK / NG)</th>
+                                <th class="py-1.5 px-2.5 text-center">Pengesahan</th>
+                                <th class="py-1.5 px-2.5 text-right">Aksi</th>
                             </tr>
                         </thead>
-                        <tbody>
-                            @for($p = 0; $p < 3; $p++)
-                                <tr class="border-b border-slate-100">
-                                    <td class="p-1"><input type="number" step="any" name="points[{{ $p }}][standard_value]" placeholder="mis. 10.00" class="w-full px-2 py-1 border border-slate-300 rounded font-mono"></td>
-                                    <td class="p-1"><input type="number" step="any" name="points[{{ $p }}][reading_1]" class="w-full px-2 py-1 border border-slate-300 rounded font-mono"></td>
-                                    <td class="p-1"><input type="number" step="any" name="points[{{ $p }}][reading_2]" class="w-full px-2 py-1 border border-slate-300 rounded font-mono"></td>
-                                    <td class="p-1"><input type="number" step="any" name="points[{{ $p }}][reading_3]" class="w-full px-2 py-1 border border-slate-300 rounded font-mono"></td>
-                                    <td class="p-1"><input type="number" step="any" name="points[{{ $p }}][tolerance]" placeholder="mis. 0.05" class="w-full px-2 py-1 border border-slate-300 rounded font-mono"></td>
+                        <tbody class="divide-y divide-slate-200">
+                            @foreach($thermoVerificationSheets as $ts)
+                                <tr>
+                                    <td class="py-1.5 px-2.5 font-mono font-bold text-slate-900">{{ $ts['document_no'] ?? $ts['id'] }}</td>
+                                    <td class="py-1.5 px-2.5">
+                                        <strong>{{ $ts['periode'] ?? '-' }}</strong>
+                                        <span class="block text-[9px] font-mono text-slate-500">{{ $ts['verification_date'] ?? '-' }}</span>
+                                    </td>
+                                    <td class="py-1.5 px-2.5 font-mono font-bold">{{ $ts['lokasi'] ?? '-' }}</td>
+                                    <td class="py-1.5 px-2.5 text-[10px]">
+                                        <strong>{{ $ts['reference_instrument_code'] ?? '-' }}</strong> · {{ $ts['reference_instrument_name'] ?? '-' }}
+                                    </td>
+                                    <td class="py-1.5 px-2.5 text-center font-mono">
+                                        <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">OK: {{ $ts['summary']['ok'] ?? 0 }}</span>
+                                        @if(($ts['summary']['ng'] ?? 0) > 0)
+                                            <span class="ml-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">NG: {{ $ts['summary']['ng'] }}</span>
+                                        @endif
+                                    </td>
+                                    <td class="py-1.5 px-2.5 text-center text-[10px]">
+                                        @if(!empty($ts['disetujui_by']))
+                                            <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white font-bold">APPROVED · {{ $ts['disetujui_by'] }}</span>
+                                        @elseif(!empty($ts['diperiksa_by']))
+                                            <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold">DIPERIKSA · {{ $ts['diperiksa_by'] }}</span>
+                                        @else
+                                            <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">DILAPORKAN · {{ $ts['dilaporkan_by'] ?? 'Staff QA' }}</span>
+                                        @endif
+                                    </td>
+                                    <td class="py-1.5 px-2.5 text-right whitespace-nowrap">
+                                        <a href="{{ route('qa-calibration.thermo-sheets.print', $ts['id']) }}" target="_blank"
+                                           class="px-2 py-0.5 rounded bg-indigo-700 hover:bg-indigo-800 text-white text-[10px] font-bold">
+                                            🖨️ Cetak FES-PQA-0-043
+                                        </a>
+                                        @if(!empty($canApproveQa) && empty($ts['diperiksa_by']))
+                                            <form method="POST" action="{{ route('qa-calibration.thermo-sheets.approve', $ts['id']) }}" class="inline ml-1">
+                                                @csrf
+                                                <input type="hidden" name="stage" value="diperiksa">
+                                                <button type="submit" class="px-2 py-0.5 rounded bg-blue-700 hover:bg-blue-800 text-white text-[10px] font-bold">Diperiksa</button>
+                                            </form>
+                                        @endif
+                                        @if(!empty($canApproveQa) && empty($ts['disetujui_by']))
+                                            <form method="POST" action="{{ route('qa-calibration.thermo-sheets.approve', $ts['id']) }}" class="inline ml-1">
+                                                @csrf
+                                                <input type="hidden" name="stage" value="disetujui">
+                                                <button type="submit" class="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-bold">Disetujui</button>
+                                            </form>
+                                        @endif
+                                    </td>
                                 </tr>
-                            @endfor
+                            @endforeach
                         </tbody>
                     </table>
                 </div>
-
-                <div class="flex justify-end">
-                    <button type="submit" class="px-4 py-1.5 bg-indigo-700 hover:bg-indigo-800 text-white rounded font-bold">
-                        Simpan Hasil Verifikasi Internal
-                    </button>
-                </div>
-            </form>
-        </div>
+            </div>
+        @endif
 
         <div class="bg-white border border-slate-300 rounded-lg overflow-hidden">
             <div class="px-3.5 py-2 bg-slate-100 border-b border-slate-300 text-xs font-extrabold text-slate-800">
@@ -529,6 +633,12 @@
                                     @endif
                                 </td>
                                 <td class="py-1.5 px-2.5 text-right whitespace-nowrap">
+                                    @if(!empty($thermoSheetByRecordId[$vr->id]))
+                                        <a href="{{ route('qa-calibration.thermo-sheets.print', $thermoSheetByRecordId[$vr->id]) }}" target="_blank"
+                                           class="px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-300 text-[10px] font-bold mr-1">
+                                            🖨️ FES-PQA-0-043
+                                        </a>
+                                    @endif
                                     @if($vr->impact_status === 'need_review' && !empty($canApproveQa))
                                         <form method="POST" action="{{ route('qa-calibration.records.verification.reviewed', $vr) }}" class="inline">
                                             @csrf
@@ -617,7 +727,7 @@
                             <input type="date" name="next_calibration_due" class="w-full px-2 py-1.5 border border-slate-300 rounded font-mono">
                         </div>
                         <div>
-                            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">PIC (Karyawan Aktif)</label>
+                            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">PIC (QA Staff Aktif)</label>
                             <select name="pic_employee_id" class="w-full px-2 py-1.5 border border-slate-300 rounded bg-white">
                                 <option value="">-- Otomatis / Pilih PIC --</option>
                                 @foreach($activeCalibrationEmployees ?? [] as $emp)
@@ -666,7 +776,7 @@
                             <th class="py-1.5 px-2.5">Kode &amp; Nama Alat</th>
                             <th class="py-1.5 px-2.5">Merek / No Seri</th>
                             <th class="py-1.5 px-2.5 text-center">Tempat</th>
-                            <th class="py-1.5 px-2.5">PIC (Karyawan Aktif)</th>
+                            <th class="py-1.5 px-2.5">PIC (QA Staff Aktif)</th>
                             <th class="py-1.5 px-2.5 text-center">Metode Kontrol</th>
                             <th class="py-1.5 px-2.5 text-center">Masa / Periode</th>
                             <th class="py-1.5 px-2.5 text-right">Est. Biaya</th>
@@ -685,20 +795,21 @@
                                 <td class="py-1.5 px-2.5 font-mono text-[10px]">{{ $mi->brand ?: '-' }} / {{ $mi->serial_number ?: $mi->range_text ?: '-' }}</td>
                                 <td class="py-1.5 px-2.5 text-center font-mono font-bold">{{ $mi->location ?: '-' }}</td>
                                 <td class="py-1.5 px-2.5">
-                                    @if(!empty($canManageQaSchedule) && ($activeCalibrationEmployees ?? collect())->isNotEmpty())
-                                        <form method="POST" action="{{ route('qa-calibration.instruments.update', $mi) }}" class="inline-flex items-center gap-1">
-                                            @csrf
-                                            @method('PATCH')
-                                            <select name="pic_employee_id" onchange="this.form.submit()" class="px-1.5 py-0.5 border border-slate-300 rounded bg-white text-[10px] max-w-[175px]">
-                                                <option value="">-- Belum Diatur --</option>
-                                                @foreach($activeCalibrationEmployees as $emp)
-                                                    <option value="{{ $emp['id'] }}" @selected((int) $mi->pic_employee_id === (int) $emp['id'])>{{ $emp['nama'] }} ({{ $emp['lane'] ?: $emp['jabatan'] }})</option>
-                                                @endforeach
-                                            </select>
-                                        </form>
-                                    @else
-                                        <span class="font-semibold text-slate-800">{{ $mi->pic_name ?: '-' }}</span>
-                                    @endif
+                                    <div class="flex items-center justify-between gap-1.5">
+                                        <div>
+                                            <span class="font-semibold text-slate-800">{{ $mi->pic_name ?: '— Belum Diatur —' }}</span>
+                                            @if($mi->pic_position)
+                                                <span class="block text-[9px] text-slate-400">{{ $mi->pic_position }}</span>
+                                            @endif
+                                        </div>
+                                        @if(!empty($canManageQaSchedule) && ($activeCalibrationEmployees ?? collect())->isNotEmpty())
+                                            <button type="button"
+                                                    onclick="openCalPicModal('{{ route('qa-calibration.instruments.update', $mi) }}', '{{ addslashes($mi->code.' · '.$mi->name) }}', '{{ (int) ($mi->pic_employee_id ?? 0) }}')"
+                                                    style="background:#f1f5f9; color:#1e3a8a; border:1px solid #cbd5e1; padding:2px 7px; border-radius:4px; font-size:9.5px; font-weight:700; cursor:pointer; white-space:nowrap;">
+                                                ✏️ Ubah PIC
+                                            </button>
+                                        @endif
+                                    </div>
                                 </td>
                                 <td class="py-1.5 px-2.5 text-center">
                                     <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-blue-50 text-[#4e73df] border border-blue-200">{{ $mi->control_method }}</span>
@@ -727,6 +838,90 @@
                 </table>
             </div>
         </div>
+
+        @if(!empty($canManageQaSchedule) && ($activeCalibrationEmployees ?? collect())->isNotEmpty())
+            {{-- MODAL TUNGGAL UBAH PIC ALAT UKUR (OPTIMASI DOM: 1 MODAL UNTUK 110+ ALAT) --}}
+            <div id="cal-pic-modal" class="fixed inset-0 bg-slate-900/60 z-50 hidden items-center justify-center p-4">
+                <div class="bg-white rounded-xl max-w-md w-full shadow-2xl border-2 border-slate-800 overflow-hidden">
+                    <div class="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
+                        <div>
+                            <h3 class="text-xs font-extrabold uppercase">Ubah PIC Alat Ukur</h3>
+                            <p id="cal-pic-modal-title" class="text-[11px] text-slate-300 font-mono mt-0.5">-</p>
+                        </div>
+                        <button type="button" onclick="closeCalPicModal()" class="w-7 h-7 rounded bg-slate-700 hover:bg-slate-600 text-white font-bold">×</button>
+                    </div>
+                    <form id="cal-pic-modal-form" method="POST" action="" class="p-4 space-y-3 text-xs">
+                        @csrf
+                        @method('PATCH')
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-600 mb-1">Cari Karyawan Aktif</label>
+                            <input type="text" id="cal-pic-search" oninput="filterCalPicOptions(this.value)" placeholder="Ketik nama / line / jabatan..."
+                                   class="w-full px-2.5 py-1.5 border border-slate-300 rounded bg-white">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-600 mb-1">Pilih PIC *</label>
+                            <select name="pic_employee_id" id="cal-pic-select" size="8" class="w-full px-2 py-1 border border-slate-300 rounded bg-white text-xs">
+                                <option value="">-- Belum Diatur (Kosongkan PIC) --</option>
+                                @foreach($activeCalibrationEmployees as $emp)
+                                    <option value="{{ $emp['id'] }}">{{ $emp['nama'] }} ({{ $emp['lane'] ?: $emp['jabatan'] }})</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div class="flex justify-end gap-2 pt-1">
+                            <button type="button" onclick="closeCalPicModal()" style="background:#f1f5f9; color:#0f172a; border:1px solid #cbd5e1; padding:6px 12px; border-radius:5px; font-size:11px; font-weight:700; cursor:pointer;">Batal</button>
+                            <button type="submit" style="background:#1d4ed8; color:#ffffff; border:none; padding:6px 14px; border-radius:5px; font-size:11px; font-weight:800; cursor:pointer;">💾 Simpan PIC</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+            <script>
+            (function () {
+                const allPicOpts = [];
+                const sel = document.getElementById('cal-pic-select');
+                if (sel) {
+                    Array.from(sel.options).forEach(function (o) {
+                        allPicOpts.push({ value: o.value, text: o.text });
+                    });
+                }
+                window.openCalPicModal = function (actionUrl, label, currentId) {
+                    const modal = document.getElementById('cal-pic-modal');
+                    const form = document.getElementById('cal-pic-modal-form');
+                    const title = document.getElementById('cal-pic-modal-title');
+                    const search = document.getElementById('cal-pic-search');
+                    if (!modal || !form || !sel) return;
+                    form.action = actionUrl;
+                    if (title) title.textContent = label;
+                    if (search) search.value = '';
+                    window.filterCalPicOptions('');
+                    sel.value = currentId && currentId !== '0' ? String(currentId) : '';
+                    modal.classList.remove('hidden');
+                    modal.classList.add('flex');
+                    if (search) setTimeout(function () { search.focus(); }, 60);
+                };
+                window.closeCalPicModal = function () {
+                    const modal = document.getElementById('cal-pic-modal');
+                    if (!modal) return;
+                    modal.classList.add('hidden');
+                    modal.classList.remove('flex');
+                };
+                window.filterCalPicOptions = function (q) {
+                    if (!sel) return;
+                    const term = String(q || '').toLowerCase().trim();
+                    const prevVal = sel.value;
+                    sel.innerHTML = '';
+                    allPicOpts.forEach(function (o) {
+                        if (!term || o.value === '' || o.text.toLowerCase().indexOf(term) !== -1) {
+                            const opt = document.createElement('option');
+                            opt.value = o.value;
+                            opt.textContent = o.text;
+                            sel.appendChild(opt);
+                        }
+                    });
+                    sel.value = prevVal;
+                };
+            })();
+            </script>
+        @endif
 
     {{-- ================================================================= --}}
     {{-- SUB-TAB 4: BUDGET & BIAYA KALIBRASI (INTEGRASI PROJECT-EPINDO) --}}

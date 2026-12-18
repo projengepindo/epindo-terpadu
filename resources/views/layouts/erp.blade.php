@@ -298,13 +298,15 @@
                             <i data-lucide="chevron-right" class="sidebar-chevron w-3.5 h-3.5 text-white/60 shrink-0"></i>
                         </a>
 
-                        <a href="{{ route('cbd.index') }}" class="{{ $navLink(request()->routeIs('cbd.*')) }}" title="CBD Calculator & Form Penawaran">
-                            <span class="flex items-center gap-3 min-w-0">
-                                <i data-lucide="calculator" class="w-4 h-4 shrink-0 text-white/80"></i>
-                                <span class="sidebar-label truncate">CBD Calculator</span>
-                            </span>
-                            <i data-lucide="chevron-right" class="sidebar-chevron w-3.5 h-3.5 text-white/60 shrink-0"></i>
-                        </a>
+                        @if($user->canViewCbdAndPartPrice())
+                            <a href="{{ route('cbd.index') }}" class="{{ $navLink(request()->routeIs('cbd.*')) }}" title="CBD Calculator & Form Penawaran">
+                                <span class="flex items-center gap-3 min-w-0">
+                                    <i data-lucide="calculator" class="w-4 h-4 shrink-0 text-white/80"></i>
+                                    <span class="sidebar-label truncate">CBD Calculator</span>
+                                </span>
+                                <i data-lucide="chevron-right" class="sidebar-chevron w-3.5 h-3.5 text-white/60 shrink-0"></i>
+                            </a>
+                        @endif
 
                         <a href="{{ route('marketing-cso.index') }}" class="{{ $navLink(request()->routeIs('marketing-cso.*')) }}" title="Marketing (Part Regular & New Part) dan Kontrol CSO">
                             <span class="flex items-center gap-3 min-w-0">
@@ -420,7 +422,12 @@
                             } catch (\Throwable) {
                                 $calibAlerts = ['overdue_count' => 0, 'due_7d_count' => 0, 'due_30d_count' => 0, 'total_urgent' => 0, 'top_items' => []];
                             }
-                            $totalBell = $alerts['total_count'] + $meetingNotifs->count() + ($calibAlerts['total_urgent'] > 0 ? 1 : 0);
+                            try {
+                                $newPartAlerts = app(\App\Services\NewPartWorkflowService::class)->pendingActionAlerts($user);
+                            } catch (\Throwable) {
+                                $newPartAlerts = [];
+                            }
+                            $totalBell = $alerts['total_count'] + $meetingNotifs->count() + ($calibAlerts['total_urgent'] > 0 ? 1 : 0) + count($newPartAlerts);
                         @endphp
                         <div class="relative" id="notif-wrapper">
                             <button type="button" onclick="toggleNotifDropdown()" class="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[#4e73df] hover:bg-blue-50 font-bold text-xs transition" title="Notifikasi SLA, Meeting/Audit & Due Date">
@@ -484,6 +491,31 @@
                                                     @endforeach
                                                 </div>
                                             @endif
+                                        </div>
+                                    @endif
+                                    @if(!empty($newPartAlerts))
+                                        <div class="p-3 bg-emerald-50/70">
+                                            <div class="flex items-center justify-between gap-2 mb-1.5">
+                                                <span class="text-[10px] font-extrabold uppercase text-emerald-900">
+                                                    Handoff New Part ({{ count($newPartAlerts) }})
+                                                </span>
+                                                <a href="{{ route('marketing-cso.new-parts.pipeline') }}" class="text-[10px] font-bold text-[#4e73df] hover:underline">
+                                                    Pipeline →
+                                                </a>
+                                            </div>
+                                            <div class="space-y-1.5">
+                                                @foreach($newPartAlerts as $npa)
+                                                    <div class="p-2 bg-white rounded border {{ $npa['severity'] === 'rose' ? 'border-rose-200' : 'border-emerald-200' }} flex items-center justify-between gap-2">
+                                                        <div class="min-w-0">
+                                                            <div class="font-bold text-[11px] {{ $npa['severity'] === 'rose' ? 'text-rose-700' : 'text-slate-800' }} truncate">
+                                                                [{{ $npa['code'] }}] {{ $npa['title'] }}
+                                                            </div>
+                                                            <div class="text-[10px] text-slate-500 truncate">{{ $npa['message'] }}</div>
+                                                        </div>
+                                                        <a href="{{ $npa['url'] }}" class="px-2 py-1 bg-emerald-700 text-white rounded text-[10px] font-bold shrink-0">Buka</a>
+                                                    </div>
+                                                @endforeach
+                                            </div>
                                         </div>
                                     @endif
                                     @if($meetingNotifs->isNotEmpty())

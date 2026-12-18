@@ -11,6 +11,12 @@
   <script src="{{ asset('vendor/chartjs/chart-4.4.1.umd.min.js') }}"></script>
   <script src="{{ asset('vendor/xlsx/xlsx-0.18.5.full.min.js') }}"></script>
   <script src="{{ asset('vendor/pdfjs/pdf-3.11.174.min.js') }}"></script>
+  <script>
+    window.__PDFJS_WORKER_SRC = @json(asset('vendor/pdfjs/pdf.worker-3.11.174.min.js'));
+    window.__CBD_NEW_PARTS = @json($cbdNewParts ?? []);
+    window.__CBD_SELECTED_NEW_PART_ID = @json($selectedNewPartId ?? 0);
+    window.__CSRF_TOKEN = @json(csrf_token());
+  </script>
   @verbatim
   <style>
     body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
@@ -59,7 +65,7 @@
 
       <!-- User Role / Login Session (4 Levels) + Notification Bell -->
       <div class="flex items-center gap-2">
-        <a href="/dashboard" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/20 border border-white/20 text-white transition" title="Kembali ke aplikasi ERP/KPI">&larr; Aplikasi</a>
+        <a href="/marketing-cso/new-parts/pipeline" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/20 border border-white/20 text-white transition" title="Kembali ke Dashboard Pipeline New Part">&larr; Dashboard Pipeline</a>
         <button type="button" id="btnNotifBell" class="relative px-2.5 py-1.5 rounded-lg text-xs font-bold bg-red-600/90 hover:bg-red-700 text-white border border-red-400/50 transition flex items-center gap-1" title="Lihat dokumen menunggu tanda tangan">
           <span>🔔</span>
           <span id="notifBellCount" class="text-[11px]">0</span>
@@ -218,6 +224,36 @@
 
     <!-- TAB 1: INPUT & KALKULATOR -->
     <section id="tab-calc" class="tab-panel space-y-5">
+      <!-- Antrean New Part dari Marketing & CSO (Tahap b: Hitung Harga) -->
+      <div id="newPartQueueSection" class="hidden bg-white rounded-xl border-2 border-amber-300 shadow-xs overflow-hidden no-print">
+        <div class="px-4 py-3 bg-amber-50/90 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-amber-500 text-white text-xs font-extrabold" id="npQueueCount">0</span>
+            <div>
+              <h2 class="text-sm font-extrabold text-amber-950">Daftar Item New Part — Tahap b: Hitung Harga</h2>
+              <p class="text-[11px] text-amber-800">Part baru yang dicatat di Marketing &amp; CSO otomatis masuk ke tabel ini dan langsung dimuat ke form perhitungan. Klik item untuk melengkapi data yang belum terisi.</p>
+            </div>
+          </div>
+          <a href="/marketing-cso?tab=new-part" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 transition">← Marketing &amp; CSO</a>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                <th class="py-2 px-3">Kode</th>
+                <th class="py-2 px-3">Customer</th>
+                <th class="py-2 px-3">Nama Part / No. Part</th>
+                <th class="py-2 px-3">Line</th>
+                <th class="py-2 px-3">Spesifikasi</th>
+                <th class="py-2 px-3 text-center">Status</th>
+                <th class="py-2 px-3 text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="npQueueTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+
       <!-- KPI Row -->
       <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs">
@@ -256,12 +292,11 @@
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
                 <h2 id="lineTitleBadge" class="text-sm font-bold text-slate-900">Daftar Part — Line PN1</h2>
-                <p class="text-xs text-slate-500">Klik part untuk melihat &amp; mengedit perhitungan, atau tambah part baru.</p>
+                <p class="text-xs text-slate-500">Klik part untuk melihat &amp; mengedit perhitungan. Penambahan part baru hanya melalui <strong>Form Tambah New Part</strong>.</p>
               </div>
               <div class="flex items-center gap-1.5">
                 <button type="button" id="btnSaveToDb" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-700 text-white hover:bg-emerald-800 transition">💾 Simpan ke DB</button>
-                <button type="button" id="btnAddPart" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#1B365D] text-white hover:bg-[#142947] transition">+ Tambah Part</button>
-                <button type="button" id="btnDupPart" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">Duplikat</button>
+                <a href="/marketing-cso/new-parts/create" id="btnGoNewPartForm" style="background:#1B365D; color:#ffffff; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:4px;">+ Tambah Part Baru (Form New Part) →</a>
                 <button type="button" id="btnDelPart" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-red-50 text-red-700 hover:bg-red-100 transition">Hapus</button>
               </div>
             </div>
@@ -273,6 +308,20 @@
             <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <h3 class="text-sm font-bold text-slate-900">Data Input Part Aktif</h3>
               <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700">Hitung Otomatis Real-Time</span>
+            </div>
+
+            <!-- Context Banner for Marketing New Part -->
+            <div id="newPartContextBanner" class="hidden rounded-xl border border-amber-300 bg-amber-50/90 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="space-y-0.5">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span id="npBannerCode" class="font-mono font-extrabold text-[#1B365D]">NP-XXXX</span>
+                  <span id="npBannerStatus" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-200 text-amber-950">Menunggu dihitung harga</span>
+                </div>
+                <div id="npBannerMissing" class="text-[11px] text-amber-900">Lengkapi data yang belum terisi oleh Staff Marketing, lalu simpan harga ke Marketing.</div>
+              </div>
+              <button type="button" id="btnSyncNewPartPrice" class="px-3.5 py-2 rounded-lg text-xs font-extrabold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs transition shrink-0">
+                💾 Simpan Harga ke Marketing (Tahap b)
+              </button>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
@@ -342,9 +391,9 @@
               <div class="sm:col-span-2 md:col-span-3 bg-amber-50/70 border border-amber-200 rounded-lg p-3">
                 <div class="flex items-center justify-between mb-1">
                   <label for="inLoading" class="text-xs font-semibold text-amber-900">Simulasi % Loading Aktual</label>
-                  <span id="lblLoadingVal" class="text-xs font-extrabold text-amber-900">100%</span>
+                  <span id="lblLoadingVal" class="text-xs font-extrabold text-amber-900">90%</span>
                 </div>
-                <input id="inLoading" type="range" min="40" max="100" step="5" value="100" class="w-full accent-amber-600 cursor-pointer" />
+                <input id="inLoading" type="range" min="40" max="100" step="5" value="90" class="w-full accent-amber-600 cursor-pointer" />
               </div>
 
               <!-- Line-specific options -->
@@ -395,6 +444,13 @@
                 <select id="inJigNeed" class="part-input w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white">
                   <option value="Tidak Perlu">Tidak Perlu</option>
                   <option value="Perlu">Perlu</option>
+                </select>
+              </div>
+              <div id="wrapJigOwner" class="hidden">
+                <label class="block text-[11px] font-semibold text-blue-700 mb-1">Investasi Jig Oleh</label>
+                <select id="inJigOwner" class="part-input w-full px-3 py-2 text-xs font-semibold border border-blue-300 rounded-lg bg-blue-50/50 text-slate-900">
+                  <option value="PT. ELEKTROPLATING SUPERINDO">Investasi oleh PT. ELEKTROPLATING SUPERINDO</option>
+                  <option value="Customer">Investasi oleh Customer</option>
                 </select>
               </div>
               <div id="wrapJigQty">
@@ -666,10 +722,8 @@
             <input id="qFilterPart" type="text" placeholder="Cari nama / nomor part..." class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
           </div>
           <div>
-            <label for="qFilterCust" class="block text-[11px] font-semibold text-slate-600 mb-1">Nama Customer</label>
-            <select id="qFilterCust" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white">
-              <option value="ALL">Semua Customer</option>
-            </select>
+            <label for="qFilterCust" class="block text-[11px] font-semibold text-slate-600 mb-1">Nama Customer (Penawaran)</label>
+            <select id="qFilterCust" class="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white"></select>
           </div>
           <div>
             <label for="qFilterFrom" class="block text-[11px] font-semibold text-slate-600 mb-1">Dari Tanggal</label>
@@ -767,13 +821,16 @@
           </table>
         </div>
 
-        <div class="space-y-1 text-[11px] text-slate-700">
-          <div class="font-bold text-slate-900">Syarat &amp; Ketentuan Penawaran:</div>
-          <div>1. Harga tersebut belum termasuk PPN 11%.</div>
-          <div>2. Pembayaran: 30 hari setelah invoice diterima.</div>
-          <div>3. Toleransi NG proses plating = 1% dari total material masuk.</div>
-          <div>4. Harga berlaku 1 (satu) tahun dan mengikuti tahun Mass Production (+5%/tahun bila berbeda tahun).</div>
-          <div>5. Lead time pengerjaan 1 hari kerja terhitung sejak part diterima. Masa berlaku penawaran 30 hari.</div>
+        <div class="space-y-1.5 text-[11px] text-slate-700">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="font-bold text-slate-900">Syarat &amp; Ketentuan Penawaran:</div>
+            <div id="qTermsControls" class="no-print flex items-center gap-2">
+              <span id="qTermsRoleHint" class="text-[10px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700">Dapat diedit oleh Staff Marketing</span>
+              <button type="button" id="btnResetQuotTerms" class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition">Reset Default</button>
+            </div>
+          </div>
+          <textarea id="qTermsInput" rows="5" class="no-print w-full px-3 py-2 text-[11px] leading-relaxed text-slate-700 bg-slate-50/70 border border-slate-300 rounded-lg focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none resize-y" placeholder="Tulis syarat &amp; ketentuan penawaran (1 poin per baris)..."></textarea>
+          <div id="qTermsPrint" class="hidden print:block space-y-0.5 leading-relaxed"></div>
         </div>
 
         <div class="grid grid-cols-2 gap-6 pt-4">
@@ -1151,21 +1208,21 @@
               id: "pbr-1", date: "17 November 2026", customer: "PT. TECHNO HOEI", pic: "BAPAK TUKIMIN",
               phone: "021 2956 6043", model: "600D", partNo: "7X749-X7513", partName: "PIN SEAT BACK LOCK",
               spec: "BSDH6524-BC", micron: 5, area: 0.0843, weight: 10, forecast: 8834, massProd: 2029,
-              qtyMax: 4744, loading: 100, chromate: "Blue 3+", sealing: "Tidak", bakingYn: "Tidak",
+              qtyMax: 4744, loading: 90, chromate: "Blue 3+", sealing: "Tidak", bakingYn: "Tidak",
               jigNeed: "Tidak Perlu", jigQty: 0, material: 0
             },
             {
               id: "pbr-2", date: "17 November 2026", customer: "PT. TECHNO HOEI", pic: "BAPAK TUKIMIN",
               phone: "021 2956 6043", model: "600D", partNo: "7X691-X7506", partName: "BUSH RR SEAT LOCK",
               spec: "BSDH6524-BC", micron: 5, area: 0.2124, weight: 19.1, forecast: 8834, massProd: 2029,
-              qtyMax: 1883, loading: 100, chromate: "Blue 3+", sealing: "Tidak", bakingYn: "Tidak",
+              qtyMax: 1883, loading: 90, chromate: "Blue 3+", sealing: "Tidak", bakingYn: "Tidak",
               jigNeed: "Tidak Perlu", jigQty: 0, material: 0
             },
             {
               id: "pbr-3", date: "17 November 2026", customer: "PT. TECHNO HOEI", pic: "BAPAK TUKIMIN",
               phone: "021 2956 6043", model: "600D", partNo: "7X692-X7503", partName: "BUSH RR SEAT LOCK",
               spec: "BSDH6524-BC", micron: 5, area: 0.2251, weight: 20.8, forecast: 8834, massProd: 2029,
-              qtyMax: 1776, loading: 100, chromate: "Blue 3+", sealing: "Tidak", bakingYn: "Tidak",
+              qtyMax: 1776, loading: 90, chromate: "Blue 3+", sealing: "Tidak", bakingYn: "Tidak",
               jigNeed: "Tidak Perlu", jigQty: 0, material: 0
             }
           ],
@@ -1174,7 +1231,7 @@
               id: "pz6-1", date: "19 November 2026", customer: "PT. KARYA HIDUP SENTOSA", pic: "-",
               phone: "0811 2545 908", model: "KHS", partNo: "AAB1B00011AZ-0", partName: "STOPPER PLATE G1000",
               spec: "MFZn8-3.C", partType: "Normal", micron: 8, area: 0.3854, weight: 35, forecast: 1200,
-              massProd: 2027, qtyMax: 370, loading: 100, chromate: "Yellow 3+", sealing: "Tidak",
+              massProd: 2027, qtyMax: 370, loading: 90, chromate: "Yellow 3+", sealing: "Tidak",
               jigNeed: "Perlu", jigQty: 1, material: 0
             }
           ],
@@ -1183,7 +1240,7 @@
               id: "pn1-1", date: "24 November 2026", customer: "PT. KOMPINDO WIRATAMA", pic: "BAPAK MERIDIAN",
               phone: "(031) 399 0508 / (031) 399 0507", model: "KWT", partNo: "7K0576-001", partName: "PLATE TONGUE",
               spec: "Ep/Fe/Ni 10.b. (Baking 4 jam)", micron: 10, area: 0.4301, weight: 0, forecast: 93000,
-              massProd: 2026, qtyMax: 348, loading: 100, chrome: "Tidak", bakingHours: 4,
+              massProd: 2026, qtyMax: 348, loading: 90, chrome: "Tidak", bakingHours: 4,
               jigNeed: "Perlu", jigQty: 3, material: 0
             }
           ]
@@ -1199,6 +1256,14 @@
         if (parsed && parsed.parts && parsed.params) {
           state = Object.assign(createDefaultState(), parsed);
           state.adminUnlocked = false;
+          if (!state._defaultLoading90Migrated) {
+            ["PBR", "PZ6", "PN1"].forEach(ln => {
+              (state.parts[ln] || []).forEach(pt => {
+                if (Number(pt.loading) === 100 || !pt.loading) pt.loading = 90;
+              });
+            });
+            state._defaultLoading90Migrated = true;
+          }
         }
       }
     } catch (e) {}
@@ -1208,6 +1273,213 @@
         const copy = Object.assign({}, state, { adminUnlocked: false });
         localStorage.setItem(STORAGE_KEY, JSON.stringify(copy));
       } catch (e) {}
+    }
+
+    function mapNewPartLineToCbd(rawLine) {
+      const ln = String(rawLine || "PZ6").toUpperCase().trim();
+      if (ln === "PBR" || ln === "PZ6" || ln === "PN1") return ln;
+      if (ln === "PZIR") return "PZ6";
+      return "PN1";
+    }
+
+    function inferChromateFromColor(warna) {
+      const w = String(warna || "").toLowerCase();
+      if (w.includes("black") || w.includes("hitam")) return "Black 3+";
+      if (w.includes("yellow") || w.includes("kuning")) return "Yellow 3+";
+      if (w.includes("blue") || w.includes("biru") || w.includes("silver") || w.includes("putih")) return "Blue 3+";
+      return "Blue 3+";
+    }
+
+    let cbdNewPartsQueue = Array.isArray(window.__CBD_NEW_PARTS) ? window.__CBD_NEW_PARTS : [];
+
+    function hydrateNewPartsIntoState() {
+      if (!cbdNewPartsQueue.length) return;
+      let autoSelectTarget = null;
+      const requestedId = Number(window.__CBD_SELECTED_NEW_PART_ID || 0);
+
+      cbdNewPartsQueue.forEach(np => {
+        const cbdLine = mapNewPartLineToCbd(np.standar_line);
+        if (!Array.isArray(state.parts[cbdLine])) state.parts[cbdLine] = [];
+        const list = state.parts[cbdLine];
+        const partId = `np-${np.id}`;
+        let existingIdx = list.findIndex(pt => pt.id === partId || Number(pt.newPartId) === Number(np.id));
+
+        const specText = [np.spesifikasi, np.warna ? `Warna: ${np.warna}` : ""].filter(Boolean).join(" · ") || (cbdLine === "PN1" ? "Ep/Fe/Ni" : "MFZn");
+        const basePart = {
+          id: partId,
+          newPartId: np.id,
+          newPartCode: np.code,
+          origLine: np.standar_line || cbdLine,
+          isPendingPrice: !!np.is_pending_price,
+          newPartStatus: np.status_label || (np.is_pending_price ? "Menunggu dihitung harga" : "Sudah dihitung harga"),
+          hargaHitungDb: np.harga_hitung || null,
+          syncUrl: np.sync_url || "",
+          date: np.tgl_terima_gambar || new Date().toLocaleDateString("id-ID", { day: "2-digit", month: "long", year: "numeric" }),
+          customer: np.customer_name || "",
+          pic: "",
+          phone: "",
+          model: np.customer_code || np.code || "",
+          partNo: np.part_no || np.code || "",
+          partName: np.part_name || "",
+          spec: specText,
+          partType: "Normal",
+          micron: Number(np.mikron) > 0 ? Number(np.mikron) : (cbdLine === "PBR" ? 5 : 8),
+          area: Number(np.luas_dm2) > 0 ? Number(np.luas_dm2) : 0.5,
+          weight: 0,
+          forecast: Number(np.forecast_bln) > 0 ? Number(np.forecast_bln) : 0,
+          massProd: Number(np.target_masspro) > 0 ? Number(np.target_masspro) : new Date().getFullYear(),
+          qtyMax: 1,
+          loading: 90,
+          chromate: inferChromateFromColor(np.warna),
+          sealing: "Tidak",
+          bakingYn: "Tidak",
+          chrome: "Tidak",
+          bakingHours: 0,
+          jigNeed: np.jig_need || (cbdLine === "PBR" ? "Tidak Perlu" : "Perlu"),
+          jigOwner: np.jig_owner || "PT. ELEKTROPLATING SUPERINDO",
+          jigQty: np.jig_qty !== null && np.jig_qty !== undefined ? Number(np.jig_qty) : (cbdLine === "PBR" ? 0 : 1),
+          material: 0
+        };
+        basePart.qtyMax = calcAutoQtyMax(cbdLine, basePart);
+
+        if (existingIdx >= 0) {
+          const prev = list[existingIdx];
+          list[existingIdx] = Object.assign({}, basePart, prev, {
+            id: partId,
+            newPartId: np.id,
+            newPartCode: np.code,
+            origLine: np.standar_line || cbdLine,
+            isPendingPrice: !!np.is_pending_price,
+            newPartStatus: np.status_label || (np.is_pending_price ? "Menunggu dihitung harga" : "Sudah dihitung harga"),
+            hargaHitungDb: np.harga_hitung || null,
+            syncUrl: np.sync_url || ""
+          });
+        } else {
+          list.unshift(basePart);
+          existingIdx = 0;
+        }
+
+        if (requestedId > 0 && Number(np.id) === requestedId) {
+          autoSelectTarget = { line: cbdLine, idx: existingIdx };
+        } else if (!autoSelectTarget && np.is_pending_price) {
+          autoSelectTarget = { line: cbdLine, idx: existingIdx };
+        }
+      });
+
+      if (autoSelectTarget) {
+        state.activeLine = autoSelectTarget.line;
+        state.activePartIdx[autoSelectTarget.line] = autoSelectTarget.idx;
+        const urlTab = new URLSearchParams(window.location.search).get("tab");
+        state.activeTab = ["calc", "sim", "form", "quot", "master", "db"].includes(urlTab) ? urlTab : "calc";
+        const selPart = state.parts[autoSelectTarget.line][autoSelectTarget.idx];
+        if (selPart) {
+          state.qFilters = Object.assign(emptyQuoteFilters(), state.qFilters || {}, { cust: (selPart.customer || "").trim() });
+        }
+        saveState();
+      }
+    }
+
+    function selectNewPartInCbd(npId) {
+      const targetNp = cbdNewPartsQueue.find(x => Number(x.id) === Number(npId));
+      if (!targetNp) return;
+      const cbdLine = mapNewPartLineToCbd(targetNp.standar_line);
+      const list = state.parts[cbdLine] || [];
+      const idx = list.findIndex(pt => Number(pt.newPartId) === Number(npId) || pt.id === `np-${npId}`);
+      if (idx >= 0) {
+        state.activeLine = cbdLine;
+        state.activePartIdx[cbdLine] = idx;
+        state.activeTab = "calc";
+        state.qFilters = Object.assign(emptyQuoteFilters(), state.qFilters || {}, { cust: (list[idx].customer || "").trim() });
+        saveState();
+        renderAll();
+        showToast(`Memuat ${targetNp.code} (${targetNp.part_name}) ke form perhitungan.`);
+      }
+    }
+
+    function renderNewPartQueueTable() {
+      const sec = document.getElementById("newPartQueueSection");
+      const tbody = document.getElementById("npQueueTableBody");
+      const badge = document.getElementById("npQueueCount");
+      if (!sec || !tbody) return;
+
+      if (!cbdNewPartsQueue.length) {
+        sec.classList.add("hidden");
+        return;
+      }
+      sec.classList.remove("hidden");
+
+      const pendingCount = cbdNewPartsQueue.filter(x => x.is_pending_price).length;
+      if (badge) badge.textContent = String(pendingCount > 0 ? pendingCount : cbdNewPartsQueue.length);
+
+      const activePt = getActivePart();
+      tbody.innerHTML = "";
+      cbdNewPartsQueue.forEach(np => {
+        const cbdLine = mapNewPartLineToCbd(np.standar_line);
+        const isActive = activePt && Number(activePt.newPartId) === Number(np.id);
+        const tr = document.createElement("tr");
+        tr.className = (isActive ? "bg-amber-50/90 font-semibold" : "hover:bg-slate-50") + " cursor-pointer transition";
+        const statusHtml = np.is_pending_price
+          ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">⏳ Menunggu dihitung harga</span>`
+          : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300">✓ Sudah dihitung (${fmtRp(np.harga_hitung, 0)})</span>`;
+
+        tr.innerHTML = `
+          <td class="py-2 px-3 font-mono font-bold text-[#1B365D]">${np.code}</td>
+          <td class="py-2 px-3 text-slate-800">${np.customer_name || "-"}</td>
+          <td class="py-2 px-3">
+            <div class="font-bold text-slate-900">${np.part_name || "-"}</div>
+            <div class="text-[10px] font-mono text-slate-500">${np.part_no || "-"}</div>
+          </td>
+          <td class="py-2 px-3">
+            <span class="px-2 py-0.5 rounded bg-blue-50 text-blue-800 font-mono font-bold text-[10.5px]">${np.standar_line || cbdLine}</span>
+            ${np.standar_line && np.standar_line !== cbdLine ? `<span class="text-[10px] text-slate-400 ml-1">→ ${cbdLine}</span>` : ""}
+          </td>
+          <td class="py-2 px-3 text-slate-600">${np.warna || "-"} · ${np.mikron || 0} µm · ${np.luas_dm2 || 0} dm²</td>
+          <td class="py-2 px-3 text-center">${statusHtml}</td>
+          <td class="py-2 px-3 text-right">
+            <button type="button" data-select-np="${np.id}" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${isActive ? "bg-[#1B365D] text-white" : "bg-amber-600 hover:bg-amber-700 text-white"} transition">
+              ${isActive ? "Sedang Dihitung" : "Hitung & Lengkapi"}
+            </button>
+          </td>
+        `;
+        tr.addEventListener("click", () => selectNewPartInCbd(np.id));
+        tbody.appendChild(tr);
+      });
+    }
+
+    function renderActiveNewPartBanner(part) {
+      const banner = document.getElementById("newPartContextBanner");
+      if (!banner) return;
+      if (!part || !part.newPartId) {
+        banner.classList.add("hidden");
+        return;
+      }
+      banner.classList.remove("hidden");
+      const codeEl = document.getElementById("npBannerCode");
+      const statusEl = document.getElementById("npBannerStatus");
+      const missingEl = document.getElementById("npBannerMissing");
+
+      if (codeEl) codeEl.textContent = `${part.newPartCode || "NEW PART"} — ${part.partName || ""}`;
+      if (statusEl) {
+        if (part.isPendingPrice) {
+          statusEl.textContent = "⏳ Menunggu dihitung harga";
+          statusEl.className = "px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-200 text-amber-950";
+        } else {
+          statusEl.textContent = `✓ Sudah dihitung (${fmtRp(part.hargaHitungDb || 0, 0)})`;
+          statusEl.className = "px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-200 text-emerald-900";
+        }
+      }
+
+      const missing = [];
+      if (!part.pic || part.pic === "-") missing.push("Contact Person");
+      if (!part.phone || part.phone === "-") missing.push("No. Telp");
+      if (!Number(part.weight)) missing.push("Berat Part (gr)");
+      if (!Number(part.forecast)) missing.push("Forecast/Bln");
+
+      if (missingEl) {
+        missingEl.textContent = missing.length
+          ? `Data belum lengkap (silakan dilengkapi Staff Marketing): ${missing.join(", ")}.`
+          : "Data utama sudah lengkap. Klik tombol di samping untuk menyimpan hasil harga ke tahap b Marketing.";
+      }
     }
 
     function showToast(msg) {
@@ -1250,7 +1522,7 @@
     function calculatePart(line, part, overrideHours = null, overrideLoading = null) {
       const p = state.params[line];
       const hours = overrideHours !== null ? overrideHours : p.jamShift;
-      const loadingPct = (overrideLoading !== null ? overrideLoading : (Number(part.loading) || 100)) / 100;
+      const loadingPct = (overrideLoading !== null ? overrideLoading : (Number(part.loading) || 90)) / 100;
       const qtyMax = Math.max(1, Number(part.qtyMax) || calcAutoQtyMax(line, part));
       const qtyAktual = Math.max(1, Math.round(qtyMax * loadingPct));
       const area = Number(part.area) || 0;
@@ -1309,7 +1581,8 @@
         const subChem = baseChem + zincChem + chrChem + sealChem + chemLab;
         const procC = p.processCostPerUnit / qtyAktual;
         const depMesin = (p.machineInv / p.machineLife / capPerMonth) / qtyAktual;
-        const depJig = part.jigNeed === "Perlu" ? ((Number(part.jigQty) || 0) * (p.jigInv / p.jigLife / capPerMonth)) / qtyAktual : 0;
+        const isJigByEpindo = part.jigNeed === "Perlu" && (part.jigOwner || "PT. ELEKTROPLATING SUPERINDO") !== "Customer";
+        const depJig = isJigByEpindo ? ((Number(part.jigQty) || 0) * (p.jigInv / p.jigLife / capPerMonth)) / qtyAktual : 0;
         totalJigs = part.jigNeed === "Perlu" ? (Number(part.jigQty) || 0) : 0;
         hpp = material + subChem + procC + depMesin + depJig;
         pack = Math.min(hpp * p.packPct, p.packCap);
@@ -1344,7 +1617,9 @@
           const capSetMonth = p.hariKerja * p.jigRoundsPerDay;
           totalSets = Math.ceil((forecast / qtyAktual) / capSetMonth);
           totalJigs = totalSets * (Number(part.jigQty) || 0);
-          depJig = (totalJigs * p.jigInv / p.jigLife) / forecast;
+          if ((part.jigOwner || "PT. ELEKTROPLATING SUPERINDO") !== "Customer") {
+            depJig = (totalJigs * p.jigInv / p.jigLife) / forecast;
+          }
         }
         hpp = material + subChem + procC1 + bakingC2 + depMesin + depJig;
         pack = Math.min(hpp * p.packPct, p.packCap);
@@ -1432,7 +1707,7 @@
         area: Number(part.area) || 0,
         weight: Number(part.weight) || 0,
         qtyAktual: res.qtyAktual,
-        loading: Number(part.loading) || 100,
+        loading: Number(part.loading) || 90,
         forecast: Number(part.forecast) || 0,
         massProd: Number(part.massProd) || 2026,
         totalJigs: res.totalJigs || 0,
@@ -1710,8 +1985,8 @@
     }
 
 
-    if (typeof pdfjsLib !== "undefined" && pdfjsLib.GlobalWorkerOptions) {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = "@endverbatim{{ asset('vendor/pdfjs/pdf.worker-3.11.174.min.js') }}@verbatim";
+    if (typeof pdfjsLib !== "undefined" && pdfjsLib.GlobalWorkerOptions && window.__PDFJS_WORKER_SRC) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = window.__PDFJS_WORKER_SRC;
     }
 
     async function processUploadedFile(file) {
@@ -2017,9 +2292,12 @@
       // Only Admin can delete parts; Staff Mkt & Admin can add/edit parts
       const canEditInput = (curUser.role === "staff_mkt" || curUser.role === "admin");
       const canDelete = (curUser.role === "admin");
-      document.getElementById("btnDelPart").classList.toggle("opacity-40", !canDelete);
-      document.getElementById("btnAddPart").classList.toggle("opacity-40", !canEditInput);
-      document.getElementById("btnDupPart").classList.toggle("opacity-40", !canEditInput);
+      const btnDelEl = document.getElementById("btnDelPart");
+      if (btnDelEl) btnDelEl.classList.toggle("opacity-40", !canDelete);
+      const btnAddEl = document.getElementById("btnAddPart");
+      if (btnAddEl) btnAddEl.classList.toggle("opacity-40", !canEditInput);
+      const btnDupEl = document.getElementById("btnDupPart");
+      if (btnDupEl) btnDupEl.classList.toggle("opacity-40", !canEditInput);
       document.querySelectorAll(".part-input").forEach(inp => { inp.disabled = !canEditInput; });
 
       // Render Part List Chips
@@ -2034,11 +2312,13 @@
         const active = idx === state.activePartIdx[line];
         const b = document.createElement("button");
         b.type = "button";
-        b.className = "px-3 py-1.5 rounded-lg text-xs font-semibold border transition " +
+        b.className = "px-3 py-1.5 rounded-lg text-xs font-semibold border transition flex items-center gap-1.5 " +
           (active ? "bg-[#1B365D] text-white border-[#1B365D]" : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100");
-        b.textContent = `#${idx + 1} ${pt.partName || pt.partNo}`;
+        b.innerHTML = `<span>#${idx + 1} ${pt.partName || pt.partNo}</span>` +
+          (pt.isPendingPrice ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${active ? "bg-amber-400 text-slate-900" : "bg-amber-100 text-amber-900"}">Menunggu harga</span>` : "");
         b.addEventListener("click", () => {
           state.activePartIdx[line] = idx;
+          state.qFilters = Object.assign(emptyQuoteFilters(), state.qFilters || {}, { cust: (pt.customer || "").trim() });
           saveState();
           renderAll();
         });
@@ -2073,8 +2353,8 @@
       document.getElementById("inForecast").value = part.forecast ?? 0;
       document.getElementById("inMassProd").value = part.massProd ?? 2026;
       document.getElementById("inQtyMax").value = part.qtyMax ?? 1;
-      document.getElementById("inLoading").value = part.loading ?? 100;
-      document.getElementById("lblLoadingVal").textContent = `${part.loading ?? 100}%`;
+      document.getElementById("inLoading").value = part.loading ?? 90;
+      document.getElementById("lblLoadingVal").textContent = `${part.loading ?? 90}%`;
       if (line !== "PN1") {
         document.getElementById("inChromate").value = part.chromate || "Blue 3+";
         document.getElementById("inSealing").value = part.sealing || "Tidak";
@@ -2086,8 +2366,13 @@
         document.getElementById("inBakingHours").value = part.bakingHours ?? 0;
       }
       if (line !== "PBR") {
-        document.getElementById("inJigNeed").value = part.jigNeed || "Tidak Perlu";
+        const jNeed = part.jigNeed || "Tidak Perlu";
+        document.getElementById("inJigNeed").value = jNeed;
+        document.getElementById("inJigOwner").value = part.jigOwner || "PT. ELEKTROPLATING SUPERINDO";
+        document.getElementById("wrapJigOwner").classList.toggle("hidden", jNeed !== "Perlu");
         document.getElementById("inJigQty").value = part.jigQty ?? 0;
+      } else {
+        document.getElementById("wrapJigOwner").classList.add("hidden");
       }
       document.getElementById("inMaterial").value = part.material ?? 0;
 
@@ -2162,6 +2447,10 @@
       // Render Database Tab
       renderDatabase();
 
+      // Render New Part Queue Table & Active Context Banner
+      renderNewPartQueueTable();
+      renderActiveNewPartBanner(part);
+
       // Render Role-Aware Pending Signature Notifications
       renderNotifications();
     }
@@ -2220,7 +2509,7 @@
         series3S.push(Number(prices[4].toFixed(2)));
         const diff = prices[4] - prices[0];
         const tr = document.createElement("tr");
-        tr.className = ld === 100 ? "bg-emerald-50 font-bold" : "hover:bg-slate-50";
+        tr.className = ld === 90 ? "bg-emerald-50 font-bold" : "hover:bg-slate-50";
         tr.innerHTML = `
           <td class="py-2 px-2.5 text-center font-semibold">${ld}%</td>
           <td class="py-2 px-2.5 text-center">${fmtNum(qtyAk)} pcs</td>
@@ -2285,7 +2574,7 @@
         ["Line Proses", line],
         ["Ketebalan", `${part.micron} µm`],
         [`Standart Pcs/${p.unitLabel}`, `${fmtNum(res.qtyAktual)} pcs (${part.loading}%)`],
-        ["Investasi Jig", part.jigNeed || "Tidak Perlu"],
+        ["Investasi Jig", part.jigNeed === "Perlu" ? `Perlu (${part.jigOwner || "PT. ELEKTROPLATING SUPERINDO"})` : "Tidak Perlu"],
         ["Kebutuhan Jig", res.totalJigs > 0 ? `${res.totalJigs} Unit${res.totalSets ? ` (${part.jigQty}/Hgr × ${res.totalSets} Set)` : ""}` : "-"],
         [`Beban / ${p.unitLabel}`, `${fmtNum(res.loadKg, 2)} kg`]
       ];
@@ -2371,8 +2660,32 @@
     }
 
     // ===== Filter Form Penawaran + pemisahan approval per posisi =====
+    const DEFAULT_QUOTATION_TERMS = [
+      "1. Harga tersebut belum termasuk PPN 11%.",
+      "2. Pembayaran: 30 hari setelah invoice diterima.",
+      "3. Toleransi NG proses plating = 1% dari total material masuk.",
+      "4. Harga berlaku 1 (satu) tahun dan mengikuti tahun Mass Production (+5%/tahun bila berbeda tahun).",
+      "5. Lead time pengerjaan 1 hari kerja terhitung sejak part diterima. Masa berlaku penawaran 30 hari."
+    ].join("\n");
+
+    function getQuotationTermsKey(line, cust) {
+      return `${line}::${String(cust || "").trim()}`;
+    }
+
+    function getQuotationTerms(line, cust) {
+      if (!state.qTermsByCust || typeof state.qTermsByCust !== "object") {
+        state.qTermsByCust = {};
+      }
+      const key = getQuotationTermsKey(line, cust);
+      if (typeof state.qTermsByCust[key] === "string" && state.qTermsByCust[key].trim() !== "") {
+        return state.qTermsByCust[key];
+      }
+      return DEFAULT_QUOTATION_TERMS;
+    }
+
     function emptyQuoteFilters() {
-      return { part: "", cust: "ALL", from: "", to: "", approval: "ALL" };
+      const activeCust = ((getActivePart() && getActivePart().customer) || "").trim();
+      return { part: "", cust: activeCust, from: "", to: "", approval: "ALL" };
     }
 
     function getPartApprovalState(part) {
@@ -2392,6 +2705,7 @@
     function getFilteredQuotationParts(line, ignoreApproval = false) {
       const f = Object.assign(emptyQuoteFilters(), state.qFilters || {});
       const q = (f.part || "").toLowerCase().trim();
+      const targetCust = (f.cust || "").trim();
       return (state.parts[line] || [])
         .map((pt, idx) => ({
           pt,
@@ -2400,7 +2714,7 @@
           approval: getPartApprovalState(pt)
         }))
         .filter(x => {
-          if (f.cust && f.cust !== "ALL" && (x.pt.customer || "").trim() !== f.cust) return false;
+          if (targetCust && targetCust !== "ALL" && (x.pt.customer || "").trim() !== targetCust) return false;
           if (f.from && x.iso < f.from) return false;
           if (f.to && x.iso > f.to) return false;
           if (q && !(`${x.pt.partName || ""} ${x.pt.partNo || ""}`.toLowerCase().includes(q))) return false;
@@ -2467,20 +2781,31 @@
       document.getElementById("qTanggal").value = m.tanggal;
       document.getElementById("qPicMkt").value = m.picMkt;
 
-      // Isi dropdown customer dari part pada line aktif.
+      // Isi dropdown customer dari part pada line aktif — selalu fokus ke 1 customer agar penawaran tidak tercampur.
       const custSelect = document.getElementById("qFilterCust");
+      const activePtForCust = getActivePart();
+      const activeCustName = ((activePtForCust && activePtForCust.customer) || "").trim();
+      const customers = Array.from(new Set(list.map(pt => (pt.customer || "-").trim()))).filter(Boolean).sort();
+      const prevCust = (state.qFilters.cust || "").trim();
+      let selectedCust = "";
+      if (prevCust && prevCust !== "ALL" && customers.includes(prevCust)) {
+        selectedCust = prevCust;
+      } else if (activeCustName && customers.includes(activeCustName)) {
+        selectedCust = activeCustName;
+      } else {
+        selectedCust = customers[0] || "";
+      }
+      state.qFilters.cust = selectedCust;
+
       if (custSelect) {
-        const customers = Array.from(new Set(list.map(pt => (pt.customer || "-").trim()))).filter(Boolean).sort();
-        const prevCust = state.qFilters.cust || "ALL";
-        custSelect.innerHTML = '<option value="ALL">Semua Customer</option>';
+        custSelect.innerHTML = "";
         customers.forEach(c => {
           const opt = document.createElement("option");
           opt.value = c;
           opt.textContent = c;
           custSelect.appendChild(opt);
         });
-        custSelect.value = customers.includes(prevCust) ? prevCust : "ALL";
-        state.qFilters.cust = custSelect.value;
+        custSelect.value = selectedCust;
       }
       document.getElementById("qFilterPart").value = state.qFilters.part || "";
       document.getElementById("qFilterFrom").value = state.qFilters.from || "";
@@ -2533,6 +2858,44 @@
       }
 
       renderQuotationApprovalPanels(line, panelItems);
+
+      // Syarat & Ketentuan Penawaran (dapat diedit oleh Staff Marketing & Admin)
+      const curUserForTerms = state.currentUser || { role: "staff_mkt" };
+      const canEditTerms = (curUserForTerms.role === "staff_mkt" || curUserForTerms.role === "admin");
+      const termsText = getQuotationTerms(line, selectedCust);
+      const qTermsInput = document.getElementById("qTermsInput");
+      const qTermsPrint = document.getElementById("qTermsPrint");
+      const qTermsRoleHint = document.getElementById("qTermsRoleHint");
+      const btnResetTerms = document.getElementById("btnResetQuotTerms");
+
+      if (qTermsPrint) {
+        qTermsPrint.innerHTML = "";
+        termsText.split(/\r?\n/).forEach(ln => {
+          const div = document.createElement("div");
+          div.textContent = ln;
+          qTermsPrint.appendChild(div);
+        });
+      }
+      if (qTermsInput) {
+        if (qTermsInput.value !== termsText) qTermsInput.value = termsText;
+        qTermsInput.disabled = !canEditTerms;
+        qTermsInput.classList.toggle("hidden", !canEditTerms);
+      }
+      if (qTermsPrint) {
+        qTermsPrint.classList.toggle("hidden", canEditTerms);
+      }
+      if (btnResetTerms) {
+        btnResetTerms.classList.toggle("hidden", !canEditTerms);
+      }
+      if (qTermsRoleHint) {
+        qTermsRoleHint.textContent = canEditTerms
+          ? "✏️ Dapat diedit (Staff Marketing)"
+          : "🔒 Hanya Staff Marketing yang dapat mengedit";
+        qTermsRoleHint.className = canEditTerms
+          ? "text-[10px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700"
+          : "text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-500";
+      }
+
       const qSigBox = document.getElementById("qSigBox");
       const activePt = getActivePart();
       const mgrSig = activePt && activePt.approvals && activePt.approvals.disetujui;
@@ -2643,7 +3006,7 @@
         inMassProd: "massProd", inQtyMax: "qtyMax", inLoading: "loading",
         inChromate: "chromate", inSealing: "sealing", inBakingYn: "bakingYn",
         inPartType: "partType", inChrome: "chrome", inBakingHours: "bakingHours",
-        inJigNeed: "jigNeed", inJigQty: "jigQty", inMaterial: "material"
+        inJigNeed: "jigNeed", inJigOwner: "jigOwner", inJigQty: "jigQty", inMaterial: "material"
       };
       const numKeys = new Set(["micron", "area", "weight", "forecast", "massProd", "qtyMax", "loading", "bakingHours", "jigQty", "material"]);
       Object.entries(map).forEach(([elId, field]) => {
@@ -2673,60 +3036,19 @@
       showToast(`Qty Max dihitung otomatis: ${part.qtyMax} pcs`);
     });
 
-    document.getElementById("btnAddPart").addEventListener("click", () => {
-      const line = state.activeLine;
-      const idx = state.parts[line].length + 1;
-      const base = getActivePart() || {};
-      const np = {
-        id: `${line.toLowerCase()}-${Date.now()}`,
-        date: base.date || "24 November 2026",
-        customer: base.customer || "PT. CUSTOMER BARU",
-        pic: base.pic || "-",
-        phone: base.phone || "-",
-        model: base.model || "NEW",
-        partNo: `${line}-NEW-0${idx}`,
-        partName: `PART BARU #${idx}`,
-        spec: line === "PN1" ? "Ep/Fe/Ni 10.b." : "MFZn8-3.C",
-        partType: "Normal",
-        micron: line === "PBR" ? 5 : 10,
-        area: 0.5,
-        weight: 20,
-        forecast: 10000,
-        massProd: 2026,
-        qtyMax: 300,
-        loading: 100,
-        chromate: "Blue 3+",
-        sealing: "Tidak",
-        bakingYn: "Tidak",
-        chrome: "Tidak",
-        bakingHours: 0,
-        jigNeed: "Tidak Perlu",
-        jigQty: 0,
-        material: 0
-      };
-      np.qtyMax = calcAutoQtyMax(line, np);
-      state.parts[line].push(np);
-      state.activePartIdx[line] = state.parts[line].length - 1;
-      saveState();
-      renderAll();
-      showToast("Part baru ditambahkan.");
-    });
-
-    document.getElementById("btnDupPart").addEventListener("click", () => {
-      const line = state.activeLine;
-      const cur = getActivePart();
-      if (!cur) return;
-      const copy = Object.assign({}, cur, {
-        id: `${line.toLowerCase()}-${Date.now()}`,
-        partNo: `${cur.partNo}-COPY`,
-        partName: `${cur.partName} (Copy)`
+    // Penambahan part baru di modul CBD hanya diperbolehkan melalui /marketing-cso/new-parts/create
+    const btnAddPartLegacy = document.getElementById("btnAddPart");
+    if (btnAddPartLegacy) {
+      btnAddPartLegacy.addEventListener("click", () => {
+        window.location.href = "/marketing-cso/new-parts/create";
       });
-      state.parts[line].push(copy);
-      state.activePartIdx[line] = state.parts[line].length - 1;
-      saveState();
-      renderAll();
-      showToast("Part berhasil diduplikat.");
-    });
+    }
+    const btnDupPartLegacy = document.getElementById("btnDupPart");
+    if (btnDupPartLegacy) {
+      btnDupPartLegacy.addEventListener("click", () => {
+        window.location.href = "/marketing-cso/new-parts/create";
+      });
+    }
 
     document.getElementById("btnDelPart").addEventListener("click", () => {
       if (!state.adminUnlocked) {
@@ -3173,8 +3495,44 @@
     document.getElementById("btnResetQuotFilter").addEventListener("click", () => {
       state.qFilters = emptyQuoteFilters();
       renderQuotation(state.activeLine);
-      showToast("Filter form penawaran direset.");
+      showToast("Filter form penawaran direset ke customer aktif.");
     });
+
+    const qTermsInputEl = document.getElementById("qTermsInput");
+    if (qTermsInputEl) {
+      qTermsInputEl.addEventListener("input", e => {
+        const curUser = state.currentUser || { role: "staff_mkt" };
+        if (curUser.role !== "staff_mkt" && curUser.role !== "admin") return;
+        const cust = (state.qFilters && state.qFilters.cust) || ((getActivePart() && getActivePart().customer) || "");
+        if (!state.qTermsByCust || typeof state.qTermsByCust !== "object") state.qTermsByCust = {};
+        state.qTermsByCust[getQuotationTermsKey(state.activeLine, cust)] = e.target.value;
+        saveState();
+        const qTermsPrint = document.getElementById("qTermsPrint");
+        if (qTermsPrint) {
+          qTermsPrint.innerHTML = "";
+          e.target.value.split(/\r?\n/).forEach(ln => {
+            const div = document.createElement("div");
+            div.textContent = ln;
+            qTermsPrint.appendChild(div);
+          });
+        }
+      });
+    }
+
+    const btnResetQuotTermsEl = document.getElementById("btnResetQuotTerms");
+    if (btnResetQuotTermsEl) {
+      btnResetQuotTermsEl.addEventListener("click", () => {
+        const curUser = state.currentUser || { role: "staff_mkt" };
+        if (curUser.role !== "staff_mkt" && curUser.role !== "admin") return;
+        const cust = (state.qFilters && state.qFilters.cust) || ((getActivePart() && getActivePart().customer) || "");
+        if (state.qTermsByCust) {
+          delete state.qTermsByCust[getQuotationTermsKey(state.activeLine, cust)];
+        }
+        saveState();
+        renderQuotation(state.activeLine);
+        showToast("Syarat & ketentuan dikembalikan ke teks standar.");
+      });
+    }
     document.getElementById("btnExportXlsx").addEventListener("click", exportDatabaseToExcel);
     document.getElementById("btnExportCsv").addEventListener("click", exportDatabaseToCsv);
 
@@ -3196,6 +3554,72 @@
       if (pending.length) jumpAndSign(pending[0]);
     });
 
+    const btnSyncNp = document.getElementById("btnSyncNewPartPrice");
+    if (btnSyncNp) {
+      btnSyncNp.addEventListener("click", async () => {
+        const part = getActivePart();
+        if (!part || !part.newPartId || !part.syncUrl) return;
+        const res = calculatePart(state.activeLine, part);
+        const priceToSave = Math.round(res.priceMp || res.priceNow || 0);
+        if (priceToSave <= 0) {
+          showToast("Harga perhitungan masih Rp 0. Lengkapi luas/mikron/qty terlebih dahulu.");
+          return;
+        }
+        btnSyncNp.disabled = true;
+        btnSyncNp.textContent = "Menyimpan...";
+        try {
+          const resp = await fetch(part.syncUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Accept": "application/json",
+              "X-CSRF-TOKEN": window.__CSRF_TOKEN || ""
+            },
+            body: JSON.stringify({
+              harga_hitung: priceToSave,
+              spesifikasi: part.spec || "",
+              mikron: Number(part.micron) || 0.1,
+              luas_dm2: Number(part.area) || 0,
+              part_no: part.partNo || "",
+              part_name: part.partName || "",
+              customer_name: part.customer || "",
+              qty_max: Math.max(1, Math.round(Number(part.qtyMax) || calcAutoQtyMax(state.activeLine, part))),
+              weight_gr: Number(part.weight) || 0,
+              jig_need: state.activeLine === "PBR" ? "Tidak Perlu" : (part.jigNeed || "Tidak Perlu"),
+              jig_owner: (state.activeLine !== "PBR" && part.jigNeed === "Perlu") ? (part.jigOwner || "PT. ELEKTROPLATING SUPERINDO") : "",
+              jig_qty: state.activeLine === "PBR" ? 0 : (Number(part.jigQty) || 0),
+              total_jigs: Number(res.totalJigs) || 0,
+              target_masspro: Number(part.massProd) || new Date().getFullYear(),
+              forecast_bln: Number(part.forecast) || 0
+            })
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            throw new Error(data.message || "Gagal menyimpan harga ke Marketing.");
+          }
+          part.isPendingPrice = false;
+          part.newPartStatus = "Sudah dihitung harga";
+          part.hargaHitungDb = priceToSave;
+          const qItem = cbdNewPartsQueue.find(x => Number(x.id) === Number(part.newPartId));
+          if (qItem) {
+            qItem.is_pending_price = false;
+            qItem.status_label = "Sudah dihitung harga";
+            qItem.harga_hitung = priceToSave;
+          }
+          upsertDbRecord(state.activeLine, part);
+          saveState();
+          renderAll();
+          showToast(data.message || "Harga berhasil disimpan ke Marketing (Tahap b).");
+        } catch (err) {
+          showToast(err.message || "Gagal menyimpan harga ke Marketing.");
+        } finally {
+          btnSyncNp.disabled = false;
+          btnSyncNp.textContent = "💾 Simpan Harga ke Marketing (Tahap b)";
+        }
+      });
+    }
+
+    hydrateNewPartsIntoState();
     renderAll();
   </script>
 </body>

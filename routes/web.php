@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\EpindoTableApiController;
 use App\Http\Controllers\Api\KPITerpadu\AdminAIController;
 use App\Http\Controllers\ApprovalController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CbdController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\DigitalSignatureController;
@@ -29,6 +30,9 @@ use App\Http\Controllers\ManagerPortalController;
 use App\Http\Controllers\MarketingController;
 use App\Http\Controllers\MarketingCsoController;
 use App\Http\Controllers\MeetingAuditController;
+use App\Http\Controllers\NewPartEngineeringController;
+use App\Http\Controllers\NewPartJigController;
+use App\Http\Controllers\NewPartNegotiationController;
 use App\Http\Controllers\OpacController;
 use App\Http\Controllers\OpacKpiController;
 use App\Http\Controllers\PeriodController;
@@ -185,7 +189,8 @@ Route::middleware('auth')->group(function () {
     Route::post('/system/sim-date', [AuthController::class, 'setSimulationDate'])->name('system.sim-date');
 
     // CBD Calculator & Form Penawaran (kalkulasi harga jasa electroplating).
-    Route::view('/cbd', 'cbd.index')->name('cbd.index');
+    Route::get('/cbd', [CbdController::class, 'index'])->name('cbd.index');
+    Route::post('/cbd/new-parts/{newPart}/sync-price', [CbdController::class, 'syncNewPartPrice'])->name('cbd.new-parts.sync-price');
 
     /*
     |----------------------------------------------------------------------
@@ -346,12 +351,32 @@ Route::middleware('auth')->group(function () {
     // Modul Marketing & CSO (Part Regular PO/Forecast, Kontrol CSO & Workflow New Part 6 Tahap a -> f).
     Route::prefix('marketing-cso')->name('marketing-cso.')->group(function () {
         Route::get('/', [MarketingCsoController::class, 'index'])->name('index');
+        Route::get('/new-parts/pipeline', [MarketingCsoController::class, 'newPartPipeline'])->name('new-parts.pipeline');
+        Route::get('/new-parts/create', [MarketingCsoController::class, 'createNewPart'])->name('new-parts.create');
         Route::post('/new-parts', [MarketingCsoController::class, 'storeNewPart'])->name('new-parts.store');
         Route::post('/new-parts/{newPart}/price', [MarketingCsoController::class, 'calculatePrice'])->name('new-parts.price');
         Route::post('/new-parts/{newPart}/quotation', [MarketingCsoController::class, 'sendQuotation'])->name('new-parts.quotation');
-        Route::post('/new-parts/{newPart}/trial', [MarketingCsoController::class, 'recordTrial'])->name('new-parts.trial');
+        Route::post('/new-parts/{newPart}/trial', [NewPartEngineeringController::class, 'recordTrial'])->name('new-parts.trial');
+        Route::get('/new-parts/{newPart}/engineering', [NewPartEngineeringController::class, 'show'])->name('new-parts.engineering');
+        Route::post('/new-parts/{newPart}/engineering/save', [NewPartEngineeringController::class, 'save'])->name('new-parts.engineering.save');
+        Route::post('/new-parts/{newPart}/engineering/approve', [NewPartEngineeringController::class, 'approve'])->name('new-parts.engineering.approve');
+        Route::post('/new-parts/{newPart}/engineering/unlock', [NewPartEngineeringController::class, 'unlock'])->name('new-parts.engineering.unlock');
+        Route::post('/new-parts/{newPart}/engineering/sign-quality', [NewPartEngineeringController::class, 'signQuality'])->name('new-parts.engineering.sign-quality');
+        Route::get('/new-parts/{newPart}/negotiation', [NewPartNegotiationController::class, 'show'])->name('new-parts.negotiation');
+        Route::post('/new-parts/{newPart}/negotiation/save', [NewPartNegotiationController::class, 'save'])->name('new-parts.negotiation.save');
+        Route::post('/new-parts/{newPart}/negotiation/sign', [NewPartNegotiationController::class, 'sign'])->name('new-parts.negotiation.sign');
+        Route::post('/new-parts/{newPart}/negotiation/unlock', [NewPartNegotiationController::class, 'unlock'])->name('new-parts.negotiation.unlock');
+        Route::get('/new-parts/{newPart}/jig-request', [NewPartJigController::class, 'show'])->name('new-parts.jig-request');
+        Route::post('/new-parts/{newPart}/jig-request/marketing', [NewPartJigController::class, 'saveMarketing'])->name('new-parts.jig-request.marketing');
+        Route::post('/new-parts/{newPart}/jig-request/engineering', [NewPartJigController::class, 'saveEngineering'])->name('new-parts.jig-request.engineering');
+        Route::post('/new-parts/{newPart}/jig-request/reopen', [NewPartJigController::class, 'reopen'])->name('new-parts.jig-request.reopen');
+        Route::get('/new-parts/{newPart}/jig-request/evidence', [NewPartJigController::class, 'showEvidence'])->name('new-parts.jig-request.evidence');
         Route::post('/new-parts/{newPart}/approval', [MarketingCsoController::class, 'customerApproval'])->name('new-parts.approval');
+        Route::post('/new-parts/{newPart}/approval/unlock', [MarketingCsoController::class, 'unlockCustomerApproval'])->name('new-parts.approval.unlock');
+        Route::post('/new-parts/{newPart}/cancel', [MarketingCsoController::class, 'cancelNewPart'])->name('new-parts.cancel');
+        Route::post('/new-parts/{newPart}/restore', [MarketingCsoController::class, 'restoreNewPart'])->name('new-parts.restore');
         Route::post('/new-parts/{newPart}/promote', [MarketingCsoController::class, 'promoteToRegular'])->name('new-parts.promote');
+        Route::get('/regular-parts/export-erp', [MarketingCsoController::class, 'exportRegularPartsErp'])->name('regular-parts.export-erp');
     });
 
     // Modul Utility (Air, Listrik, BBM) - Dashboard Biaya Utilitas Perusahaan.
@@ -654,6 +679,21 @@ Route::middleware('auth')->group(function () {
     Route::prefix('qa-schedule')->name('qa-schedule.')->group(function () {
         Route::get('/', [QaScheduleController::class, 'index'])->name('index');
         Route::get('/export-excel', [QaScheduleController::class, 'exportExcel'])->name('export-excel');
+        Route::get('/thickness-daily', [QaScheduleController::class, 'thicknessDailyPage'])->name('thickness-daily.index');
+        Route::get('/thickness-daily/search-customers', [QaScheduleController::class, 'searchThicknessCustomers'])->name('thickness-daily.search-customers');
+        Route::get('/thickness-daily/search-parts', [QaScheduleController::class, 'searchThicknessParts'])->name('thickness-daily.search-parts');
+        Route::post('/thickness-daily', [QaScheduleController::class, 'storeThicknessDaily'])->name('thickness-daily.store');
+        Route::get('/thickness-daily/{sheetId}/print', [QaScheduleController::class, 'printThicknessDaily'])->name('thickness-daily.print');
+        Route::post('/thickness-daily/{sheetId}/approve', [QaScheduleController::class, 'approveThicknessDaily'])->name('thickness-daily.approve');
+        Route::post('/thickness-daily/{sheetId}/unlock', [QaScheduleController::class, 'unlockThicknessDaily'])->name('thickness-daily.unlock');
+        Route::get('/thickness-daily/{sheetId}/attachment/{rowIndex}', [QaScheduleController::class, 'downloadThicknessAttachment'])->name('thickness-daily.attachment');
+        Route::get('/thickness-customer-reports', [QaScheduleController::class, 'customerThicknessIndex'])->name('thickness-customer.index');
+        Route::get('/thickness-customer-reports/latest-sketch', [QaScheduleController::class, 'latestCustomerThicknessSketch'])->name('thickness-customer.latest-sketch');
+        Route::post('/thickness-customer-reports', [QaScheduleController::class, 'storeCustomerThickness'])->name('thickness-customer.store');
+        Route::get('/thickness-customer-reports/{reportId}/print', [QaScheduleController::class, 'printCustomerThickness'])->name('thickness-customer.print');
+        Route::post('/thickness-customer-reports/{reportId}/approve', [QaScheduleController::class, 'approveCustomerThickness'])->name('thickness-customer.approve');
+        Route::post('/thickness-customer-reports/{reportId}/unlock', [QaScheduleController::class, 'unlockCustomerThickness'])->name('thickness-customer.unlock');
+        Route::get('/thickness-customer-reports/{reportId}/sketch', [QaScheduleController::class, 'showCustomerThicknessSketch'])->name('thickness-customer.sketch');
         Route::middleware('role:super_admin,management,division_head')->group(function () {
             Route::post('/generate', [QaScheduleController::class, 'generate'])->name('generate');
             Route::post('/generate-month', [QaScheduleController::class, 'generateMonth'])->name('generate-month');
@@ -692,6 +732,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/records/calibration/{record}/approve', [InstrumentCalibrationController::class, 'approveCalibration'])->name('records.calibration.approve');
         Route::post('/records/calibration/{record}/unlock', [InstrumentCalibrationController::class, 'unlockCalibration'])->name('records.calibration.unlock');
         Route::post('/records/verification', [InstrumentCalibrationController::class, 'storeVerification'])->name('records.verification.store');
+        Route::post('/records/verification-thermo', [InstrumentCalibrationController::class, 'storeThermoVerification'])->name('records.verification-thermo.store');
+        Route::get('/thermo-sheets/{sheetId}/print', [InstrumentCalibrationController::class, 'printThermoVerification'])->name('thermo-sheets.print');
+        Route::post('/thermo-sheets/{sheetId}/approve', [InstrumentCalibrationController::class, 'approveThermoSheet'])->name('thermo-sheets.approve');
         Route::post('/records/verification/{record}/approve', [InstrumentCalibrationController::class, 'approveVerification'])->name('records.verification.approve');
         Route::post('/records/verification/{record}/unlock', [InstrumentCalibrationController::class, 'unlockVerification'])->name('records.verification.unlock');
         Route::post('/records/verification/{record}/reviewed', [InstrumentCalibrationController::class, 'markVerificationReviewed'])->name('records.verification.reviewed');

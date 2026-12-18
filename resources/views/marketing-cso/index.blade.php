@@ -5,6 +5,17 @@
 
 @section('content')
 <div class="space-y-4">
+    @if(session('new_part_id'))
+        <div class="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs shadow-2xs">
+            <div class="text-amber-950 font-semibold">
+                ⏳ New Part sudah otomatis masuk ke <b>Daftar Item CBD</b> dengan status <b>Menunggu dihitung harga</b> dan siap dilengkapi di form perhitungan.
+            </div>
+            <a href="{{ route('cbd.index', ['new_part' => session('new_part_id')]) }}" class="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-extrabold transition shrink-0">
+                Buka &amp; Hitung di CBD →
+            </a>
+        </div>
+    @endif
+
     {{-- Header + Filter --}}
     <div class="bg-white rounded-xl border border-[#e3e6f0] p-4 shadow-2xs space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -153,7 +164,13 @@
                                         <div>{{ number_format((float) $pi->qty_po, 0, ',', '.') }}</div>
                                         <div class="text-[10px] {{ (float) $pi->sisa_qty > 0 ? 'text-amber-700 font-bold' : 'text-emerald-700' }}">Sisa: {{ number_format((float) $pi->sisa_qty, 0, ',', '.') }}</div>
                                     </td>
-                                    <td class="py-1.5 px-3 text-right font-mono font-bold">Rp {{ number_format((float) $pi->price_part, 0, ',', '.') }}</td>
+                                    <td class="py-1.5 px-3 text-right font-mono font-bold">
+                                        @if($canViewCbdPrice)
+                                            Rp {{ number_format((float) $pi->price_part, 0, ',', '.') }}
+                                        @else
+                                            <span class="text-slate-400 text-[10px] font-sans">🔒 Terbatas</span>
+                                        @endif
+                                    </td>
                                 </tr>
                             @empty
                                 <tr><td colspan="4" class="py-8 text-center text-slate-400">Tidak ada PO Customer pada periode ini.</td></tr>
@@ -189,7 +206,13 @@
                                         <div class="text-[10px] text-slate-400">{{ $fi->keterangan ?: '-' }}</div>
                                     </td>
                                     <td class="py-1.5 px-3 text-right font-mono font-bold">{{ number_format((float) $fi->qty, 0, ',', '.') }}</td>
-                                    <td class="py-1.5 px-3 text-right font-mono">Rp {{ number_format((float) $fi->pricetotal, 0, ',', '.') }}</td>
+                                    <td class="py-1.5 px-3 text-right font-mono">
+                                        @if($canViewCbdPrice)
+                                            Rp {{ number_format((float) $fi->pricetotal, 0, ',', '.') }}
+                                        @else
+                                            <span class="text-slate-400 text-[10px] font-sans">🔒 Terbatas</span>
+                                        @endif
+                                    </td>
                                 </tr>
                             @empty
                                 <tr><td colspan="4" class="py-8 text-center text-slate-400">Tidak ada Forecast pada periode ini.</td></tr>
@@ -302,154 +325,280 @@
 
     {{-- TAB 3: NEW PART WORKFLOW (6 TAHAP a -> f) --}}
     @elseif($tab === 'new-part')
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {{-- Form 2a: Terima Gambar / Part --}}
-            <div class="lg:col-span-4 bg-white rounded-xl border border-[#e3e6f0] p-4 shadow-2xs space-y-3">
-                <div>
-                    <h2 class="text-sm font-extrabold text-[#4e73df]">a. Terima Gambar / Sample New Part</h2>
-                    <p class="text-[11px] text-slate-500">Staff Marketing menginput part baru yang diterima dari customer.</p>
-                </div>
-                <form method="POST" action="{{ route('marketing-cso.new-parts.store') }}" class="space-y-2.5 text-xs">
-                    @csrf
-                    <div class="grid grid-cols-3 gap-2">
-                        <div>
-                            <label class="block font-bold text-slate-600 mb-1">Kode Cust</label>
-                            <input type="text" name="customer_code" placeholder="YSI / KMR" class="w-full px-2 py-1.5 border border-[#d1d3e2] rounded-lg font-mono">
-                        </div>
-                        <div class="col-span-2">
-                            <label class="block font-bold text-slate-600 mb-1">Nama Customer *</label>
-                            <input type="text" name="customer_name" required placeholder="PT ..." class="w-full px-2 py-1.5 border border-[#d1d3e2] rounded-lg">
-                        </div>
-                    </div>
-                    <div class="grid grid-cols-2 gap-2">
-                        <div>
-                            <label class="block font-bold text-slate-600 mb-1">Nama Part *</label>
-                            <input type="text" name="part_name" required class="w-full px-2 py-1.5 border border-[#d1d3e2] rounded-lg">
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-600 mb-1">Part No / Drawing Ref</label>
-                            <input type="text" name="part_no" placeholder="DRW-..." class="w-full px-2 py-1.5 border border-[#d1d3e2] rounded-lg font-mono">
-                        </div>
-                    </div>
-                    <div class="grid grid-cols-3 gap-2">
-                        <div>
-                            <label class="block font-bold text-slate-600 mb-1">Warna</label>
-                            <input type="text" name="warna" value="Black" class="w-full px-2 py-1.5 border border-[#d1d3e2] rounded-lg">
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-600 mb-1">Mikron *</label>
-                            <input type="number" step="0.1" min="0.1" name="mikron" value="8" required class="w-full px-2 py-1.5 border border-[#d1d3e2] rounded-lg font-mono">
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-600 mb-1">Luas (dm²) *</label>
-                            <input type="number" step="0.01" min="0" name="luas_dm2" value="1.5" required class="w-full px-2 py-1.5 border border-[#d1d3e2] rounded-lg font-mono">
-                        </div>
-                    </div>
-                    <div class="grid grid-cols-2 gap-2">
-                        <div>
-                            <label class="block font-bold text-slate-600 mb-1">Standar Line *</label>
-                            <select name="standar_line" class="w-full px-2 py-1.5 border border-[#d1d3e2] rounded-lg font-bold">
-                                @foreach(['PZ6', 'PZIR', 'PN1', 'PBR', 'PHC', 'PEN'] as $ln)
-                                    <option value="{{ $ln }}">{{ $ln }}</option>
-                                @endforeach
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block font-bold text-slate-600 mb-1">Tgl Terima Gambar *</label>
-                            <input type="date" name="tgl_terima_gambar" value="{{ now()->toDateString() }}" required class="w-full px-2 py-1.5 border border-[#d1d3e2] rounded-lg">
-                        </div>
-                    </div>
-                    <input type="text" name="spesifikasi" placeholder="Spesifikasi teknis (material, SST, dll)" class="w-full px-2 py-1.5 border border-[#d1d3e2] rounded-lg">
-                    <button type="submit" class="w-full py-2 btn-epindo-green rounded-lg font-extrabold">Simpan Penerimaan Gambar (a)</button>
-                </form>
+        {{-- RINGKASAN KPI SLA, LEAD-TIME & MONITORING JIG NEW PART --}}
+        @php $nm = $newPartMetrics ?? []; @endphp
+        <div class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-6 gap-2.5">
+            <div class="bg-white rounded-xl border border-[#e3e6f0] p-3 shadow-2xs">
+                <div class="text-[10px] font-bold uppercase text-slate-500">New Part Aktif</div>
+                <div class="text-xl font-extrabold font-mono text-[#1B365D] mt-0.5">{{ $nm['active'] ?? 0 }} <span class="text-[10px] font-normal text-slate-400">/ {{ $nm['total'] ?? 0 }}</span></div>
+                <div class="text-[10px] text-slate-500 mt-0.5">Regular: <b class="text-emerald-700">{{ $nm['promoted'] ?? 0 }}</b> · Batal: <b class="text-rose-700">{{ $nm['cancelled'] ?? 0 }}</b></div>
             </div>
-
-            {{-- Pipeline New Part (Tahap b s/d f) --}}
-            <div class="lg:col-span-8 bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden">
-                <div class="px-4 py-3 border-b border-[#e3e6f0]">
-                    <h2 class="text-sm font-extrabold text-slate-800">Pipeline New Part (b. Hitung Harga → c. Penawaran → d. Trial Engineering → e. Approval Customer → f. Master Regular)</h2>
+            <div class="bg-white rounded-xl border border-[#e3e6f0] p-3 shadow-2xs">
+                <div class="text-[10px] font-bold uppercase text-slate-500">Menunggu CBD</div>
+                <div class="text-xl font-extrabold font-mono {{ ($nm['waiting_cbd'] ?? 0) > 0 ? 'text-amber-700' : 'text-emerald-700' }} mt-0.5">{{ $nm['waiting_cbd'] ?? 0 }}</div>
+                <div class="text-[10px] text-slate-500 mt-0.5">Tahap b: Hitung Harga</div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#e3e6f0] p-3 shadow-2xs">
+                <div class="text-[10px] font-bold uppercase text-slate-500">Trial / QC Pending</div>
+                <div class="text-xl font-extrabold font-mono {{ ($nm['waiting_trial_qc'] ?? 0) > 0 ? 'text-indigo-700' : 'text-emerald-700' }} mt-0.5">{{ $nm['waiting_trial_qc'] ?? 0 }}</div>
+                <div class="text-[10px] text-slate-500 mt-0.5">Menunggu SPV QC / Ka.Eng</div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#e3e6f0] p-3 shadow-2xs">
+                <div class="text-[10px] font-bold uppercase text-slate-500">Rata-rata Lead Time</div>
+                <div class="text-xl font-extrabold font-mono text-slate-800 mt-0.5">{{ number_format((float) ($nm['avg_lead_days'] ?? 0), 1, ',', '.') }} <span class="text-xs font-bold text-slate-500">Hari</span></div>
+                <div class="text-[10px] text-slate-500 mt-0.5">Terima Gambar → Regular</div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#e3e6f0] p-3 shadow-2xs">
+                <div class="text-[10px] font-bold uppercase text-slate-500">Monitoring Jig</div>
+                <div class="text-xl font-extrabold font-mono text-slate-800 mt-0.5">{{ $nm['jig_closed'] ?? 0 }}<span class="text-xs text-slate-400">/{{ $nm['jig_needed'] ?? 0 }}</span></div>
+                <div class="text-[10px] text-slate-500 mt-0.5">
+                    Open: <b class="text-amber-700">{{ $nm['jig_open'] ?? 0 }}</b>
+                    @if(($nm['jig_overdue'] ?? 0) > 0)
+                        · <b class="text-rose-700">Overdue: {{ $nm['jig_overdue'] }}</b>
+                    @endif
                 </div>
-                <div class="divide-y divide-[#e3e6f0]">
-                    @forelse($newParts as $np)
-                        <div class="p-4 space-y-2.5 text-xs">
-                            <div class="flex flex-wrap items-center justify-between gap-2">
-                                <div>
-                                    <span class="font-mono font-bold text-[#4e73df]">{{ $np->code }}</span> ·
-                                    <span class="font-extrabold text-slate-900">{{ $np->part_name }}</span>
-                                    <span class="text-slate-500">({{ $np->customer_name }} · Line {{ $np->standar_line }} · {{ $np->warna }} {{ $np->mikron }}μm · {{ $np->luas_dm2 }} dm²)</span>
-                                </div>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold {{ $np->stage === 'promoted_regular' ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-800' }}">
-                                    {{ strtoupper(str_replace('_', ' ', $np->stage)) }}
-                                </span>
-                            </div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#e3e6f0] p-3 shadow-2xs">
+                <div class="text-[10px] font-bold uppercase text-slate-500">Budget vs Aktual Jig</div>
+                @if(($nm['jig_budget_total'] ?? 0) > 0)
+                    @php $jVar = (float) ($nm['jig_variance'] ?? 0); @endphp
+                    <div class="text-sm font-extrabold font-mono {{ $jVar >= 0 ? 'text-emerald-700' : 'text-rose-700' }} mt-1">
+                        {{ $jVar >= 0 ? 'Hemat' : 'Over' }} Rp {{ number_format(abs($jVar), 0, ',', '.') }}
+                    </div>
+                    <div class="text-[9.5px] font-mono text-slate-500 mt-0.5">
+                        Akt Rp {{ number_format((float) ($nm['jig_actual_total'] ?? 0), 0, ',', '.') }} / Bud Rp {{ number_format((float) ($nm['jig_budget_total'] ?? 0), 0, ',', '.') }}
+                    </div>
+                @else
+                    <div class="text-sm font-bold text-slate-400 mt-1">—</div>
+                    <div class="text-[10px] text-slate-400">Belum ada budget Jig</div>
+                @endif
+            </div>
+        </div>
 
-                            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 bg-[#f8f9fc] p-2.5 rounded-lg border border-[#e3e6f0]">
-                                {{-- b. Hitung Harga --}}
-                                <form method="POST" action="{{ route('marketing-cso.new-parts.price', $np) }}" class="flex items-center gap-1.5">
-                                    @csrf
-                                    <span class="font-bold text-slate-600 w-24 shrink-0">b. Harga (Rp):</span>
-                                    <input type="number" step="1" min="1" name="harga_hitung" value="{{ $np->harga_hitung }}" placeholder="Hitung harga" required class="flex-1 px-2 py-1 border border-[#d1d3e2] bg-white rounded font-mono">
-                                    <button type="submit" class="px-2 py-1 bg-slate-700 text-white rounded font-bold text-[10.5px]">Simpan</button>
-                                </form>
-
-                                {{-- c. Kirim Penawaran --}}
-                                <form method="POST" action="{{ route('marketing-cso.new-parts.quotation', $np) }}" class="flex items-center gap-1.5">
-                                    @csrf
-                                    <span class="font-bold text-slate-600 w-24 shrink-0">c. Penawaran:</span>
-                                    <input type="text" name="no_penawaran" value="{{ $np->no_penawaran }}" placeholder="No. Penawaran" required class="flex-1 px-2 py-1 border border-[#d1d3e2] bg-white rounded font-mono">
-                                    <input type="date" name="tgl_penawaran" value="{{ $np->tgl_penawaran?->toDateString() ?? now()->toDateString() }}" required class="px-1.5 py-1 border border-[#d1d3e2] bg-white rounded">
-                                    <button type="submit" class="px-2 py-1 bg-blue-600 text-white rounded font-bold text-[10.5px]">Kirim</button>
-                                </form>
-
-                                {{-- d. Trial & Tes Engineering --}}
-                                <form method="POST" action="{{ route('marketing-cso.new-parts.trial', $np) }}" class="flex items-center gap-1.5">
-                                    @csrf
-                                    <span class="font-bold text-slate-600 w-24 shrink-0">d. Trial Eng:</span>
-                                    <select name="hasil_trial_engineering" class="px-2 py-1 border border-[#d1d3e2] bg-white rounded font-bold">
-                                        <option value="ok" @selected($np->hasil_trial_engineering === 'ok')>OK</option>
-                                        <option value="ng" @selected($np->hasil_trial_engineering === 'ng')>NG</option>
-                                    </select>
-                                    <input type="hidden" name="tgl_trial" value="{{ now()->toDateString() }}">
-                                    <input type="text" name="catatan_engineering" value="{{ $np->catatan_engineering }}" placeholder="Hasil tes..." class="flex-1 px-2 py-1 border border-[#d1d3e2] bg-white rounded">
-                                    <button type="submit" class="px-2 py-1 bg-amber-600 text-white rounded font-bold text-[10.5px]">Update</button>
-                                </form>
-
-                                {{-- e. Approval Harga Customer --}}
-                                <form method="POST" action="{{ route('marketing-cso.new-parts.approval', $np) }}" class="flex items-center gap-1.5">
-                                    @csrf
-                                    <span class="font-bold text-slate-600 w-24 shrink-0">e. Appr Cust:</span>
-                                    <select name="approval_customer" class="px-2 py-1 border border-[#d1d3e2] bg-white rounded font-bold">
-                                        <option value="approved" @selected($np->approval_customer === 'approved')>Approved</option>
-                                        <option value="rejected" @selected($np->approval_customer === 'rejected')>Rejected</option>
-                                    </select>
-                                    <input type="hidden" name="tgl_approval_customer" value="{{ now()->toDateString() }}">
-                                    <input type="number" step="1" name="harga_approved" value="{{ $np->harga_approved ?? $np->harga_hitung }}" placeholder="Harga Deal" class="w-24 px-2 py-1 border border-[#d1d3e2] bg-white rounded font-mono">
-                                    <button type="submit" class="px-2 py-1 bg-indigo-600 text-white rounded font-bold text-[10.5px]">Simpan</button>
-                                </form>
-                            </div>
-
-                            {{-- f. Masuk ke Data Master sebagai Part Regular --}}
-                            <div class="flex items-center justify-between pt-1">
-                                <span class="text-[11px] text-slate-500">
-                                    Trial Eng: <b class="{{ $np->hasil_trial_engineering === 'ok' ? 'text-emerald-700' : 'text-amber-700' }}">{{ strtoupper($np->hasil_trial_engineering) }}</b> ·
-                                    Approval Customer: <b class="{{ $np->approval_customer === 'approved' ? 'text-emerald-700' : 'text-amber-700' }}">{{ strtoupper($np->approval_customer) }}</b>
-                                </span>
-                                @if($np->stage !== 'promoted_regular')
-                                    <form method="POST" action="{{ route('marketing-cso.new-parts.promote', $np) }}">
-                                        @csrf
-                                        <button type="submit" class="px-3 py-1.5 btn-epindo-green rounded-lg font-extrabold text-[11px]">
-                                            f. Masukkan ke Master Part Regular →
-                                        </button>
-                                    </form>
-                                @else
-                                    <span class="text-emerald-700 font-extrabold text-[11px]">✓ Sudah Bergabung di Master Part Regular</span>
-                                @endif
-                            </div>
-                        </div>
-                    @empty
-                        <div class="p-8 text-center text-slate-400">Belum ada New Part. Input penerimaan gambar pada form di sebelah kiri.</div>
-                    @endforelse
+        {{-- TABEL ARSIP & DATA APPROVAL NEW PART PER STEP (MUDAH DIBUKA) --}}
+        <div class="bg-white rounded-xl border border-[#e3e6f0] shadow-2xs overflow-hidden">
+            <div class="px-4 py-3 bg-[#f8f9fc] border-b border-[#e3e6f0] space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="text-sm font-extrabold text-slate-800">📂 Tabel Arsip &amp; Data Approval New Part per Step (a → f)</h2>
+                        <p class="text-[11px] text-slate-500">Semua data New Part dan dokumen tiap tahap yang sudah di-approval tersimpan rapi di tabel ini dan dapat langsung dibuka per dokumen.</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="px-2.5 py-1 rounded-full bg-blue-50 text-[#4e73df] text-[11px] font-extrabold font-mono">{{ $newParts->count() }} Ditampilkan</span>
+                        <a href="{{ route('marketing-cso.new-parts.create') }}"
+                           style="background:#047857; color:#ffffff; padding:6px 14px; border-radius:7px; font-size:12px; font-weight:800; text-decoration:none; display:inline-flex; align-items:center; gap:5px;">
+                            + Tambah New Part
+                        </a>
+                        <a href="{{ route('marketing-cso.new-parts.pipeline') }}" class="px-3 py-1.5 rounded-lg bg-[#1B365D] hover:bg-[#142947] text-white text-xs font-extrabold transition">
+                            ⚙️ Buka Halaman Pipeline (b → f) →
+                        </a>
+                    </div>
                 </div>
+                {{-- Filter Cepat Status New Part --}}
+                <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70 text-[10.5px]">
+                    <span class="font-bold text-slate-500 mr-1">Filter Tahap:</span>
+                    @foreach([
+                        'all' => 'Semua ('.($nm['total'] ?? 0).')',
+                        'active' => 'Aktif ('.($nm['active'] ?? 0).')',
+                        'waiting_cbd' => 'Menunggu CBD ('.($nm['waiting_cbd'] ?? 0).')',
+                        'trial_qc' => 'Trial/QC Pending ('.($nm['waiting_trial_qc'] ?? 0).')',
+                        'approved' => 'Approved Cust.',
+                        'promoted' => 'Regular ('.($nm['promoted'] ?? 0).')',
+                        'cancelled' => 'Batal ('.($nm['cancelled'] ?? 0).')',
+                    ] as $stKey => $stLabel)
+                        <a href="{{ route('marketing-cso.index', array_merge(request()->query(), ['tab' => 'new-part', 'stage' => $stKey])) }}"
+                           style="padding:3px 9px; border-radius:999px; font-weight:700; text-decoration:none; {{ ($stageFilter ?? 'all') === $stKey ? 'background:#1B365D; color:#ffffff;' : 'background:#ffffff; color:#475569; border:1px solid #cbd5e1;' }}">
+                            {{ $stLabel }}
+                        </a>
+                    @endforeach
+                </div>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-[11px]">
+                    <thead>
+                        <tr class="bg-slate-50 text-slate-700 font-extrabold border-b border-[#e3e6f0]">
+                            <th class="py-2 px-3">Kode / Part / Customer</th>
+                            <th class="py-2 px-2 text-center">a. Gambar</th>
+                            <th class="py-2 px-2 text-center">b. Harga (CBD)</th>
+                            <th class="py-2 px-2 text-center">Investasi Jig</th>
+                            <th class="py-2 px-2 text-center">Target Maspro</th>
+                            <th class="py-2 px-2 text-center">c. Penawaran</th>
+                            <th class="py-2 px-2 text-center">d. Trial &amp; QCPC (Approved)</th>
+                            <th class="py-2 px-2 text-center">e. Appr. Customer</th>
+                            <th class="py-2 px-2 text-center">f. Regular</th>
+                            <th class="py-2 px-3 text-center">Riwayat Step</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-[#e3e6f0]">
+                        @forelse($newParts as $np)
+                            @php
+                                $eSum = $engineeringSummaries[$np->id] ?? ['trial_approved' => false, 'qcpc_approved' => false, 'quality_signed' => false, 'quality_judgement' => null, 'quality_signer' => null, 'fully_approved' => false, 'ka_eng_name' => null];
+                                $nSum = $negotiationSummaries[$np->id] ?? ['saved' => false, 'harga_deal' => null, 'mkt_signed' => false, 'prod_signed' => false, 'fully_signed' => false];
+                            @endphp
+                            <tr class="hover:bg-slate-50/70 align-top">
+                                <td class="py-2 px-3">
+                                    <div class="font-mono font-extrabold text-[#4e73df]">{{ $np->code }}</div>
+                                    <div class="font-bold text-slate-900">{{ $np->part_name }}</div>
+                                    <div class="text-[10px] text-slate-500">{{ $np->customer_name }} · <b>{{ $np->standar_line }}</b> · {{ $np->warna ?: '-' }} {{ $np->mikron }}µm</div>
+                                </td>
+                                <td class="py-2 px-2 text-center">
+                                    @php
+                                        $partPhoto = !empty($eSum['drawing_image'])
+                                            ? $eSum['drawing_image']
+                                            : ((is_string($np->drawing_ref) && str_starts_with($np->drawing_ref, 'uploads/')) ? $np->drawing_ref : null);
+                                    @endphp
+                                    @if($partPhoto)
+                                        <a href="{{ asset($partPhoto) }}" target="_blank" title="Klik untuk melihat gambar/foto ukuran penuh" class="inline-block mb-1">
+                                            <img src="{{ asset($partPhoto) }}" alt="Foto {{ $np->part_name }}" class="w-12 h-12 object-cover rounded-lg border border-slate-300 shadow-2xs mx-auto hover:scale-105 transition">
+                                        </a>
+                                    @endif
+                                    <div>
+                                        <span class="inline-block px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">✓ Diterima</span>
+                                    </div>
+                                    <div class="text-[10px] font-mono text-slate-500 mt-0.5">{{ $np->tgl_terima_gambar?->format('d/m/Y') ?? '-' }}</div>
+                                </td>
+                                <td class="py-2 px-2 text-center">
+                                    @if($canViewCbdPrice)
+                                        @if($np->harga_hitung && (float) $np->harga_hitung > 0)
+                                            <div class="font-mono font-extrabold text-emerald-700">Rp {{ number_format((float) $np->harga_hitung, 0, ',', '.') }}</div>
+                                        @else
+                                            <span class="inline-block px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-bold">Menunggu</span>
+                                        @endif
+                                        <div class="mt-1">
+                                            <a href="{{ route('cbd.index', ['new_part' => $np->id]) }}" class="inline-block px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold text-[10px]">Buka CBD →</a>
+                                        </div>
+                                    @else
+                                        <span class="inline-block px-2 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200 font-bold text-[10px]" title="Khusus Staff Marketing, Ka.Div Marketing/Engineering/Produksi & Super Admin">🔒 Terbatas</span>
+                                    @endif
+                                </td>
+                                @php
+                                    $cbdMeta = is_array($eSum['cbd_meta'] ?? null) ? $eSum['cbd_meta'] : [];
+                                    $jigReq = is_array($eSum['jig_request'] ?? null) ? $eSum['jig_request'] : [];
+                                    $jigReqStatus = $jigReq['status'] ?? null;
+                                    $jigNeed = $cbdMeta['jig_need'] ?? null;
+                                    $jigOwner = $cbdMeta['jig_owner'] ?? null;
+                                    $totalJigs = (int) ($cbdMeta['total_jigs'] ?? ($cbdMeta['jig_qty'] ?? 0));
+                                    $targetMaspro = $cbdMeta['target_masspro'] ?? null;
+                                    $forecastBln = (int) ($cbdMeta['forecast_bln'] ?? 0);
+                                @endphp
+                                <td class="py-2 px-2 text-center space-y-1">
+                                    @if($jigNeed === 'Perlu')
+                                        <span style="display:inline-block; padding:1px 6px; border-radius:4px; font-size:9.5px; font-weight:800; {{ $jigOwner === 'Customer' ? 'background:#dbeafe; color:#1e40af; border:1px solid #93c5fd;' : 'background:#fef3c7; color:#92400e; border:1px solid #fcd34d;' }}">
+                                            Perlu · {{ $jigOwner === 'Customer' ? 'Customer' : 'PT. EPINDO' }}
+                                        </span>
+                                        <div class="text-[9.5px] text-slate-600 leading-tight">
+                                            {{ $jigOwner === 'Customer' ? 'Investasi oleh Customer' : 'Investasi oleh PT. ELEKTROPLATING SUPERINDO' }}
+                                        </div>
+                                        @if($totalJigs > 0)
+                                            <div class="text-[9.5px] font-mono font-bold text-slate-700">{{ number_format($totalJigs, 0, ',', '.') }} Unit Jig</div>
+                                        @endif
+                                        <div>
+                                            <a href="{{ route('marketing-cso.new-parts.jig-request', $np) }}"
+                                               style="display:inline-block; padding:2px 7px; border-radius:4px; font-size:9.5px; font-weight:800; text-decoration:none; {{ $jigReqStatus === 'closed' ? 'background:#dcfce7; color:#166534; border:1px solid #86efac;' : ($jigReqStatus === 'open' ? 'background:#fef3c7; color:#92400e; border:1px solid #fcd34d;' : 'background:#1e3a8a; color:#ffffff;') }}">
+                                                🛠️ Form Jig {{ $jigReqStatus === 'closed' ? '(✓ Closed)' : ($jigReqStatus === 'open' ? '(⏳ Open)' : '→') }}
+                                            </a>
+                                        </div>
+                                    @elseif($jigNeed === 'Tidak Perlu')
+                                        <span class="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">Tidak Perlu</span>
+                                    @else
+                                        <span class="text-slate-400 text-[10px]">—</span>
+                                    @endif
+                                </td>
+                                <td class="py-2 px-2 text-center">
+                                    @if($targetMaspro)
+                                        <div class="font-mono font-extrabold text-slate-900">{{ $targetMaspro }}</div>
+                                        @if($forecastBln > 0)
+                                            <div class="text-[9.5px] font-mono text-slate-500 mt-0.5">{{ number_format($forecastBln, 0, ',', '.') }} pcs/bln</div>
+                                        @endif
+                                    @else
+                                        <span class="text-slate-400 text-[10px]">—</span>
+                                    @endif
+                                </td>
+                                <td class="py-2 px-2 text-center">
+                                    @if($np->no_penawaran)
+                                        <div class="font-mono font-bold text-slate-800">{{ $np->no_penawaran }}</div>
+                                        <div class="text-[10px] text-slate-500">{{ $np->tgl_penawaran?->format('d/m/Y') ?? '' }}</div>
+                                    @else
+                                        <span class="text-slate-400 text-[10px]">Belum kirim</span>
+                                    @endif
+                                    @if($canViewCbdPrice)
+                                        <div class="mt-1">
+                                            <a href="{{ route('cbd.index', ['new_part' => $np->id, 'tab' => 'quot']) }}" class="inline-block px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold text-[10px]">Form Penawaran →</a>
+                                        </div>
+                                    @endif
+                                </td>
+                                <td class="py-2 px-2 text-center space-y-1">
+                                    <div class="flex flex-wrap justify-center gap-1">
+                                        <span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold {{ $eSum['quality_signed'] ? ($eSum['quality_judgement'] === 'OK' ? 'bg-emerald-100 text-emerald-900' : 'bg-red-100 text-red-800') : 'bg-slate-100 text-slate-500' }}">
+                                            QC: {{ $eSum['quality_signed'] ? $eSum['quality_judgement'] : 'Pending' }}
+                                        </span>
+                                        <span class="px-1.5 py-0.5 rounded text-[9.5px] font-bold {{ $eSum['fully_approved'] ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-50 text-amber-800' }}">
+                                            Ka.Eng: {{ $eSum['fully_approved'] ? '✓' : 'Pending' }}
+                                        </span>
+                                    </div>
+                                    <div class="flex flex-wrap justify-center gap-1">
+                                        <a href="{{ route('marketing-cso.new-parts.engineering', ['newPart' => $np, 'doc' => 'trial']) }}" class="px-1.5 py-0.5 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold text-[9.5px]">📋 Trial</a>
+                                        <a href="{{ route('marketing-cso.new-parts.engineering', ['newPart' => $np, 'doc' => 'qcpc']) }}" class="px-1.5 py-0.5 rounded bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 font-bold text-[9.5px]">📑 QCPC</a>
+                                        <a href="{{ route('marketing-cso.new-parts.engineering', ['newPart' => $np, 'doc' => 'qcpc-cover']) }}" class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-[9.5px]">📄 Sampul</a>
+                                    </div>
+                                </td>
+                                <td class="py-2 px-2 text-center space-y-1">
+                                    @if($np->approval_customer === 'approved')
+                                        <span class="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-extrabold text-[10px]">✓ APPROVED</span>
+                                        @if($canViewCbdPrice && $np->harga_approved)
+                                            <div class="font-mono text-[10px] font-bold text-emerald-700">Rp {{ number_format((float) $np->harga_approved, 0, ',', '.') }}</div>
+                                        @endif
+                                    @elseif($np->approval_customer === 'rejected')
+                                        <span class="inline-block px-2 py-0.5 rounded bg-red-100 text-red-800 font-extrabold text-[10px]">✗ REJECTED</span>
+                                    @else
+                                        <span class="text-slate-400 text-[10px]">Pending</span>
+                                    @endif
+                                    @if($canViewCbdPrice)
+                                        <div>
+                                            <a href="{{ route('marketing-cso.new-parts.negotiation', $np) }}" class="inline-block px-2 py-0.5 rounded font-bold text-[9.5px] border transition {{ $nSum['fully_signed'] ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300' }}">
+                                                🤝 Negosiasi {{ $nSum['fully_signed'] ? '(✓ 2 Ka.Div)' : '→' }}
+                                            </a>
+                                        </div>
+                                    @endif
+                                </td>
+                                <td class="py-2 px-2 text-center">
+                                    @if($np->stage === 'promoted_regular')
+                                        <span class="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-extrabold text-[10px]">✓ Regular</span>
+                                    @elseif($np->stage === 'cancelled')
+                                        <span class="inline-block px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-extrabold text-[10px]">✕ BATAL</span>
+                                    @else
+                                        <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[9.5px] font-bold">{{ strtoupper(str_replace('_', ' ', $np->stage)) }}</span>
+                                    @endif
+                                </td>
+                                <td class="py-2 px-3 text-center space-y-1">
+                                    <div>
+                                        <a href="{{ route('marketing-cso.new-parts.pipeline', ['part' => $np->id]) }}" class="inline-block px-2.5 py-1 rounded bg-[#1B365D] hover:bg-[#142947] text-white font-bold text-[10px]">
+                                            ⚙️ Pipeline {{ ($np->approval_customer === 'approved' || $np->stage === 'promoted_regular') ? '(🔒)' : '→' }}
+                                        </a>
+                                    </div>
+                                    <details class="text-left inline-block">
+                                        <summary class="cursor-pointer px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[10px] select-none list-none">
+                                            📜 Riwayat ({{ $np->logs->count() }})
+                                        </summary>
+                                        <div class="mt-1.5 p-2 rounded-lg bg-slate-50 border border-slate-200 space-y-1 min-w-56 max-w-xs text-[10px]">
+                                            @forelse($np->logs->sortByDesc('id') as $lg)
+                                                <div class="border-b border-slate-200 pb-1 last:border-0 last:pb-0">
+                                                    <div class="font-bold text-slate-800">{{ strtoupper(str_replace('_', ' ', $lg->stage)) }} · <span class="text-[#4e73df]">{{ $lg->pic_name }}</span></div>
+                                                    <div class="text-slate-600">{{ $lg->notes }}</div>
+                                                    <div class="text-[9px] font-mono text-slate-400">{{ $lg->created_at?->format('d/m/Y H:i') }}</div>
+                                                </div>
+                                            @empty
+                                                <div class="text-slate-400 italic">Belum ada riwayat.</div>
+                                            @endforelse
+                                        </div>
+                                    </details>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="10" class="py-6 text-center text-slate-400">Belum ada data New Part.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
             </div>
         </div>
 
@@ -458,8 +607,15 @@
         <div class="space-y-4">
             @if($promotedParts->isNotEmpty())
                 <div class="bg-white rounded-xl border border-emerald-200 shadow-2xs overflow-hidden">
-                    <div class="px-4 py-3 bg-emerald-50 border-b border-emerald-200">
-                        <h2 class="text-sm font-extrabold text-emerald-900">Part Regular Baru (Hasil Promosi New Part Tahap f)</h2>
+                    <div class="px-4 py-3 bg-emerald-50 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 class="text-sm font-extrabold text-emerald-900">Part Regular Baru (Hasil Promosi New Part Tahap f)</h2>
+                            <p class="text-[11px] text-emerald-800/80">Siap diimpor/handoff ke tabel master ERP <code>project_epindo.part_all</code>.</p>
+                        </div>
+                        <a href="{{ route('marketing-cso.regular-parts.export-erp') }}"
+                           style="background:#047857; color:#ffffff; padding:6px 12px; border-radius:7px; font-size:11.5px; font-weight:800; text-decoration:none;">
+                            📥 Export CSV Master ERP (part_all)
+                        </a>
                     </div>
                     <table class="w-full text-left border-collapse text-xs">
                         <thead>
@@ -478,7 +634,13 @@
                                     <td class="py-2 px-3 font-bold">{{ $rp->customer_name }}</td>
                                     <td class="py-2 px-3 font-semibold">{{ $rp->part_name }}</td>
                                     <td class="py-2 px-3">{{ $rp->standar_line }} · {{ $rp->warna }} {{ $rp->mikron }}μm</td>
-                                    <td class="py-2 px-3 text-right font-mono font-bold">Rp {{ number_format($rp->harga_regular, 0, ',', '.') }}</td>
+                                    <td class="py-2 px-3 text-right font-mono font-bold">
+                                        @if($canViewCbdPrice)
+                                            Rp {{ number_format($rp->harga_regular, 0, ',', '.') }}
+                                        @else
+                                            <span class="text-slate-400 text-[10px] font-sans">🔒 Terbatas</span>
+                                        @endif
+                                    </td>
                                 </tr>
                             @endforeach
                         </tbody>

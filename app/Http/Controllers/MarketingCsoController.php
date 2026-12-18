@@ -5,7 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\MarketingNewPart;
 use App\Models\MarketingNewPartLog;
 use App\Models\MarketingRegularPart;
+use App\Policies\NewPartPolicy;
 use App\Services\AuditLogger;
+use App\Services\NewPartEngineeringService;
+use App\Services\NewPartWorkflowService;
 use App\Support\MasterReplica;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -14,6 +17,12 @@ use Illuminate\View\View;
 
 class MarketingCsoController extends Controller
 {
+    public function __construct(
+        private readonly NewPartEngineeringService $engService,
+        private readonly NewPartWorkflowService $workflow,
+        private readonly NewPartPolicy $policy,
+    ) {}
+
     public function index(Request $request): View
     {
         $tab = (string) $request->query('tab', 'regular-po');
@@ -27,20 +36,50 @@ class MarketingCsoController extends Controller
         $month = max(1, min(12, (int) $request->query('month', 12)));
         $search = trim((string) $request->query('q', ''));
         $lineFilter = strtoupper(trim((string) $request->query('line', '')));
+        $stageFilter = strtolower(trim((string) $request->query('stage', 'all')));
 
-        // Data New Part & Promoted Regular Parts (lokal)
-        $newParts = MarketingNewPart::with('logs')
-            ->when($search !== '', fn ($q) => $q->where(function ($w) use ($search) {
-                $w->where('part_name', 'like', "%{$search}%")
-                    ->orWhere('customer_name', 'like', "%{$search}%")
-                    ->orWhere('code', 'like', "%{$search}%");
-            }))
+        $allNewPartsForMetrics = MarketingNewPart::with('logs')
             ->latest('id')
             ->get();
 
+        $engineeringSummaries = [];
+        $negotiationSummaries = [];
+        foreach ($allNewPartsForMetrics as $npItem) {
+            $engineeringSummaries[$npItem->id] = $this->engService->getSummary($npItem);
+            $negotiationSummaries[$npItem->id] = $this->workflow->getNegotiationSummary($npItem);
+        }
+
+        $newPartMetrics = $this->workflow->dashboardMetrics($allNewPartsForMetrics, $engineeringSummaries);
+
+        $newParts = $allNewPartsForMetrics
+            ->filter(function (MarketingNewPart $np) use ($search, $lineFilter, $stageFilter, $engineeringSummaries) {
+                if ($search !== '') {
+                    $hay = strtolower("{$np->code} {$np->part_name} {$np->customer_name} {$np->part_no}");
+                    if (! str_contains($hay, strtolower($search))) {
+                        return false;
+                    }
+                }
+                if ($lineFilter !== '' && strtoupper((string) $np->standar_line) !== $lineFilter) {
+                    return false;
+                }
+                $eSum = $engineeringSummaries[$np->id] ?? [];
+
+                return match ($stageFilter) {
+                    'active' => ! in_array($np->stage, ['promoted_regular', 'cancelled'], true),
+                    'waiting_cbd' => ! in_array($np->stage, ['promoted_regular', 'cancelled'], true)
+                        && ($np->stage === 'received_drawing' || ! $np->harga_hitung || (float) $np->harga_hitung <= 0),
+                    'trial_qc' => ! in_array($np->stage, ['promoted_regular', 'cancelled'], true)
+                        && (empty($eSum['fully_approved']) || empty($eSum['quality_signed'])),
+                    'approved' => $np->approval_customer === 'approved' && $np->stage !== 'promoted_regular',
+                    'promoted' => $np->stage === 'promoted_regular',
+                    'cancelled' => $np->stage === 'cancelled',
+                    default => true,
+                };
+            })
+            ->values();
+
         $promotedParts = MarketingRegularPart::latest('id')->get();
 
-        // Live ERP data (po_customer, forecast, laporan_cso, surat_jalan, planning_produksi, part_all)
         $poCountMonth = 0;
         $forecastCountMonth = 0;
         $csoReportCount = 0;
@@ -71,7 +110,6 @@ class MarketingCsoController extends Controller
                 ->count();
         } catch (\Throwable $e) {
             \Log::warning('MarketingCso: po_customer count failed: '.$e->getMessage());
-            $poCountMonth = 0;
         }
 
         try {
@@ -81,7 +119,6 @@ class MarketingCsoController extends Controller
                 ->count();
         } catch (\Throwable $e) {
             \Log::warning('MarketingCso: forecast count failed: '.$e->getMessage());
-            $forecastCountMonth = 0;
         }
 
         try {
@@ -91,7 +128,6 @@ class MarketingCsoController extends Controller
                 ->count();
         } catch (\Throwable $e) {
             \Log::warning('MarketingCso: laporan_cso count failed: '.$e->getMessage());
-            $csoReportCount = 0;
         }
 
         try {
@@ -102,7 +138,6 @@ class MarketingCsoController extends Controller
                 ->count();
         } catch (\Throwable $e) {
             \Log::warning('MarketingCso: surat_jalan count failed: '.$e->getMessage());
-            $sjCountMonth = 0;
         }
 
         try {
@@ -112,7 +147,6 @@ class MarketingCsoController extends Controller
                 ->count();
         } catch (\Throwable $e) {
             \Log::warning('MarketingCso: planning_produksi count failed: '.$e->getMessage());
-            $planningCountMonth = 0;
         }
 
         if ($tab === 'regular-po') {
@@ -139,7 +173,6 @@ class MarketingCsoController extends Controller
                     ]);
             } catch (\Throwable $e) {
                 \Log::warning('MarketingCso: item_po_customer query failed: '.$e->getMessage());
-                $poItems = collect();
             }
 
             try {
@@ -163,7 +196,6 @@ class MarketingCsoController extends Controller
                     ]);
             } catch (\Throwable $e) {
                 \Log::warning('MarketingCso: item_forecast query failed: '.$e->getMessage());
-                $forecastItems = collect();
             }
         }
 
@@ -182,7 +214,6 @@ class MarketingCsoController extends Controller
                     ]);
             } catch (\Throwable $e) {
                 \Log::warning('MarketingCso: incoming_laporan_cso query failed: '.$e->getMessage());
-                $csoIncoming = collect();
             }
 
             try {
@@ -196,7 +227,6 @@ class MarketingCsoController extends Controller
                     ->get(['sj.id', 'sj.no_surat_jalan', 'sj.tgl_terbit', 'sj.no_po_epindo', 'sj.jns_material', 'sj.status']);
             } catch (\Throwable $e) {
                 \Log::warning('MarketingCso: surat_jalan query failed: '.$e->getMessage());
-                $csoShipments = collect();
             }
 
             try {
@@ -216,7 +246,6 @@ class MarketingCsoController extends Controller
                     ]);
             } catch (\Throwable $e) {
                 \Log::warning('MarketingCso: planning_produksi query failed: '.$e->getMessage());
-                $csoPlannings = collect();
             }
         }
 
@@ -233,15 +262,13 @@ class MarketingCsoController extends Controller
                     ->get(['p.part_id', 'c.cus_code', 'c.cus_name', 'p.partname', 'p.color1', 'p.mikron', 'p.wide', 'p.processline1', 'p.partstatus']);
             } catch (\Throwable $e) {
                 \Log::warning('MarketingCso: part_all query failed: '.$e->getMessage());
-                $masterParts = collect();
             }
         }
 
-        // Analisa & Saran Marketing & CSO
-        $newPartPending = $newParts->where('stage', '!=', 'promoted_regular')->count();
+        $newPartPending = $newParts->whereNotIn('stage', ['promoted_regular', 'cancelled'])->count();
         $analysis = [];
         if ($newPartPending > 0) {
-            $analysis[] = "Terdapat {$newPartPending} New Part dalam pipeline (terima gambar → hitung harga → penawaran → trial engineering → approval customer → master regular).";
+            $analysis[] = "Terdapat {$newPartPending} New Part aktif dalam pipeline (terima gambar → hitung harga → penawaran → trial engineering → approval customer → master regular).";
         }
         if ($poCountMonth > 0 || $forecastCountMonth > 0) {
             $analysis[] = "Periode {$month}/{$year} tercatat {$poCountMonth} PO Customer dan {$forecastCountMonth} Forecast Regular, dikontrol oleh {$csoReportCount} laporan CSO & {$planningCountMonth} planning produksi.";
@@ -250,18 +277,122 @@ class MarketingCsoController extends Controller
             $analysis[] = 'Alur Marketing (Part Regular & New Part) dan Kontrol CSO berjalan normal.';
         }
 
+        $user = $request->user();
+        $canViewCbdPrice = $user ? $this->policy->viewCbdAndPrice($user) : false;
+        $canCancelNewPart = $user ? $this->policy->cancel($user) : false;
+
         return view('marketing-cso.index', compact(
-            'tab', 'year', 'month', 'search', 'lineFilter',
-            'newParts', 'promotedParts',
+            'tab', 'year', 'month', 'search', 'lineFilter', 'stageFilter',
+            'newParts', 'promotedParts', 'engineeringSummaries', 'negotiationSummaries', 'newPartMetrics',
             'poCountMonth', 'forecastCountMonth', 'csoReportCount', 'sjCountMonth', 'planningCountMonth',
             'poItems', 'forecastItems', 'csoIncoming', 'csoShipments', 'csoPlannings',
-            'masterParts', 'erpCustomers', 'analysis'
+            'masterParts', 'erpCustomers', 'analysis', 'canViewCbdPrice', 'canCancelNewPart'
         ));
+    }
+
+    /** Halaman terpisah khusus Pipeline New Part (Tahap b s/d f) */
+    public function newPartPipeline(Request $request): View
+    {
+        $selectedId = (int) $request->query('part', 0);
+        $search = trim((string) $request->query('q', ''));
+
+        $allNewParts = MarketingNewPart::with('logs')
+            ->when($search !== '', fn ($q) => $q->where(function ($w) use ($search) {
+                $w->where('part_name', 'like', "%{$search}%")
+                    ->orWhere('customer_name', 'like', "%{$search}%")
+                    ->orWhere('code', 'like', "%{$search}%");
+            }))
+            ->latest('id')
+            ->get();
+
+        $newParts = $selectedId > 0
+            ? $allNewParts->where('id', $selectedId)->values()
+            : $allNewParts;
+
+        $engineeringSummaries = [];
+        $negotiationSummaries = [];
+        foreach ($newParts as $npItem) {
+            $engineeringSummaries[$npItem->id] = $this->engService->getSummary($npItem);
+            $negotiationSummaries[$npItem->id] = $this->workflow->getNegotiationSummary($npItem);
+        }
+
+        $user = $request->user();
+
+        return view('marketing-cso.new-part-pipeline', [
+            'newParts' => $newParts,
+            'allNewParts' => $allNewParts,
+            'selectedId' => $selectedId,
+            'search' => $search,
+            'engineeringSummaries' => $engineeringSummaries,
+            'negotiationSummaries' => $negotiationSummaries,
+            'canViewCbdPrice' => $user ? $this->policy->viewCbdAndPrice($user) : false,
+            'canUnlockApproved' => $user ? $this->policy->unlockApproved($user) : false,
+            'canCancelNewPart' => $user ? $this->policy->cancel($user) : false,
+        ]);
+    }
+
+    /** Halaman Baru: Form 2a Terima Gambar / Sample New Part */
+    public function createNewPart(Request $request): View
+    {
+        abort_unless(
+            $request->user() && $this->policy->editMarketing($request->user()),
+            403,
+            'Akses ditolak: Hanya divisi Marketing / Super Admin yang dapat menambah New Part.'
+        );
+
+        $colorsByLine = [
+            'PZ6' => ['Blue', 'Black', 'Yellow', 'No Chrome'],
+            'PZIR' => ['Black', 'Black Iron', 'Blue', 'Yellow', 'Yellow Iron'],
+            'PN1' => ['Chrome', 'No Chrome'],
+            'PBR' => ['Blue', 'Black', 'Yellow', 'No Chrome'],
+            'PHC' => ['Hard Chrome', 'Hard Chrome 10', 'Hard Chrome 15', 'Hard Chrome 30', 'Hard Chrome 35', 'Hard Chrome 40', 'Hard Chrome 50'],
+            'PEN' => ['Hessonic', 'Nimuden'],
+        ];
+
+        if ((bool) config('epindo_master.enabled', false)) {
+            try {
+                $erpColors = DB::connection('epindo_master')
+                    ->table('part_all')
+                    ->selectRaw('UPPER(processline1) as line_code, TRIM(color1) as color_name')
+                    ->whereNotNull('processline1')
+                    ->where('processline1', '!=', '')
+                    ->whereNotNull('color1')
+                    ->where('color1', '!=', '')
+                    ->distinct()
+                    ->orderBy('color_name')
+                    ->get();
+
+                $lineAliases = ['PHC1' => 'PHC'];
+                foreach ($erpColors as $row) {
+                    $ln = strtoupper(trim((string) $row->line_code));
+                    $ln = $lineAliases[$ln] ?? $ln;
+                    $clr = trim((string) $row->color_name);
+                    if ($clr === '' || strtolower($clr) === 'null' || ! isset($colorsByLine[$ln])) {
+                        continue;
+                    }
+                    if (! in_array($clr, $colorsByLine[$ln], true)) {
+                        $colorsByLine[$ln][] = $clr;
+                    }
+                }
+            } catch (\Throwable) {
+                // Gunakan default warna per line
+            }
+        }
+
+        return view('marketing-cso.new-part-create', [
+            'colorsByLine' => $colorsByLine,
+        ]);
     }
 
     /** 2a. Terima Gambar / Sample Part Baru oleh Staff Marketing */
     public function storeNewPart(Request $request): RedirectResponse
     {
+        abort_unless(
+            $request->user() && $this->policy->editMarketing($request->user()),
+            403,
+            'Akses ditolak: Hanya divisi Marketing / Super Admin yang dapat mencatat New Part.'
+        );
+
         $validated = $request->validate([
             'customer_code' => ['nullable', 'string', 'max:40'],
             'customer_name' => ['required', 'string', 'max:150'],
@@ -274,17 +405,41 @@ class MarketingCsoController extends Controller
             'standar_line' => ['required', 'in:PZ6,PZIR,PN1,PBR,PHC,PEN'],
             'drawing_ref' => ['nullable', 'string', 'max:150'],
             'tgl_terima_gambar' => ['required', 'date'],
+            'part_image' => ['required', 'image', 'max:5120'],
+        ], [
+            'part_image.required' => 'Wajib melampirkan gambar atau foto part sebelum menyimpan.',
+            'part_image.image' => 'Lampiran harus berupa file gambar/foto (JPG, PNG, WEBP).',
+            'part_image.max' => 'Ukuran gambar/foto maksimal 5 MB.',
         ]);
 
-        $prefix = 'NP-'.date('ym', strtotime($validated['tgl_terima_gambar'])).'-';
-        $seq = MarketingNewPart::where('code', 'like', $prefix.'%')->count() + 1;
+        $imageFile = $request->file('part_image');
+        unset($validated['part_image']);
 
         $np = MarketingNewPart::create([
             ...$validated,
-            'code' => $prefix.str_pad((string) $seq, 3, '0', STR_PAD_LEFT),
+            'code' => $this->workflow->nextNewPartCode($validated['tgl_terima_gambar']),
             'stage' => 'received_drawing',
             'created_by' => $request->user()?->id,
         ]);
+
+        if ($imageFile) {
+            $dir = public_path('uploads/new-part-drawings');
+            if (! is_dir($dir)) {
+                @mkdir($dir, 0775, true);
+            }
+            $ext = strtolower($imageFile->getClientOriginalExtension() ?: 'jpg');
+            $filename = "np-{$np->id}-".time().".{$ext}";
+            $imageFile->move($dir, $filename);
+            $relPath = 'uploads/new-part-drawings/'.$filename;
+
+            $engPayload = $this->engService->loadOrInitialize($np);
+            $engPayload['trial']['drawing_image'] = $relPath;
+            $this->engService->save($np, $engPayload);
+
+            if (empty(trim((string) $np->drawing_ref))) {
+                $np->update(['drawing_ref' => $relPath]);
+            }
+        }
 
         MarketingNewPartLog::create([
             'marketing_new_part_id' => $np->id,
@@ -296,12 +451,23 @@ class MarketingCsoController extends Controller
         AuditLogger::log('create', $np, "New Part {$np->code}: gambar/part diterima ({$np->part_name})");
 
         return redirect()->route('marketing-cso.index', ['tab' => 'new-part'])
-            ->with('success', "New Part {$np->code} ({$np->part_name}) dicatat. Lanjutkan ke tahap b: Hitung Harga.");
+            ->with('success', "New Part {$np->code} ({$np->part_name}) dicatat. Lanjutkan ke tahap b: Hitung Harga.")
+            ->with('new_part_id', $np->id);
     }
 
     /** 2b. Hitung Harga Berdasarkan Spesifikasi */
     public function calculatePrice(Request $request, MarketingNewPart $newPart): RedirectResponse
     {
+        abort_unless(
+            $request->user() && $this->policy->viewCbdAndPrice($request->user()),
+            403,
+            'Akses ditolak: Hanya Staff Marketing, Ka. Divisi Marketing, Ka. Divisi Engineering, Ka. Divisi Produksi, atau Super Admin yang dapat mengakses harga part.'
+        );
+
+        if ($this->workflow->isCustomerApprovedOrPromoted($newPart)) {
+            return back()->with('error', "Data {$newPart->code} sudah di-approval dan terkunci.");
+        }
+
         $validated = $request->validate([
             'harga_hitung' => ['required', 'numeric', 'min:1'],
             'spesifikasi' => ['nullable', 'string', 'max:255'],
@@ -327,6 +493,16 @@ class MarketingCsoController extends Controller
     /** 2c. Kirim Penawaran ke Customer */
     public function sendQuotation(Request $request, MarketingNewPart $newPart): RedirectResponse
     {
+        abort_unless(
+            $request->user() && $this->policy->editMarketing($request->user()),
+            403,
+            'Akses ditolak: Hanya divisi Marketing / Super Admin yang dapat mengirim penawaran.'
+        );
+
+        if ($this->workflow->isCustomerApprovedOrPromoted($newPart)) {
+            return back()->with('error', "Data {$newPart->code} sudah di-approval dan terkunci.");
+        }
+
         $validated = $request->validate([
             'no_penawaran' => ['required', 'string', 'max:100'],
             'tgl_penawaran' => ['required', 'date'],
@@ -349,36 +525,19 @@ class MarketingCsoController extends Controller
             ->with('success', "Penawaran {$validated['no_penawaran']} terkirim. Lanjutkan ke tahap d: Trial Engineering.");
     }
 
-    /** 2d. Trial & Tes Engineering (OK / NG) */
-    public function recordTrial(Request $request, MarketingNewPart $newPart): RedirectResponse
-    {
-        $validated = $request->validate([
-            'hasil_trial_engineering' => ['required', 'in:ok,ng'],
-            'tgl_trial' => ['required', 'date'],
-            'catatan_engineering' => ['nullable', 'string', 'max:255'],
-        ]);
-
-        $newPart->update([
-            'hasil_trial_engineering' => $validated['hasil_trial_engineering'],
-            'tgl_trial' => $validated['tgl_trial'],
-            'catatan_engineering' => $validated['catatan_engineering'] ?? null,
-            'stage' => 'engineering_trial',
-        ]);
-
-        MarketingNewPartLog::create([
-            'marketing_new_part_id' => $newPart->id,
-            'stage' => 'engineering_trial',
-            'pic_name' => $request->user()?->name ?? 'Engineering',
-            'notes' => 'Hasil trial & tes Engineering: '.strtoupper($validated['hasil_trial_engineering']).' — '.($validated['catatan_engineering'] ?? ''),
-        ]);
-
-        return redirect()->route('marketing-cso.index', ['tab' => 'new-part'])
-            ->with('success', "Hasil trial Engineering ({$newPart->code}): ".strtoupper($validated['hasil_trial_engineering']).'.');
-    }
-
     /** 2e. Approval Harga oleh Customer */
     public function customerApproval(Request $request, MarketingNewPart $newPart): RedirectResponse
     {
+        abort_unless(
+            $request->user() && $this->policy->viewCbdAndPrice($request->user()),
+            403,
+            'Akses ditolak: Tidak memiliki hak akses untuk mengubah approval harga customer.'
+        );
+
+        if ($this->workflow->isCustomerApprovedOrPromoted($newPart)) {
+            return back()->with('error', "Approval Customer {$newPart->code} sudah disetujui dan terkunci. Gunakan tombol Buka Kunci (Revisi) jika perlu revisi.");
+        }
+
         $validated = $request->validate([
             'approval_customer' => ['required', 'in:approved,rejected'],
             'harga_approved' => ['required_if:approval_customer,approved', 'nullable', 'numeric', 'min:0'],
@@ -403,11 +562,104 @@ class MarketingCsoController extends Controller
             ->with('success', "Approval harga customer ({$newPart->code}): ".strtoupper($validated['approval_customer']).'.');
     }
 
+    /** Buka Kunci Approval Customer (khusus Super Admin / Ka.Div) */
+    public function unlockCustomerApproval(Request $request, MarketingNewPart $newPart): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $this->policy->unlockApproved($user), 403, 'Akses ditolak: Hanya Super Admin / Kepala Divisi yang dapat membuka kunci Approval Customer.');
+
+        if ($newPart->stage === 'promoted_regular') {
+            return back()->with('error', "Part {$newPart->code} sudah masuk Master Part Regular sehingga tidak dapat dibuka kuncinya.");
+        }
+
+        $newPart->update([
+            'approval_customer' => null,
+            'stage' => $newPart->hasil_trial_engineering === 'ok' ? 'engineering_trial' : 'quotation_sent',
+        ]);
+
+        MarketingNewPartLog::create([
+            'marketing_new_part_id' => $newPart->id,
+            'stage' => $newPart->stage,
+            'pic_name' => $user->name,
+            'notes' => "Kunci Approval Customer dibuka untuk revisi oleh {$user->name}",
+        ]);
+
+        AuditLogger::log('unlock', $newPart, "Unlock Approval Customer {$newPart->code} ({$user->name})");
+
+        return back()->with('success', "Kunci Approval Customer untuk {$newPart->code} berhasil dibuka untuk revisi.");
+    }
+
+    /** Batalkan / Arsipkan New Part yang ditolak atau batal */
+    public function cancelNewPart(Request $request, MarketingNewPart $newPart): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $this->policy->cancel($user, $newPart), 403, 'Akses ditolak.');
+
+        $reason = trim((string) $request->input('cancel_reason', 'Dibatalkan / tidak lanjut oleh customer'));
+
+        $newPart->update([
+            'stage' => 'cancelled',
+            'approval_customer' => $newPart->approval_customer ?: 'rejected',
+        ]);
+
+        MarketingNewPartLog::create([
+            'marketing_new_part_id' => $newPart->id,
+            'stage' => 'cancelled',
+            'pic_name' => $user->name,
+            'notes' => "New Part dibatalkan oleh {$user->name}: {$reason}",
+        ]);
+
+        AuditLogger::log('cancel', $newPart, "Batalkan New Part {$newPart->code}: {$reason}");
+
+        return back()->with('success', "New Part {$newPart->code} ({$newPart->part_name}) ditandai BATAL / ARSIP.");
+    }
+
+    /** Aktifkan kembali New Part yang sebelumnya dibatalkan */
+    public function restoreNewPart(Request $request, MarketingNewPart $newPart): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $this->policy->cancel($user, $newPart), 403, 'Akses ditolak.');
+
+        $restoredStage = $newPart->harga_hitung > 0 ? 'costing' : 'received_drawing';
+        $newPart->update([
+            'stage' => $restoredStage,
+            'approval_customer' => null,
+        ]);
+
+        MarketingNewPartLog::create([
+            'marketing_new_part_id' => $newPart->id,
+            'stage' => $restoredStage,
+            'pic_name' => $user->name,
+            'notes' => "New Part diaktifkan kembali oleh {$user->name}",
+        ]);
+
+        AuditLogger::log('restore', $newPart, "Aktifkan kembali New Part {$newPart->code}");
+
+        return back()->with('success', "New Part {$newPart->code} ({$newPart->part_name}) berhasil diaktifkan kembali.");
+    }
+
     /** 2f. Masuk ke Data Master sebagai Part Regular */
     public function promoteToRegular(Request $request, MarketingNewPart $newPart): RedirectResponse
     {
+        abort_unless(
+            $request->user() && ($this->policy->editMarketing($request->user()) || $this->policy->unlockApproved($request->user())),
+            403,
+            'Akses ditolak: Hanya divisi Marketing / Kepala Divisi / Super Admin yang dapat mempromosikan ke Master Part Regular.'
+        );
+
+        $engSum = $this->engService->getSummary($newPart);
         if ($newPart->hasil_trial_engineering !== 'ok' || $newPart->approval_customer !== 'approved') {
             return back()->with('error', 'New Part hanya bisa masuk ke Master Part Regular jika Trial Engineering = OK dan Approval Harga Customer = Approved.');
+        }
+
+        if (! $engSum['fully_approved'] || ! $engSum['quality_signed'] || strtoupper((string) $engSum['quality_judgement']) !== 'OK') {
+            return back()->with('error', 'New Part belum dapat dipromosikan: Trial Report & QCPC harus sudah di-approval Kepala Engineering dan QUALITY CHECK bertanda tangan digital SPV Quality (OK).');
+        }
+
+        $cbdMeta = is_array($engSum['cbd_meta'] ?? null) ? $engSum['cbd_meta'] : [];
+        $jigReq = is_array($engSum['jig_request'] ?? null) ? $engSum['jig_request'] : [];
+        if (($cbdMeta['jig_need'] ?? '') === 'Perlu' && ($jigReq['status'] ?? 'draft') !== 'closed') {
+            return back()->with('error', 'Part ini memerlukan Investasi Jig. Selesaikan dan lakukan CLOSING pada Form Permintaan Pembuatan Jig terlebih dahulu sebelum masuk Master Part Regular.');
         }
 
         if ($newPart->stage === 'promoted_regular') {
@@ -448,5 +700,41 @@ class MarketingCsoController extends Controller
 
         return redirect()->route('marketing-cso.index', ['tab' => 'master-regular'])
             ->with('success', "New Part {$newPart->part_name} berhasil masuk ke Data Master sebagai Part Regular.");
+    }
+
+    /** Ekspor CSV Master Part Regular (format siap handoff/impor ke ERP project_epindo.part_all) */
+    public function exportRegularPartsErp(Request $request)
+    {
+        $canPrice = $request->user() && $this->policy->viewCbdAndPrice($request->user());
+        $rows = MarketingRegularPart::latest('id')->get();
+        $filename = 'master-part-regular-erp-'.now()->format('Ymd-His').'.csv';
+
+        return response()->streamDownload(function () use ($rows, $canPrice) {
+            $out = fopen('php://output', 'w');
+            // UTF-8 BOM agar Excel Indonesia membaca karakter µm & koma dengan benar
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, [
+                'part_code', 'cus_code', 'cus_name', 'partname', 'part_no',
+                'processline1', 'color1', 'mikron', 'wide_dm2', 'harga_regular', 'created_at',
+            ]);
+            foreach ($rows as $r) {
+                fputcsv($out, [
+                    $r->part_code,
+                    $r->customer_code ?: '-',
+                    $r->customer_name,
+                    $r->part_name,
+                    $r->part_no ?: '-',
+                    $r->standar_line,
+                    $r->warna ?: '-',
+                    $r->mikron,
+                    $r->luas_dm2,
+                    $canPrice ? $r->harga_regular : 'TERBATAS',
+                    $r->created_at?->format('Y-m-d H:i:s') ?? '',
+                ]);
+            }
+            fclose($out);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
     }
 }
