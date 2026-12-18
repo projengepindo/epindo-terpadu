@@ -32,11 +32,11 @@ return new class extends Migration
             Schema::create('maintenance_pm_execution_items', function (Blueprint $table) {
                 $table->id();
                 $table->foreignId('maintenance_pm_execution_id')
-                    ->constrained('maintenance_pm_executions')
+                    ->constrained('maintenance_pm_executions', 'id', 'pm_exec_items_exec_fk')
                     ->cascadeOnDelete();
                 $table->foreignId('maintenance_pm_plan_item_id')
                     ->nullable()
-                    ->constrained('maintenance_pm_plan_items')
+                    ->constrained('maintenance_pm_plan_items', 'id', 'pm_exec_items_plan_item_fk')
                     ->nullOnDelete();
                 $table->unsignedSmallInteger('sort_order')->default(1);
                 $table->string('item_name', 255);

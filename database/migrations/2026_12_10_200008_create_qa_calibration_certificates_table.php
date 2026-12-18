@@ -19,7 +19,7 @@ return new class extends Migration
             $table->timestamps();
 
             $table->unique('certificate_no');
-            $table->index(['qa_calibration_record_id', 'issue_date']);
+            $table->index(['qa_calibration_record_id', 'issue_date'], 'qa_cal_cert_record_issue_idx');
         });
     }
 

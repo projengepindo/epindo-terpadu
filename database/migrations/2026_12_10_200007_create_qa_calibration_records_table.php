@@ -21,8 +21,9 @@ return new class extends Migration
             $table->foreignId('technician_id')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
 
-            $table->index(['qa_calibration_tool_id', 'calibrated_at']);
-            $table->index(['calibration_type', 'result']);
+            // Nama indeks dibuat eksplisit: nama otomatis melewati batas 64 karakter MySQL.
+            $table->index(['qa_calibration_tool_id', 'calibrated_at'], 'qa_cal_rec_tool_calibrated_idx');
+            $table->index(['calibration_type', 'result'], 'qa_cal_rec_type_result_idx');
         });
     }
 

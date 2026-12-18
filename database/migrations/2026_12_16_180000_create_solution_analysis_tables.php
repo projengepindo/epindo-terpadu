@@ -30,7 +30,7 @@ return new class extends Migration
             $table->foreignId('updated_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
 
-            $table->index(['line_code', 'process_group', 'is_active']);
+            $table->index(['line_code', 'process_group', 'is_active'], 'sa_sched_line_group_active_idx');
             $table->index(['line_code', 'is_active', 'sort_order']);
         });
 
@@ -51,14 +51,14 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index(['test_date', 'status']);
-            $table->index(['solution_analysis_schedule_id', 'test_date']);
-            $table->unique(['solution_analysis_schedule_id', 'test_date', 'shift']);
+            $table->index(['solution_analysis_schedule_id', 'test_date'], 'sa_items_sched_test_date_idx');
+            $table->unique(['solution_analysis_schedule_id', 'test_date', 'shift'], 'sa_items_sched_date_shift_uniq');
         });
 
         // 3. Mapping ke tabel inspeksi project_epindo (untuk sinkronisasi hasil)
         Schema::create('solution_analysis_erp_mapping', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('solution_analysis_schedule_id')->constrained('solution_analysis_schedules')->cascadeOnDelete();
+            $table->foreignId('solution_analysis_schedule_id')->constrained('solution_analysis_schedules', 'id', 'sa_erp_map_sched_fk')->cascadeOnDelete();
             $table->string('erp_table', 60); // inspeksi_pz6, inspeksi_nikel, hasil_analisa, item_hasil_analisa
             $table->string('erp_column', 60); // Kolom di tabel ERP (mis. zn_concentration, ph_value, oil_content)
             $table->string('erp_line_code', 10); // Kode line di ERP (PZ6, PN1, PHC1, dll.)
@@ -68,13 +68,13 @@ return new class extends Migration
             $table->text('notes')->nullable();
             $table->timestamps();
 
-            $table->index(['solution_analysis_schedule_id', 'is_primary']);
+            $table->index(['solution_analysis_schedule_id', 'is_primary'], 'sa_erp_map_sched_primary_idx');
         });
 
         // 4. Log sinkronisasi dari ERP
         Schema::create('solution_analysis_sync_logs', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('solution_analysis_schedule_id')->nullable()->constrained('solution_analysis_schedules')->nullOnDelete();
+            $table->foreignId('solution_analysis_schedule_id')->nullable()->constrained('solution_analysis_schedules', 'id', 'sa_sync_sched_fk')->nullOnDelete();
             $table->string('erp_table', 60);
             $table->string('erp_line_code', 10);
             $table->date('data_date');
@@ -86,8 +86,8 @@ return new class extends Migration
             $table->timestamp('synced_at')->useCurrent();
             $table->timestamps();
 
-            $table->index(['erp_table', 'erp_line_code', 'data_date']);
-            $table->index(['solution_analysis_schedule_id', 'synced_at']);
+            $table->index(['erp_table', 'erp_line_code', 'data_date'], 'sa_sync_erp_date_idx');
+            $table->index(['solution_analysis_schedule_id', 'synced_at'], 'sa_sync_sched_synced_idx');
         });
     }
 
