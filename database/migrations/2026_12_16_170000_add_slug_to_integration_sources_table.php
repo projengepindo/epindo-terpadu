@@ -10,10 +10,12 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('integration_sources', function (Blueprint $table) {
-            // Slug dipakai sebagai route key endpoint ingest: /api/ingest/{slug}
-            $table->string('slug', 120)->nullable()->unique()->after('name');
-        });
+        if (! Schema::hasColumn('integration_sources', 'slug')) {
+            Schema::table('integration_sources', function (Blueprint $table) {
+                // Slug dipakai sebagai route key endpoint ingest: /api/ingest/{slug}
+                $table->string('slug', 120)->nullable()->unique()->after('name');
+            });
+        }
 
         // Backfill slug untuk sumber integrasi yang sudah ada.
         $used = [];

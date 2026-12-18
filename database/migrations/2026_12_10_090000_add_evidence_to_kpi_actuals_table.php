@@ -8,10 +8,12 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('kpi_actuals', function (Blueprint $table) {
-            $table->string('evidence_path')->nullable()->after('note');
-            $table->string('evidence_name')->nullable()->after('evidence_path');
-        });
+        if (! Schema::hasColumn('kpi_actuals', 'evidence_path')) {
+            Schema::table('kpi_actuals', function (Blueprint $table) {
+                $table->string('evidence_path')->nullable()->after('note');
+                $table->string('evidence_name')->nullable()->after('evidence_path');
+            });
+        }
     }
 
     public function down(): void

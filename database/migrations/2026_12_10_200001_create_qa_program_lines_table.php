@@ -8,16 +8,18 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('qa_program_lines', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('qa_program_id')->constrained('qa_programs')->cascadeOnDelete();
-            $table->string('line_code', 20)->index(); // PZ6, PZIR, PN1, PBR, PHC, PEN
-            $table->boolean('is_active')->default(true);
-            $table->timestamps();
+        if (! Schema::hasTable('qa_program_lines')) {
+            Schema::create('qa_program_lines', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('qa_program_id')->constrained('qa_programs')->cascadeOnDelete();
+                $table->string('line_code', 20)->index(); // PZ6, PZIR, PN1, PBR, PHC, PEN
+                $table->boolean('is_active')->default(true);
+                $table->timestamps();
 
-            $table->unique(['qa_program_id', 'line_code']);
-            $table->index(['line_code', 'is_active']);
-        });
+                $table->unique(['qa_program_id', 'line_code']);
+                $table->index(['line_code', 'is_active']);
+            });
+        }
     }
 
     public function down(): void

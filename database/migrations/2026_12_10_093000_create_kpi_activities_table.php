@@ -8,21 +8,23 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('kpi_activities', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('kpi_id')->constrained('kpis')->cascadeOnDelete();
-            $table->unsignedSmallInteger('year');
-            $table->string('item_activity');
-            $table->text('detail_activity')->nullable();
-            $table->string('target_activity')->nullable();
-            $table->string('pic', 150)->nullable();
-            $table->date('due_date')->nullable();
-            $table->text('notes')->nullable();
-            $table->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
-            $table->timestamps();
+        if (! Schema::hasTable('kpi_activities')) {
+            Schema::create('kpi_activities', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('kpi_id')->constrained('kpis')->cascadeOnDelete();
+                $table->unsignedSmallInteger('year');
+                $table->string('item_activity');
+                $table->text('detail_activity')->nullable();
+                $table->string('target_activity')->nullable();
+                $table->string('pic', 150)->nullable();
+                $table->date('due_date')->nullable();
+                $table->text('notes')->nullable();
+                $table->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
+                $table->timestamps();
 
-            $table->index(['kpi_id', 'year']);
-        });
+                $table->index(['kpi_id', 'year']);
+            });
+        }
     }
 
     public function down(): void

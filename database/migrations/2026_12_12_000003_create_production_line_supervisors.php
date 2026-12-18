@@ -8,20 +8,22 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('production_line_supervisors', function (Blueprint $table) {
-            $table->id();
-            $table->string('line', 20)->unique();
-            $table->string('supervisor_name', 120);
-            $table->unsignedBigInteger('supervisor_user_id')->nullable();
-            $table->string('supervisor_email', 120)->nullable();
-            $table->string('supervisor_nik', 20)->nullable();
-            $table->boolean('is_active')->default(true);
-            $table->text('notes')->nullable();
-            $table->timestamps();
+        if (! Schema::hasTable('production_line_supervisors')) {
+            Schema::create('production_line_supervisors', function (Blueprint $table) {
+                $table->id();
+                $table->string('line', 20)->unique();
+                $table->string('supervisor_name', 120);
+                $table->unsignedBigInteger('supervisor_user_id')->nullable();
+                $table->string('supervisor_email', 120)->nullable();
+                $table->string('supervisor_nik', 20)->nullable();
+                $table->boolean('is_active')->default(true);
+                $table->text('notes')->nullable();
+                $table->timestamps();
 
-            $table->foreign('supervisor_user_id')->references('id')->on('users')->nullOnDelete();
-            $table->index(['line', 'is_active']);
-        });
+                $table->foreign('supervisor_user_id')->references('id')->on('users')->nullOnDelete();
+                $table->index(['line', 'is_active']);
+            });
+        }
 
         // Default mapping dari data users & loading_shifts
         $defaults = [

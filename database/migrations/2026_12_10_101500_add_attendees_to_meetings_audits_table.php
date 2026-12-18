@@ -8,9 +8,11 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('meetings_audits', function (Blueprint $table) {
-            $table->json('attendees')->nullable()->after('department_ids');
-        });
+        if (! Schema::hasColumn('meetings_audits', 'attendees')) {
+            Schema::table('meetings_audits', function (Blueprint $table) {
+                $table->json('attendees')->nullable()->after('department_ids');
+            });
+        }
     }
 
     public function down(): void

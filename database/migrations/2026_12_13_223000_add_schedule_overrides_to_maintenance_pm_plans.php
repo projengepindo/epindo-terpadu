@@ -8,9 +8,11 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('maintenance_pm_plans', function (Blueprint $table) {
-            $table->json('schedule_overrides')->nullable()->after('notes');
-        });
+        if (! Schema::hasColumn('maintenance_pm_plans', 'schedule_overrides')) {
+            Schema::table('maintenance_pm_plans', function (Blueprint $table) {
+                $table->json('schedule_overrides')->nullable()->after('notes');
+            });
+        }
     }
 
     public function down(): void

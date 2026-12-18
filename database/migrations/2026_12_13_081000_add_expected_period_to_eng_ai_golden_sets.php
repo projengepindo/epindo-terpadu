@@ -8,9 +8,11 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('eng_ai_golden_sets', function (Blueprint $table) {
-            $table->string('expected_period', 20)->nullable()->after('expected_source_type');
-        });
+        if (! Schema::hasColumn('eng_ai_golden_sets', 'expected_period')) {
+            Schema::table('eng_ai_golden_sets', function (Blueprint $table) {
+                $table->string('expected_period', 20)->nullable()->after('expected_source_type');
+            });
+        }
     }
 
     public function down(): void
