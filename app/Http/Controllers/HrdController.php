@@ -4,7 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Support\MasterReplica;
 use Carbon\Carbon;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
 
 class HrdController extends Controller
@@ -18,8 +21,8 @@ class HrdController extends Controller
 
         $minDate = (string) config('epindo.sync_start_date', '2026-01-01');
         $minYear = (int) date('Y', strtotime($minDate));
-        $year = max($minYear, (int) $request->query('year', 2026));
-        $month = max(1, min(12, (int) $request->query('month', 12)));
+        $year = max($minYear, (int) $request->query('year', (int) now()->year));
+        $month = max(1, min(12, (int) $request->query('month', (int) now()->month)));
         $attDate = trim((string) $request->query('att_date', now()->toDateString()));
         if ($attDate < $minDate) {
             $attDate = $minDate;
@@ -57,41 +60,16 @@ class HrdController extends Controller
         try {
             $m = MasterReplica::connection();
 
-            $allEmp = $m->table('karyawan_all')
-                ->orderBy('divisi')
-                ->orderBy('lane')
-                ->orderBy('sub_departemen')
-                ->orderBy('nama')
-                ->get([
-                    'id', 'nik', 'nama', 'no_hp', 'tgl_lahir', 'divisi', 'sub_departemen', 'jabatan', 'posisi',
-                    'lane', 'status', 'keterangan', 'waktu_bergabung', 'tgl_mulai_kontrak', 'tgl_berakhir_kontrak',
-                    'cuti_total', 'cuti_terpakai', 'cuti_sisa', 'updated_at',
-                ]);
+            $allEmp = $this->karyawanAll($m);
 
             $selectedEnd = Carbon::create($year, $month, 1)->endOfMonth();
 
-            $resolveDates = function ($e) {
-                $joinDate = null;
-                if (! empty($e->waktu_bergabung)) {
-                    try {
-                        $joinDate = Carbon::parse((string) $e->waktu_bergabung)->startOfDay();
-                    } catch (\Throwable) {
-                    }
-                }
-                $isCurrActive = strtoupper(trim((string) ($e->keterangan ?? ''))) === 'AKTIF';
-                $endDate = null;
-                if (! $isCurrActive) {
-                    $rawEnd = $e->tgl_berakhir_kontrak ?: ($e->updated_at ?: null);
-                    if ($rawEnd) {
-                        try {
-                            $endDate = Carbon::parse((string) $rawEnd)->startOfDay();
-                        } catch (\Throwable) {
-                        }
-                    }
-                }
-
-                return [$joinDate, $isCurrActive, $endDate];
-            };
+            // Tanggal bergabung & non-aktif dihitung sekali per karyawan, bukan setiap kali dicek.
+            $dateMeta = [];
+            foreach ($allEmp as $e) {
+                $dateMeta[$e->id] = $this->resolveEmployeeDates($e);
+            }
+            $resolveDates = fn ($e) => $dateMeta[$e->id] ?? [null, false, null];
 
             $isActiveAt = function ($e, Carbon $asOf) use ($resolveDates): bool {
                 [$joinDate, $isCurrActive, $endDate] = $resolveDates($e);
@@ -428,5 +406,53 @@ class HrdController extends Controller
             'monthlyHeadcount', 'ageDemographics', 'tenureDemographics',
             'cutiCountMonth', 'izinCountMonth', 'lemburCountMonth', 'analysis'
         ));
+    }
+
+    /**
+     * Daftar karyawan dari replika, di-cache 2 menit karena sama untuk semua pengguna.
+     *
+     * @return Collection<int, object>
+     */
+    private function karyawanAll(ConnectionInterface $m): Collection
+    {
+        return Cache::remember('hrd.karyawan_all', 120, fn () => $m->table('karyawan_all')
+            ->orderBy('divisi')
+            ->orderBy('lane')
+            ->orderBy('sub_departemen')
+            ->orderBy('nama')
+            ->get([
+                'id', 'nik', 'nama', 'no_hp', 'tgl_lahir', 'divisi', 'sub_departemen', 'jabatan', 'posisi',
+                'lane', 'status', 'keterangan', 'waktu_bergabung', 'tgl_mulai_kontrak', 'tgl_berakhir_kontrak',
+                'cuti_total', 'cuti_terpakai', 'cuti_sisa', 'updated_at',
+            ]));
+    }
+
+    /**
+     * Tanggal bergabung, status aktif, dan tanggal non-aktif seorang karyawan.
+     *
+     * @return array{0: ?Carbon, 1: bool, 2: ?Carbon}
+     */
+    private function resolveEmployeeDates(object $e): array
+    {
+        $joinDate = null;
+        if (! empty($e->waktu_bergabung)) {
+            try {
+                $joinDate = Carbon::parse((string) $e->waktu_bergabung)->startOfDay();
+            } catch (\Throwable) {
+            }
+        }
+        $isCurrActive = strtoupper(trim((string) ($e->keterangan ?? ''))) === 'AKTIF';
+        $endDate = null;
+        if (! $isCurrActive) {
+            $rawEnd = $e->tgl_berakhir_kontrak ?: ($e->updated_at ?: null);
+            if ($rawEnd) {
+                try {
+                    $endDate = Carbon::parse((string) $rawEnd)->startOfDay();
+                } catch (\Throwable) {
+                }
+            }
+        }
+
+        return [$joinDate, $isCurrActive, $endDate];
     }
 }

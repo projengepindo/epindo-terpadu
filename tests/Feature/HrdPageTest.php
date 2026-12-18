@@ -5,7 +5,9 @@ namespace Tests\Feature;
 use App\Enums\Role;
 use App\Models\User;
 use App\Support\MasterReplica;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -30,7 +32,51 @@ class HrdPageTest extends TestCase
             ->assertSee('ALAMSYAH LUBIS');
     }
 
-    private function makeReplicaKaryawan(): void
+    public function test_period_defaults_to_the_current_year_and_month(): void
+    {
+        $this->travelTo(Carbon::create(2026, 3, 15, 10));
+        $this->makeReplicaKaryawan();
+        $admin = $this->makeSuperAdmin();
+
+        $this->actingAs($admin)
+            ->get(route('hrd.index'))
+            ->assertOk()
+            ->assertViewHas('year', 2026)
+            ->assertViewHas('month', 3);
+    }
+
+    public function test_employee_contracts_ending_within_thirty_days_are_reported(): void
+    {
+        $this->travelTo(Carbon::create(2026, 12, 18, 10));
+        $this->makeReplicaKaryawan([
+            'nama' => 'KONTRAK AKAN HABIS',
+            'tgl_berakhir_kontrak' => '2026-12-28',
+        ]);
+        $admin = $this->makeSuperAdmin();
+
+        $analysis = $this->actingAs($admin)
+            ->get(route('hrd.index', ['year' => 2026, 'month' => 12]))
+            ->assertOk()
+            ->viewData('analysis');
+
+        $this->assertTrue(
+            collect($analysis)->contains(fn (string $line): bool => str_contains($line, 'KONTRAK AKAN HABIS')),
+        );
+    }
+
+    public function test_employee_list_is_cached_for_the_hrd_page(): void
+    {
+        $this->makeReplicaKaryawan();
+        $admin = $this->makeSuperAdmin();
+
+        $this->assertFalse(Cache::has('hrd.karyawan_all'));
+
+        $this->actingAs($admin)->get(route('hrd.index', ['year' => 2026, 'month' => 12]))->assertOk();
+
+        $this->assertTrue(Cache::has('hrd.karyawan_all'));
+    }
+
+    private function makeReplicaKaryawan(array $overrides = []): void
     {
         Schema::connection(MasterReplica::connection()->getName())->create('karyawan_all', function ($table): void {
             $table->id();
@@ -54,7 +100,7 @@ class HrdPageTest extends TestCase
             $table->timestamp('updated_at')->nullable();
         });
 
-        MasterReplica::connection()->table('karyawan_all')->insert([
+        MasterReplica::connection()->table('karyawan_all')->insert(array_merge([
             'nik' => '1001',
             'nama' => 'ALAMSYAH LUBIS',
             'divisi' => 'PRODUKSI',
@@ -65,7 +111,7 @@ class HrdPageTest extends TestCase
             'cuti_total' => 12,
             'cuti_terpakai' => 0,
             'cuti_sisa' => 12,
-        ]);
+        ], $overrides));
     }
 
     private function makeSuperAdmin(): User
