@@ -387,7 +387,7 @@ class MeetingAuditController extends Controller
     {
         $user = $request->user();
         abort_unless(
-            $user && $user->is_active && $user->role !== Role::Viewer,
+            $user && $user->is_active && ! $user->hasRole(Role::Viewer->value),
             403,
             'Anda tidak memiliki izin membuat schedule Audit / Meeting.'
         );
@@ -563,7 +563,7 @@ class MeetingAuditController extends Controller
         if (! $user || ! $user->is_active) {
             return false;
         }
-        if (in_array($user->role, [Role::SuperAdmin, Role::Management, Role::DivisionHead, Role::DepartmentHead], true)) {
+        if ($user->hasAnyRole([Role::SuperAdmin->value, Role::Management->value, Role::DivisionHead->value, Role::DepartmentHead->value])) {
             return true;
         }
         $title = strtolower((string) ($user->job_title ?? '').' '.(string) ($user->role_title ?? ''));

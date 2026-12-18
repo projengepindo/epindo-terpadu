@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\PeriodStatus;
 use App\Enums\Role;
 use App\Models\Department;
 use App\Models\Division;
@@ -12,12 +13,19 @@ use App\Models\KpiPeriod;
 use App\Models\KpiTarget;
 use App\Models\OpacPlan;
 use App\Models\ProductionLine;
+use App\Models\ProductionLineSupervisor;
 use App\Models\User;
+use App\Services\AuditLogger;
+use App\Services\KpiTargetExcelImportService;
+use App\Services\OpacReportService;
+use App\Services\OpacTargetExcelService;
+use App\Support\OpacPolicyFilter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class KpiTargetController extends Controller
 {
@@ -132,7 +140,7 @@ class KpiTargetController extends Controller
             ->all();
 
         $user = $request->user();
-        $canEdit = $user && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove());
+        $canEdit = $user && ($user->hasPermissionTo('master.manage') || $user->hasPermissionTo('kpi.input') || $user->hasPermissionTo('kpi.approve'));
 
         $selectedUnitKey = $productionLineId && $departmentId
             ? "line:{$departmentId}:{$productionLineId}"
@@ -158,7 +166,7 @@ class KpiTargetController extends Controller
     {
         $user = $request->user();
         abort_unless(
-            $user && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove()),
+            $user && ($user->hasPermissionTo('master.manage') || $user->hasPermissionTo('kpi.input') || $user->hasPermissionTo('kpi.approve')),
             403,
             'Anda tidak memiliki izin mengubah target KPI.'
         );
@@ -213,7 +221,7 @@ class KpiTargetController extends Controller
                 $unitChoice = trim((string) ($units[$kpiId] ?? ''));
                 $customUnit = trim((string) ($customUnits[$kpiId] ?? ''));
                 $finalUnit = $unitChoice === '__custom__' ? $customUnit : $unitChoice;
-                if ($finalUnit !== '' && $finalUnit !== $kpi->unit && ($user->role?->canManageMaster() || $user->canInputFor($kpi->department_id))) {
+                if ($finalUnit !== '' && $finalUnit !== $kpi->unit && ($user->hasPermissionTo('master.manage') || $user->canInputFor($kpi->department_id))) {
                     $kpi->update(['unit' => mb_substr($finalUnit, 0, 30)]);
                 }
 
@@ -222,8 +230,9 @@ class KpiTargetController extends Controller
                     if ($m < 1 || $m > 12 || $value === null || $value === '') {
                         continue;
                     }
-                    if ($periods[$m]->status === \App\Enums\PeriodStatus::Locked) {
+                    if ($periods[$m]->status === PeriodStatus::Locked) {
                         $skippedLocked++;
+
                         continue;
                     }
 
@@ -241,7 +250,7 @@ class KpiTargetController extends Controller
             }
         });
 
-        \App\Services\AuditLogger::log('update', $user, "Memperbarui {$savedCells} target KPI tahun {$year}");
+        AuditLogger::log('update', $user, "Memperbarui {$savedCells} target KPI tahun {$year}");
 
         $msg = "Target KPI 12 bulan tahun {$year} beserta satuan berhasil disimpan ({$savedCells} sel).";
         if ($skippedLocked > 0) {
@@ -263,12 +272,12 @@ class KpiTargetController extends Controller
         return view('kpi-targets.print-opac', $this->buildOpacData($request));
     }
 
-    public function exportOpacExcel(Request $request, \App\Services\OpacTargetExcelService $excel): \Symfony\Component\HttpFoundation\StreamedResponse
+    public function exportOpacExcel(Request $request, OpacTargetExcelService $excel): StreamedResponse
     {
         return $excel->download($this->buildOpacData($request));
     }
 
-    public function downloadImportTemplate(Request $request, \App\Services\KpiTargetExcelImportService $importer): \Symfony\Component\HttpFoundation\StreamedResponse
+    public function downloadImportTemplate(Request $request, KpiTargetExcelImportService $importer): StreamedResponse
     {
         $year = max(2024, min(2035, (int) $request->query('year', (int) date('Y'))));
         $divisionId = $request->filled('division_id') ? (int) $request->query('division_id') : null;
@@ -292,11 +301,11 @@ class KpiTargetController extends Controller
         return $importer->downloadTemplate($year, $kpis, $targetsByKpiMonth);
     }
 
-    public function importExcel(Request $request, \App\Services\KpiTargetExcelImportService $importer): RedirectResponse
+    public function importExcel(Request $request, KpiTargetExcelImportService $importer): RedirectResponse
     {
         $user = $request->user();
         abort_unless(
-            $user && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove()),
+            $user && ($user->hasPermissionTo('master.manage') || $user->hasPermissionTo('kpi.input') || $user->hasPermissionTo('kpi.approve')),
             403,
             'Anda tidak memiliki izin mengimpor target KPI tahunan.'
         );
@@ -328,7 +337,7 @@ class KpiTargetController extends Controller
         $formatLabel = $report['format'] === 'opac_form' ? 'Form OPAC 5.6-1D' : 'Template Target KPI';
 
         if (! $dryRun) {
-            \App\Services\AuditLogger::log(
+            AuditLogger::log(
                 'import',
                 null,
                 sprintf('Import Excel Target KPI %d (%s): %d KPI, %d sel bulan diperbarui.', $year, $formatLabel, $report['total_kpis'], $report['total_cells'])
@@ -401,7 +410,7 @@ class KpiTargetController extends Controller
         $deptCount = $kpis->pluck('department_id')->unique()->count();
         $isCombinedDivision = $deptCount > 1 && $rawWeightTotal > 0;
 
-        $opacReport = app(\App\Services\OpacReportService::class)->build($year, $divisionId, $departmentId, $productionLineId);
+        $opacReport = app(OpacReportService::class)->build($year, $divisionId, $departmentId, $productionLineId);
         $opacByKpiId = collect($opacReport['rows'])->keyBy(fn ($r) => $r['kpi']->id);
 
         $printDate = now();
@@ -498,7 +507,7 @@ class KpiTargetController extends Controller
             $deptHeadName = filled($department->head_name)
                 ? trim((string) $department->head_name)
                 : ($deptHeadUser?->name
-                    ?? ($productionLine ? \App\Models\ProductionLineSupervisor::getSupervisor($productionLine->code) : null)
+                    ?? ($productionLine ? ProductionLineSupervisor::getSupervisor($productionLine->code) : null)
                     ?? 'Kepala Departemen');
 
             $dibuat = ['name' => $deptHeadName, 'title' => 'Kepala Departemen'];
@@ -523,7 +532,7 @@ class KpiTargetController extends Controller
             'effectiveWeightTotal' => $effectiveWeightTotal,
             'months' => self::MONTHS,
             'opacPlan' => $opacPlan,
-            'headerTexts' => \App\Support\OpacPolicyFilter::forScope($opacPlan, $division, $department),
+            'headerTexts' => OpacPolicyFilter::forScope($opacPlan, $division, $department),
             'signatories' => [
                 'diketahui' => ['name' => $director, 'title' => 'Presiden Direktur'],
                 'disetujui' => ['name' => $mrName, 'title' => 'MR'],
@@ -566,7 +575,7 @@ class KpiTargetController extends Controller
         $visibleDeptIds = $user?->visibleDepartmentIds();
         abort_unless(
             $user
-                && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove())
+                && ($user->hasPermissionTo('master.manage') || $user->hasPermissionTo('kpi.input') || $user->hasPermissionTo('kpi.approve'))
                 && ($visibleDeptIds === null || in_array($kpi->department_id, $visibleDeptIds, true)),
             403,
             'Anda tidak memiliki izin menambah detail activity pada departemen ini.'
@@ -610,7 +619,7 @@ class KpiTargetController extends Controller
         $kpiDeptId = $activity->kpi?->department_id;
         abort_unless(
             $user
-                && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove())
+                && ($user->hasPermissionTo('master.manage') || $user->hasPermissionTo('kpi.input') || $user->hasPermissionTo('kpi.approve'))
                 && ($visibleDeptIds === null || ($kpiDeptId !== null && in_array($kpiDeptId, $visibleDeptIds, true))),
             403,
             'Anda tidak memiliki izin mengubah detail activity pada departemen ini.'
@@ -650,7 +659,7 @@ class KpiTargetController extends Controller
         $kpiDeptId = $activity->kpi?->department_id;
         abort_unless(
             $user
-                && ($user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove())
+                && ($user->hasPermissionTo('master.manage') || $user->hasPermissionTo('kpi.input') || $user->hasPermissionTo('kpi.approve'))
                 && ($visibleDeptIds === null || ($kpiDeptId !== null && in_array($kpiDeptId, $visibleDeptIds, true))),
             403,
             'Anda tidak memiliki izin menghapus detail activity pada departemen ini.'

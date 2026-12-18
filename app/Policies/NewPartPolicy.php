@@ -58,7 +58,7 @@ class NewPartPolicy
             return true;
         }
 
-        return in_array($user->role, [Role::Staff, Role::DepartmentHead, Role::DivisionHead], true)
+        return $user->hasAnyRole([Role::Staff->value, Role::DepartmentHead->value, Role::DivisionHead->value])
             && $this->isMarketingUnit($user);
     }
 
@@ -69,7 +69,7 @@ class NewPartPolicy
             return true;
         }
 
-        return in_array($user->role, [Role::Staff, Role::DepartmentHead, Role::DivisionHead], true)
+        return $user->hasAnyRole([Role::Staff->value, Role::DepartmentHead->value, Role::DivisionHead->value])
             && $this->isEngineeringUnit($user);
     }
 
@@ -80,7 +80,7 @@ class NewPartPolicy
             return true;
         }
 
-        return in_array($user->role, [Role::DivisionHead, Role::DepartmentHead], true)
+        return $user->hasAnyRole([Role::DivisionHead->value, Role::DepartmentHead->value])
             && $this->isEngineeringUnit($user);
     }
 
@@ -91,10 +91,8 @@ class NewPartPolicy
             return true;
         }
 
-        $roleVal = is_object($user->role) ? $user->role->value : (string) $user->role;
-
         return $this->isQualityUnit($user)
-            && in_array($roleVal, ['division_head', 'department_head', 'supervisor', 'staff'], true);
+            && $user->hasAnyRole(['division_head', 'department_head', 'supervisor', 'staff']);
     }
 
     /** TTD Digital Kepala Divisi Marketing pada Form Penawaran Hasil Negosiasi. */
@@ -104,7 +102,7 @@ class NewPartPolicy
             return true;
         }
 
-        return in_array($user->role, [Role::DivisionHead, Role::DepartmentHead], true)
+        return $user->hasAnyRole([Role::DivisionHead->value, Role::DepartmentHead->value])
             && $this->isMarketingUnit($user);
     }
 
@@ -115,7 +113,7 @@ class NewPartPolicy
             return true;
         }
 
-        return in_array($user->role, [Role::DivisionHead, Role::DepartmentHead], true)
+        return $user->hasAnyRole([Role::DivisionHead->value, Role::DepartmentHead->value])
             && $this->isProduksiUnit($user);
     }
 
@@ -126,7 +124,7 @@ class NewPartPolicy
             return true;
         }
 
-        return $user->role === Role::DivisionHead
+        return $user->hasRole(Role::DivisionHead->value)
             && ($this->isMarketingUnit($user) || $this->isEngineeringUnit($user) || $this->isProduksiUnit($user));
     }
 

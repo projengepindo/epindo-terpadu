@@ -18,7 +18,7 @@ class DocumentsAddController extends Controller
      */
     public function index()
     {
-        if (! auth()->user()?->role?->canManageMaster()) {
+        if (! auth()->user()?->hasPermissionTo('master.manage')) {
             abort(403, 'Akses ditolak. Hanya super admin yang dapat menambah dokumen.');
         }
 
@@ -53,7 +53,7 @@ class DocumentsAddController extends Controller
      */
     public function store(Request $request)
     {
-        if (! auth()->user()?->role?->canManageMaster()) {
+        if (! auth()->user()?->hasPermissionTo('master.manage')) {
             return response()->json([
                 'ok' => false,
                 'message' => 'Akses ditolak. Hanya super admin yang dapat menambah dokumen.',

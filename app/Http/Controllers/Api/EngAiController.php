@@ -9,7 +9,9 @@ use App\Services\EngAi\Agent\Orchestrator;
 use App\Services\EngAi\Docs\DocumentTextExtractor;
 use App\Services\EngAi\EngAiReportExportService;
 use App\Services\EngAi\EngAiService;
+use App\Services\EngAi\EngAiSettingsService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
@@ -29,12 +31,12 @@ class EngAiController extends Controller
         return response()->json(['ok' => true, 'data' => $this->service->health()]);
     }
 
-    public function settings(\App\Services\EngAi\EngAiSettingsService $settings): JsonResponse
+    public function settings(EngAiSettingsService $settings): JsonResponse
     {
         return response()->json(['ok' => true, 'data' => $settings->publicSummary()]);
     }
 
-    public function updateSettings(Request $request, \App\Services\EngAi\EngAiSettingsService $settings): JsonResponse|\Illuminate\Http\RedirectResponse
+    public function updateSettings(Request $request, EngAiSettingsService $settings): JsonResponse|RedirectResponse
     {
         $validPresets = array_keys($settings->presets());
         $validated = $request->validate([
@@ -353,7 +355,7 @@ class EngAiController extends Controller
     public function exportPptx(Request $request, EngAiQuery $engAiQuery, EngAiReportExportService $exporter): BinaryFileResponse
     {
         $user = $this->currentUser($request);
-        $canViewAll = in_array($user->role?->value, ['super_admin', 'management', 'division_head'], true);
+        $canViewAll = $user->hasAnyRole(['super_admin', 'management', 'division_head']);
         abort_unless($canViewAll || (int) $engAiQuery->user_id === (int) $user->id, 403, 'Anda tidak memiliki akses untuk mengunduh laporan ini.');
 
         $engAiQuery->loadMissing('user');
@@ -372,7 +374,7 @@ class EngAiController extends Controller
     public function exportPdf(Request $request, EngAiQuery $engAiQuery, EngAiReportExportService $exporter): Response
     {
         $user = $this->currentUser($request);
-        $canViewAll = in_array($user->role?->value, ['super_admin', 'management', 'division_head'], true);
+        $canViewAll = $user->hasAnyRole(['super_admin', 'management', 'division_head']);
         abort_unless($canViewAll || (int) $engAiQuery->user_id === (int) $user->id, 403, 'Anda tidak memiliki akses untuk mengunduh laporan ini.');
 
         $engAiQuery->loadMissing('user');

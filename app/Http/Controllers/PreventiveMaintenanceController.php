@@ -580,7 +580,7 @@ class PreventiveMaintenanceController extends Controller
     public function generateSchedule(Request $request): RedirectResponse
     {
         abort_unless(
-            in_array(Auth::user()?->role, [Role::SuperAdmin, Role::DivisionHead], true),
+            Auth::user()?->hasAnyRole([Role::SuperAdmin->value, Role::DivisionHead->value]),
             403,
             'Hanya Super Admin dan Kepala Divisi yang diperbolehkan melakukan generate schedule Preventive Maintenance.'
         );
@@ -750,7 +750,7 @@ class PreventiveMaintenanceController extends Controller
     public function updateMachineChecksheet(Request $request, MaintenanceMachine $machine): RedirectResponse
     {
         abort_unless(
-            in_array(Auth::user()?->role, [Role::SuperAdmin, Role::DivisionHead], true),
+            Auth::user()?->hasAnyRole([Role::SuperAdmin->value, Role::DivisionHead->value]),
             403,
             'Hanya Super Admin dan Kepala Divisi yang diperbolehkan mengubah checksheet mesin.'
         );

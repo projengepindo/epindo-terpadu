@@ -85,7 +85,7 @@ class UserController extends Controller
             $data['is_active'] = true;
         }
 
-        if ($user->role === Role::SuperAdmin && ($data['role'] ?? null) !== Role::SuperAdmin) {
+        if ($user->hasRole(Role::SuperAdmin->value) && ($data['role'] ?? null) !== Role::SuperAdmin) {
             if (User::where('role', Role::SuperAdmin)->where('is_active', true)->count() <= 1) {
                 return back()->withErrors(['role' => 'Tidak dapat mengubah role super admin terakhir.'])->withInput();
             }
@@ -104,7 +104,7 @@ class UserController extends Controller
             return back()->withErrors(['user' => 'Anda tidak dapat menghapus akun sendiri.']);
         }
 
-        if ($user->role === Role::SuperAdmin && User::where('role', Role::SuperAdmin)->count() <= 1) {
+        if ($user->hasRole(Role::SuperAdmin->value) && User::where('role', Role::SuperAdmin)->count() <= 1) {
             return back()->withErrors(['user' => 'Tidak dapat menghapus super admin terakhir.']);
         }
 

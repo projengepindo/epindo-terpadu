@@ -731,11 +731,7 @@ class EpiChatService
 
     private function isDivisionHeadOrAbove(?User $user): bool
     {
-        return $user !== null && in_array($user->role, [
-            Role::SuperAdmin,
-            Role::Management,
-            Role::DivisionHead,
-        ], true);
+        return $user !== null && $user->hasAnyRole([Role::SuperAdmin->value, Role::Management->value, Role::DivisionHead->value]);
     }
 
     private function handleFinancialSales(?User $user, string $firstName, int $year, int $month, string $monthName, string $line): array

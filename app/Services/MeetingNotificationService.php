@@ -344,7 +344,7 @@ class MeetingNotificationService
 
         $this->syncUpcomingOneHourNotifications($ref);
 
-        $isCompanyWide = in_array($user->role, [Role::SuperAdmin, Role::Management], true) || $user->levelValue() >= 4;
+        $isCompanyWide = $user->hasAnyRole([Role::SuperAdmin->value, Role::Management->value]) || $user->levelValue() >= 4;
 
         return MeetingNotification::with(['meetingAudit', 'department'])
             ->where('is_read', false)
@@ -354,7 +354,7 @@ class MeetingNotificationService
                     if ($user->department_id) {
                         $sub->orWhere('department_id', $user->department_id);
                     }
-                    if ($user->role === Role::DivisionHead && $user->division_id) {
+                    if ($user->hasRole(Role::DivisionHead->value) && $user->division_id) {
                         $sub->orWhereHas('department', fn ($d) => $d->where('division_id', $user->division_id));
                     }
                 });

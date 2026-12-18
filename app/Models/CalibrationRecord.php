@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\Role;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -85,7 +86,7 @@ class CalibrationRecord extends Model
 
     public function canBeEditedBy(?User $user): bool
     {
-        if (! $user || ! $user->is_active || $user->role === \App\Enums\Role::Viewer) {
+        if (! $user || ! $user->is_active || $user->hasRole(Role::Viewer->value)) {
             return false;
         }
         if ($this->isApprovedLocked()) {

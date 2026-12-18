@@ -28,24 +28,20 @@ class InstrumentCalibrationController extends Controller
     private function ensureCanManage(): void
     {
         $user = Auth::user();
-        $ok = $user !== null && in_array($user->role, [
-            Role::SuperAdmin,
-            Role::Management,
-            Role::DivisionHead,
-        ], true);
+        $ok = $user !== null && $user->hasAnyRole([Role::SuperAdmin->value, Role::Management->value, Role::DivisionHead->value]);
         abort_unless($ok, 403, 'Hanya Kepala Divisi, Manajemen, atau Super Admin yang dapat mengelola master & jadwal kalibrasi.');
     }
 
     private function ensureCanInput(): void
     {
-        $role = Auth::user()?->role;
-        abort_unless((bool) ($role?->canInput() || $role?->canApprove()), 403, 'Anda tidak memiliki akses input kalibrasi/verifikasi.');
+        $user = Auth::user();
+        abort_unless((bool) ($user?->hasPermissionTo('kpi.input') || $user?->hasPermissionTo('kpi.approve')), 403, 'Anda tidak memiliki akses input kalibrasi/verifikasi.');
     }
 
     private function ensureCanApprove(): void
     {
         $user = Auth::user();
-        abort_unless($user && ($user->role?->canApprove() || $user->isSuperAdmin()), 403, 'Anda tidak berhak menyetujui dokumen kalibrasi/verifikasi.');
+        abort_unless($user && ($user->hasPermissionTo('kpi.approve') || $user->isSuperAdmin()), 403, 'Anda tidak berhak menyetujui dokumen kalibrasi/verifikasi.');
     }
 
     /**
@@ -567,7 +563,7 @@ class InstrumentCalibrationController extends Controller
 
         return view('qa-schedule.print-thermo-verification', [
             'sheet' => $sheet,
-            'canApproveQa' => (bool) ($user && ($user->role?->canApprove() || $user->isSuperAdmin())),
+            'canApproveQa' => (bool) ($user && ($user->hasPermissionTo('kpi.approve') || $user->isSuperAdmin())),
         ]);
     }
 

@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\ActualStatus;
 use App\Enums\PeriodStatus;
 use App\Models\Department;
 use App\Models\Division;
@@ -13,6 +12,7 @@ use App\Services\ErpSyncService;
 use App\Services\KpiScoringService;
 use App\Support\SyncFreshness;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Throwable;
 
 class DashboardController extends Controller
@@ -37,7 +37,7 @@ class DashboardController extends Controller
         }
 
         $scope = match (true) {
-            $user->role->hasCompanyWideView() => 'company',
+            $user->hasPermissionTo('company.view_all') => 'company',
             $user->isDivisionHead() && $user->division_id !== null => 'division',
             $user->department_id !== null => 'department',
             default => 'unassigned',
@@ -73,7 +73,7 @@ class DashboardController extends Controller
             $company = $scoring->companySummary($period, $divisions);
             $trend = app()->runningUnitTests()
                 ? $scoring->companyTrend(6)
-                : \Illuminate\Support\Facades\Cache::remember('dash.trend.'.$period->id, 60, fn () => $scoring->companyTrend(6));
+                : Cache::remember('dash.trend.'.$period->id, 60, fn () => $scoring->companyTrend(6));
         } elseif ($scope === 'division') {
             $division = $user->division
                 ? $scoring->divisionSummary($user->division, $period)
@@ -85,7 +85,7 @@ class DashboardController extends Controller
         }
 
         $pending = 0;
-        if ($user->role->canApprove()) {
+        if ($user->hasPermissionTo('kpi.approve')) {
             $pending = KpiActual::pendingReviewFor($user)->count();
         }
 

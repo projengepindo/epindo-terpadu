@@ -123,7 +123,7 @@ class AppServiceProvider extends ServiceProvider
             $user = auth()->user();
             $pending = 0;
 
-            if ($user && $user->role->canApprove()) {
+            if ($user && $user->hasPermissionTo('kpi.approve')) {
                 $pending = KpiActual::pendingReviewFor($user)->count();
             }
 
