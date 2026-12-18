@@ -5,8 +5,6 @@ namespace App\Http\Controllers;
 use App\Support\MasterReplica;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class HrdController extends Controller
@@ -20,8 +18,8 @@ class HrdController extends Controller
 
         $minDate = (string) config('epindo.sync_start_date', '2026-01-01');
         $minYear = (int) date('Y', strtotime($minDate));
-        $year = max($minYear, (int) $request->query('year', (int) now()->year));
-        $month = max(1, min(12, (int) $request->query('month', (int) now()->month)));
+        $year = max($minYear, (int) $request->query('year', 2026));
+        $month = max(1, min(12, (int) $request->query('month', 12)));
         $attDate = trim((string) $request->query('att_date', now()->toDateString()));
         if ($attDate < $minDate) {
             $attDate = $minDate;
@@ -59,212 +57,43 @@ class HrdController extends Controller
         try {
             $m = MasterReplica::connection();
 
-                $allEmp = app()->runningUnitTests()
-                    ? $m->table('karyawan_all')
-                        ->orderBy('divisi')
-                        ->orderBy('lane')
-                        ->orderBy('sub_departemen')
-                        ->orderBy('nama')
-                        ->get([
-                            'id', 'nik', 'nama', 'no_hp', 'tgl_lahir', 'divisi', 'sub_departemen', 'jabatan', 'posisi',
-                            'lane', 'status', 'keterangan', 'waktu_bergabung', 'tgl_mulai_kontrak', 'tgl_berakhir_kontrak',
-                            'cuti_total', 'cuti_terpakai', 'cuti_sisa', 'updated_at',
-                        ])
-                    : Cache::remember('hrd.karyawan_all', 120, fn () => $m->table('karyawan_all')
-                        ->orderBy('divisi')
-                        ->orderBy('lane')
-                        ->orderBy('sub_departemen')
-                        ->orderBy('nama')
-                        ->get([
-                            'id', 'nik', 'nama', 'no_hp', 'tgl_lahir', 'divisi', 'sub_departemen', 'jabatan', 'posisi',
-                            'lane', 'status', 'keterangan', 'waktu_bergabung', 'tgl_mulai_kontrak', 'tgl_berakhir_kontrak',
-                            'cuti_total', 'cuti_terpakai', 'cuti_sisa', 'updated_at',
-                        ]));
+            $allEmp = $m->table('karyawan_all')
+                ->orderBy('divisi')
+                ->orderBy('lane')
+                ->orderBy('sub_departemen')
+                ->orderBy('nama')
+                ->get([
+                    'id', 'nik', 'nama', 'no_hp', 'tgl_lahir', 'divisi', 'sub_departemen', 'jabatan', 'posisi',
+                    'lane', 'status', 'keterangan', 'waktu_bergabung', 'tgl_mulai_kontrak', 'tgl_berakhir_kontrak',
+                    'cuti_total', 'cuti_terpakai', 'cuti_sisa', 'updated_at',
+                ]);
 
-                $selectedStart = Carbon::create($year, $month, 1)->startOfMonth();
-                $selectedEnd = $selectedStart->copy()->endOfMonth();
-                $rangeStart = max($minDate, $selectedStart->toDateString());
-                $rangeEndExclusive = $selectedStart->copy()->addMonth()->toDateString();
+            $selectedEnd = Carbon::create($year, $month, 1)->endOfMonth();
 
-                // Pre-parse tanggal bergabung & non-aktif sekali per karyawan (hindari ~39x Carbon::parse per karyawan).
-                $dateMeta = [];
-                foreach ($allEmp as $e) {
-                    $joinDate = null;
-                    if (! empty($e->waktu_bergabung)) {
-                        try {
-                            $joinDate = Carbon::parse((string) $e->waktu_bergabung)->startOfDay();
-                        } catch (\Throwable) {
-                        }
-                    }
-                    $isCurrActive = strtoupper(trim((string) ($e->keterangan ?? ''))) === 'AKTIF';
-                    $endDate = null;
-                    if (! $isCurrActive) {
-                        $rawEnd = $e->tgl_berakhir_kontrak ?: ($e->updated_at ?: null);
-                        if ($rawEnd) {
-                            try {
-                                $endDate = Carbon::parse((string) $rawEnd)->startOfDay();
-                            } catch (\Throwable) {
-                            }
-                        }
-                    }
-                    $dateMeta[$e->id] = [$joinDate, $isCurrActive, $endDate];
-                }
-
-                $resolveDates = fn ($e) => $dateMeta[$e->id] ?? [null, false, null];
-
-                $isActiveAt = function ($e, Carbon $asOf) use ($resolveDates): bool {
-                    [$joinDate, $isCurrActive, $endDate] = $resolveDates($e);
-                    if ($joinDate && $joinDate->gt($asOf)) {
-                        return false;
-                    }
-                    if ($isCurrActive) {
-                        return true;
-                    }
-                    if ($endDate) {
-                        return $endDate->gt($asOf);
-                    }
-
-                    return false;
-                };
-
-                // Ambil daftar divisi dari seluruh karyawan aktif sebelum filter diterapkan
-                $divisions = $allEmp->filter(fn ($e) => $isActiveAt($e, $selectedEnd))
-                    ->pluck('divisi')->filter()->unique()->sort()->values();
-
-                // Terapkan filter Divisi & Pencarian ke seluruh metrik, grafik, dan data
-                $scopedEmp = $allEmp->filter(function ($e) use ($divFilter, $search): bool {
-                    if ($divFilter !== '' && strcasecmp((string) ($e->divisi ?? ''), $divFilter) !== 0) {
-                        return false;
-                    }
-                    if ($search !== '') {
-                        $hay = strtolower(
-                            ($e->nik ?? '').' '.($e->nama ?? '').' '.($e->divisi ?? '').' '.
-                            ($e->jabatan ?? '').' '.($e->posisi ?? '').' '.($e->lane ?? '').' '.
-                            ($e->sub_departemen ?? '').' '.($e->keterangan ?? '')
-                        );
-                        if (! str_contains($hay, strtolower($search))) {
-                            return false;
-                        }
-                    }
-
-                    return true;
-                })->values();
-
-                // Hitung jumlah karyawan aktif per bulan (Jan..Des tahun terpilih) berdasarkan tanggal bergabung & tanggal non-aktif
-                $monthNames = [1 => 'Jan', 2 => 'Feb', 3 => 'Mar', 4 => 'Apr', 5 => 'Mei', 6 => 'Jun', 7 => 'Jul', 8 => 'Ags', 9 => 'Sep', 10 => 'Okt', 11 => 'Nov', 12 => 'Des'];
-                for ($mo = 1; $mo <= 12; $mo++) {
-                    $mStart = Carbon::create($year, $mo, 1)->startOfMonth();
-                    $mEnd = Carbon::create($year, $mo, 1)->endOfMonth();
-                    $activeCnt = $scopedEmp->filter(fn ($e) => $isActiveAt($e, $mEnd))->count();
-                    $joinedCnt = $scopedEmp->filter(function ($e) use ($resolveDates, $mStart, $mEnd) {
-                        [$joinDate] = $resolveDates($e);
-
-                        return $joinDate && $joinDate->between($mStart, $mEnd);
-                    })->count();
-                    $leftCnt = $scopedEmp->filter(function ($e) use ($resolveDates, $mStart, $mEnd) {
-                        [, $isCurrActive, $endDate] = $resolveDates($e);
-
-                        return ! $isCurrActive && $endDate && $endDate->between($mStart, $mEnd);
-                    })->count();
-
-                    $monthlyHeadcount[] = [
-                        'month' => $mo,
-                        'label' => $monthNames[$mo],
-                        'active' => $activeCnt,
-                        'joined' => $joinedCnt,
-                        'left' => $leftCnt,
-                    ];
-                }
-
-                // Filter aktif vs non-aktif pada akhir bulan yang dipilih ($selectedEnd)
-                $activeList = $scopedEmp->filter(fn ($e) => $isActiveAt($e, $selectedEnd))->values();
-                $inactiveList = $scopedEmp->reject(fn ($e) => $isActiveAt($e, $selectedEnd))->values();
-
-                $activeEmployees = $activeList->count();
-                $nonActiveEmployees = $inactiveList->count();
-                $totalEmployees = $activeEmployees;
-
-                // Demografi Umur (range 5 tahun) & Masa Kerja (hanya karyawan aktif terfilter)
-                $ageBuckets = [
-                    '< 20 th' => 0, '20–24 th' => 0, '25–29 th' => 0, '30–34 th' => 0,
-                    '35–39 th' => 0, '40–44 th' => 0, '45–49 th' => 0, '50–54 th' => 0,
-                    '55–59 th' => 0, '>= 60 th' => 0,
-                ];
-                $tenureBuckets = ['< 1 th' => 0, '1–3 th' => 0, '3–5 th' => 0, '5–10 th' => 0, '> 10 th' => 0];
-                foreach ($activeList as $ae) {
-                    if (! empty($ae->tgl_lahir)) {
-                        try {
-                            $age = Carbon::parse((string) $ae->tgl_lahir)->diffInYears($selectedEnd);
-                            if ($age < 20) {
-                                $ageBuckets['< 20 th']++;
-                            } elseif ($age <= 24) {
-                                $ageBuckets['20–24 th']++;
-                            } elseif ($age <= 29) {
-                                $ageBuckets['25–29 th']++;
-                            } elseif ($age <= 34) {
-                                $ageBuckets['30–34 th']++;
-                            } elseif ($age <= 39) {
-                                $ageBuckets['35–39 th']++;
-                            } elseif ($age <= 44) {
-                                $ageBuckets['40–44 th']++;
-                            } elseif ($age <= 49) {
-                                $ageBuckets['45–49 th']++;
-                            } elseif ($age <= 54) {
-                                $ageBuckets['50–54 th']++;
-                            } elseif ($age <= 59) {
-                                $ageBuckets['55–59 th']++;
-                            } else {
-                                $ageBuckets['>= 60 th']++;
-                            }
-                        } catch (\Throwable) {
-                        }
-                    }
-                    if (! empty($ae->waktu_bergabung)) {
-                        try {
-                            $yrs = Carbon::parse((string) $ae->waktu_bergabung)->floatDiffInYears($selectedEnd);
-                            if ($yrs < 1) {
-                                $tenureBuckets['< 1 th']++;
-                            } elseif ($yrs < 3) {
-                                $tenureBuckets['1–3 th']++;
-                            } elseif ($yrs < 5) {
-                                $tenureBuckets['3–5 th']++;
-                            } elseif ($yrs <= 10) {
-                                $tenureBuckets['5–10 th']++;
-                            } else {
-                                $tenureBuckets['> 10 th']++;
-                            }
-                        } catch (\Throwable) {
-                        }
-                    }
-                }
-                $ageDemographics = collect($ageBuckets)->map(fn ($v, $k) => ['label' => $k, 'count' => $v])->values()->all();
-                $tenureDemographics = collect($tenureBuckets)->map(fn ($v, $k) => ['label' => $k, 'count' => $v])->values()->all();
-
-                $today = Carbon::today();
-                $in30Days = $today->copy()->addDays(30);
-                $expiringContracts = $activeList->filter(function ($e) use ($today, $in30Days) {
-                    if (empty($e->tgl_berakhir_kontrak)) {
-                        return false;
-                    }
+            $resolveDates = function ($e) {
+                $joinDate = null;
+                if (! empty($e->waktu_bergabung)) {
                     try {
                         $joinDate = Carbon::parse((string) $e->waktu_bergabung)->startOfDay();
                     } catch (\Throwable) {
-                        $joinDate = null;
                     }
-                    $isCurrActive = strtoupper(trim((string) ($e->keterangan ?? ''))) === 'AKTIF';
-                    $endDate = null;
-                    if (! $isCurrActive) {
-                        $rawEnd = $e->tgl_berakhir_kontrak ?: ($e->updated_at ?: null);
-                        if ($rawEnd) {
-                            try {
-                                $endDate = Carbon::parse((string) $rawEnd)->startOfDay();
-                            } catch (\Throwable) {
-                            }
+                }
+                $isCurrActive = strtoupper(trim((string) ($e->keterangan ?? ''))) === 'AKTIF';
+                $endDate = null;
+                if (! $isCurrActive) {
+                    $rawEnd = $e->tgl_berakhir_kontrak ?: ($e->updated_at ?: null);
+                    if ($rawEnd) {
+                        try {
+                            $endDate = Carbon::parse((string) $rawEnd)->startOfDay();
+                        } catch (\Throwable) {
                         }
                     }
+                }
 
-                    return $endDate && $endDate->between($today, $in30Days);
-                });
+                return [$joinDate, $isCurrActive, $endDate];
+            };
+
+            $isActiveAt = function ($e, Carbon $asOf) use ($resolveDates): bool {
                 [$joinDate, $isCurrActive, $endDate] = $resolveDates($e);
                 if ($joinDate && $joinDate->gt($asOf)) {
                     return false;
@@ -493,37 +322,9 @@ class HrdController extends Controller
                 $cRows = $applyKaryawanSqlFilter(
                     $m->table('pemakaian_cuti as pc')
                         ->leftJoin('karyawan_all as k', 'k.id', '=', 'pc.id_karyawan_all')
-                        ->where('pc.tgl_mulai', '>=', $rangeStart)
-                        ->where('pc.tgl_mulai', '<', $rangeEndExclusive)
-                )->count();
-
-                $izinCountMonth = (int) $applyKaryawanSqlFilter(
-                    $m->table('pemakaian_izin_sakit as pis')
-                        ->leftJoin('karyawan_all as k', 'k.id', '=', 'pis.id_karyawan_all')
-                        ->where('pis.tgl_mulai', '>=', $rangeStart)
-                        ->where('pis.tgl_mulai', '<', $rangeEndExclusive)
-                )->count()
-                    + (int) $applyKaryawanSqlFilter(
-                        $m->table('izin_setengah_hari as iz')
-                            ->leftJoin('karyawan_all as k', 'k.id', '=', 'iz.id_karyawan_all')
-                            ->whereNull('iz.deleted_at')
-                            ->where('iz.tanggal', '>=', $rangeStart)
-                            ->where('iz.tanggal', '<', $rangeEndExclusive)
-                    )->count();
-
-                $lRows = $applyKaryawanSqlFilter(
-                    $m->table('lembur_karyawan as lb')
-                        ->leftJoin('karyawan_all as k', 'k.id', '=', 'lb.id_karyawan_all')
-                        ->where('lb.tgl_mulai', '>=', $rangeStart)
-                        ->where('lb.tgl_mulai', '<', $rangeEndExclusive)
-                )->count();
-            
-            if ($tab === 'leave-overtime') {
-                $cRows = $applyKaryawanSqlFilter(
-                    $m->table('pemakaian_cuti as pc')
-                        ->leftJoin('karyawan_all as k', 'k.id', '=', 'pc.id_karyawan_all')
-                        ->where('pc.tgl_mulai', '>=', $rangeStart)
-                        ->where('pc.tgl_mulai', '<', $rangeEndExclusive)
+                        ->whereDate('pc.tgl_mulai', '>=', $minDate)
+                        ->whereYear('pc.tgl_mulai', $year)
+                        ->whereMonth('pc.tgl_mulai', $month)
                 )
                     ->orderByDesc('pc.tgl_mulai')
                     ->limit(100)
@@ -534,8 +335,9 @@ class HrdController extends Controller
                     $m->table('izin_setengah_hari as iz')
                         ->leftJoin('karyawan_all as k', 'k.id', '=', 'iz.id_karyawan_all')
                         ->whereNull('iz.deleted_at')
-                        ->where('iz.tanggal', '>=', $rangeStart)
-                        ->where('iz.tanggal', '<', $rangeEndExclusive)
+                        ->whereDate('iz.tanggal', '>=', $minDate)
+                        ->whereYear('iz.tanggal', $year)
+                        ->whereMonth('iz.tanggal', $month)
                 )
                     ->orderByDesc('iz.tanggal')
                     ->limit(80)
@@ -545,8 +347,9 @@ class HrdController extends Controller
                 $lRows = $applyKaryawanSqlFilter(
                     $m->table('lembur_karyawan as lb')
                         ->leftJoin('karyawan_all as k', 'k.id', '=', 'lb.id_karyawan_all')
-                        ->where('lb.tgl_mulai', '>=', $rangeStart)
-                        ->where('lb.tgl_mulai', '<', $rangeEndExclusive)
+                        ->whereDate('lb.tgl_mulai', '>=', $minDate)
+                        ->whereYear('lb.tgl_mulai', $year)
+                        ->whereMonth('lb.tgl_mulai', $month)
                 )
                     ->orderByDesc('lb.tgl_mulai')
                     ->limit(100)
@@ -555,24 +358,31 @@ class HrdController extends Controller
             }
 
             if ($tab === 'development') {
-                    $mRows = $m->table('mutasi_demosi_promosi')
-                        ->whereNull('deleted_at')
-                        ->orderByDesc('tgl_mulai')
-                        ->limit(100)
-                        ->get()
-                        ->map(function ($r) {
-                            $r->divisi = $r->divisi_baru ?: $r->divisi_lama;
-                            $r->lane = $r->departemen_baru ?: $r->departemen_lama;
-                            $r->sub_departemen = $r->sub_departemen_baru ?: $r->sub_departemen_lama;
+                $mRows = $m->table('mutasi_demosi_promosi')
+                    ->whereNull('deleted_at')
+                    ->orderByDesc('tgl_mulai')
+                    ->limit(100)
+                    ->get()
+                    ->map(function ($r) {
+                        $r->divisi = $r->divisi_baru ?: $r->divisi_lama;
+                        $r->lane = $r->departemen_baru ?: $r->departemen_lama;
+                        $r->sub_departemen = $r->sub_departemen_baru ?: $r->sub_departemen_lama;
 
-                            return $r;
-                        })
-                        ->filter(function ($r) use ($divFilter, $search) {
-                            if ($divFilter !== '' && strcasecmp((string) ($r->divisi ?? ''), $divFilter) !== 0) {
+                        return $r;
+                    })
+                    ->filter(function ($r) use ($divFilter, $search) {
+                        if ($divFilter !== '' && strcasecmp((string) ($r->divisi ?? ''), $divFilter) !== 0) {
+                            return false;
+                        }
+                        if ($search !== '') {
+                            $hay = strtolower(($r->nik ?? '').' '.($r->nama ?? '').' '.($r->divisi ?? '').' '.($r->lane ?? '').' '.($r->sub_departemen ?? '').' '.($r->hal ?? ''));
+                            if (! str_contains($hay, strtolower($search))) {
                                 return false;
                             }
-                            return true;
-                        })->values();
+                        }
+
+                        return true;
+                    })->values();
                 $mutasiGrouped = $groupByOrg($mRows);
 
                 $pRows = $applyKaryawanSqlFilter(
@@ -585,22 +395,17 @@ class HrdController extends Controller
                     ->get(['k.nik', 'k.nama', 'k.divisi', 'k.lane', 'k.sub_departemen', 'k.posisi', 'pk.periode', 'pk.nilai_huruf', 'pk.nilai_angka']);
                 $penilaianGrouped = $groupByOrg($pRows);
 
-                    $tRows = $applyKaryawanSqlFilter(
-                        $m->table('training_karyawan as tk')
-                            ->leftJoin('karyawan_all as k', 'k.id', '=', 'tk.id_karyawan_all')
-                            ->whereNull('tk.deleted_at')
-                    )
-                        ->orderByDesc('tk.id')
-                        ->limit(100)
-                        ->get(['k.nik', 'k.nama', 'k.divisi', 'k.lane', 'k.sub_departemen', 'k.posisi', 'tk.periode', 'tk.jenis']);
-                    $trainingGrouped = $groupByOrg($tRows);
-                }
-
-            } // end if ($tab === 'development')
-        } // end try
-
-        catch (\Throwable) {
-            Cache::put('epindo_master.available', false, 60);
+                $tRows = $applyKaryawanSqlFilter(
+                    $m->table('training_karyawan as tk')
+                        ->leftJoin('karyawan_all as k', 'k.id', '=', 'tk.id_karyawan_all')
+                        ->whereNull('tk.deleted_at')
+                )
+                    ->orderByDesc('tk.id')
+                    ->limit(100)
+                    ->get(['k.nik', 'k.nama', 'k.divisi', 'k.lane', 'k.sub_departemen', 'k.posisi', 'tk.periode', 'tk.jenis']);
+                $trainingGrouped = $groupByOrg($tRows);
+            }
+        } catch (\Throwable) {
         }
 
         $analysis = [];
@@ -623,22 +428,5 @@ class HrdController extends Controller
             'monthlyHeadcount', 'ageDemographics', 'tenureDemographics',
             'cutiCountMonth', 'izinCountMonth', 'lemburCountMonth', 'analysis'
         ));
-    }
-
-    private function isErpMasterEnabled(): bool
-    {
-        if (! (bool) env('EPINDO_MASTER_ENABLED', true)
-            || empty(config('database.connections.epindo_master.host'))
-            || empty(config('database.connections.epindo_master.database'))
-            || empty(config('database.connections.epindo_master.username'))) {
-            return false;
-        }
-
-        $cached = Cache::get('epindo_master.available');
-        if ($cached !== null) {
-            return (bool) $cached;
-        }
-
-        return true;
     }
 }
