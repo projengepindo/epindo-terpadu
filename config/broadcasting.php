@@ -1,11 +1,5 @@
 <?php
 
-// Opsi curl dilewati bila ekstensi curl tidak aktif, agar config tetap bisa dimuat (artisan, test).
-$insecureCurlOptions = defined('CURLOPT_SSL_VERIFYPEER') ? [
-    CURLOPT_SSL_VERIFYPEER => false,
-    CURLOPT_SSL_VERIFYHOST => false,
-] : [];
-
 return [
 
     /*
@@ -43,12 +37,6 @@ return [
             'host' => env('PUSHER_HOST'),
             'port' => env('PUSHER_PORT', 443),
             'scheme' => env('PUSHER_SCHEME', 'https'),
-            'curl_options' => [
-                'ssl' => [
-                    'verify_peer' => false,
-                    'verify_peer_name' => false,
-                ],
-            ],
         ],
 
         'ably' => [
@@ -70,10 +58,6 @@ return [
                 'scheme' => env('REVERB_SCHEME', 'http'),
                 'useTLS' => env('REVERB_SCHEME', 'http') === 'https',
                 'timeout' => 3,
-                'curl_options' => [
-                    'verify_peer' => false,
-                    'verify_peer_name' => false,
-                ],
             ],
             // Jangan biarkan penyimpanan data tertahan lama bila server
             // WebSocket sedang mati.

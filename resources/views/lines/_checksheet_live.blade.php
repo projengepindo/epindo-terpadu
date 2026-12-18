@@ -807,7 +807,7 @@
                 if (!document.getElementById('lcs-chartjs-cdn')) {
                     const s = document.createElement('script');
                     s.id = 'lcs-chartjs-cdn';
-                    s.src = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js';
+                    s.src = @json(asset('vendor/chartjs/chart-4.4.4.umd.min.js'));
                     s.onload = () => renderLcsChartsForKey(key);
                     document.head.appendChild(s);
                 }
