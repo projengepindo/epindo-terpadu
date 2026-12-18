@@ -11,12 +11,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Schema;
-use Spatie\Permission\Traits\HasRoles;
 
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, HasRoles, Notifiable;
+    use HasFactory, Notifiable;
 
     protected $fillable = [
         'name', 'email', 'password', 'role', 'job_title',
@@ -38,13 +37,6 @@ class User extends Authenticatable
         static::creating(function (User $user): void {
             if ($user->username === null && $user->email !== null && Schema::hasColumn($user->getTable(), 'username')) {
                 $user->setAttribute('username', $user->email);
-            }
-        });
-
-        // Kolom users.role tetap menjadi sumber saat user dibuat/diubah; role spatie ikut disamakan.
-        static::saved(function (User $user): void {
-            if ($user->role instanceof Role && ($user->wasRecentlyCreated || $user->wasChanged('role'))) {
-                $user->syncRoles([$user->role->value]);
             }
         });
     }
@@ -77,41 +69,78 @@ class User extends Authenticatable
 
     public function isSuperAdmin(): bool
     {
-        return $this->hasRole(Role::SuperAdmin->value);
+        return $this->role === Role::SuperAdmin;
     }
 
     public function isManagement(): bool
     {
-        return $this->hasRole(Role::Management->value);
+        return $this->role === Role::Management;
     }
 
     public function isDivisionHead(): bool
     {
-        return $this->hasRole(Role::DivisionHead->value);
+        return $this->role === Role::DivisionHead;
     }
 
     public function isDepartmentHead(): bool
     {
-        return $this->hasRole(Role::DepartmentHead->value);
+        return $this->role === Role::DepartmentHead;
+    }
+
+    public function isStaff(): bool
+    {
+        return $this->role === Role::Staff;
     }
 
     public function canManageMaster(): bool
     {
-        return $this->hasPermissionTo('master.manage');
+        return $this->role->canManageMaster();
     }
 
     public function canViewMaster(): bool
     {
-        return $this->hasPermissionTo('master.view');
+        return $this->role->canViewMaster();
     }
 
     /**
-     * Hak melihat CBD Calculator & Harga Part, diberikan lewat permission cbd.view
-     * (super admin mendapatkannya dari role; lainnya diberi grant eksplisit).
+     * Hak akses melihat CBD Calculator & Harga Part:
+     * - Super Admin (akses semua)
+     * - Staff Marketing
+     * - Kepala Divisi Marketing, Kepala Divisi Engineering, Kepala Divisi Produksi
      */
     public function canViewCbdAndPartPrice(): bool
     {
-        return $this->hasPermissionTo('cbd.view');
+        if ($this->isSuperAdmin()) {
+            return true;
+        }
+
+        $unitText = strtolower(trim(implode(' ', array_filter([
+            $this->division?->name,
+            $this->department?->name,
+            $this->department_label,
+            $this->job_title,
+            $this->role_title,
+        ]))));
+
+        $isMarketing = str_contains($unitText, 'market') || (bool) preg_match('/\bmkt\b/', $unitText);
+        $isEngineering = str_contains($unitText, 'engineer') || (bool) preg_match('/\beng\b/', $unitText);
+        $isProduksi = str_contains($unitText, 'prod');
+
+        // Staff & Ka.Dept Marketing, serta Ka.Dept Engineering (kepala unit Engineering di DB)
+        if ($this->role === Role::Staff && $isMarketing) {
+            return true;
+        }
+
+        if ($this->role === Role::DepartmentHead && ($isMarketing || $isEngineering)) {
+            return true;
+        }
+
+        // Kepala Divisi Marketing, Kepala Divisi Engineering, Kepala Divisi Produksi
+        if ($this->role === Role::DivisionHead && ($isMarketing || $isEngineering || $isProduksi)) {
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -195,7 +224,7 @@ class User extends Authenticatable
 
     public function canInputFor(int $departmentId): bool
     {
-        if (! $this->hasPermissionTo('kpi.input')) {
+        if (! $this->role->canInput()) {
             return false;
         }
 
@@ -208,25 +237,18 @@ class User extends Authenticatable
 
     public function canApproveFor(Department $department): bool
     {
-        if (! $this->hasPermissionTo('kpi.approve')) {
+        if (! $this->role->canApprove()) {
             return false;
         }
 
-        if ($this->isSuperAdmin() || $this->isManagement()) {
-            return true;
-        }
-
-        if ($this->isDivisionHead()) {
-            return $this->division_id !== null
-                && (int) $this->division_id === (int) $department->division_id;
-        }
-
-        if ($this->isDepartmentHead()) {
-            return $this->department_id !== null
-                && (int) $this->department_id === (int) $department->id;
-        }
-
-        return false;
+        return match ($this->role) {
+            Role::SuperAdmin, Role::Management => true,
+            Role::DivisionHead => $this->division_id !== null
+                && (int) $this->division_id === (int) $department->division_id,
+            Role::DepartmentHead => $this->department_id !== null
+                && (int) $this->department_id === (int) $department->id,
+            default => false,
+        };
     }
 
     /**
@@ -236,7 +258,7 @@ class User extends Authenticatable
      */
     public function visibleDepartmentIds(): ?array
     {
-        if ($this->hasPermissionTo('company.view_all')) {
+        if ($this->role->hasCompanyWideView()) {
             return null;
         }
 

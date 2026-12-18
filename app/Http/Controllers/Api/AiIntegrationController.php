@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Enums\PeriodStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Department;
 use App\Models\DigitalSignature;
@@ -335,7 +334,7 @@ class AiIntegrationController extends Controller
         $user = $request->user();
         if ($user) {
             abort_unless(
-                $user->hasPermissionTo('master.manage') || $user->hasPermissionTo('kpi.input') || $user->hasPermissionTo('kpi.approve'),
+                $user->role?->canManageMaster() || $user->role?->canInput() || $user->role?->canApprove(),
                 403,
                 'Anda tidak memiliki izin mengubah target KPI.'
             );
@@ -380,7 +379,7 @@ class AiIntegrationController extends Controller
                     if ($month < 1 || $month > 12 || $val === null || $val === '') {
                         continue;
                     }
-                    if ($periods[$month]->status === PeriodStatus::Locked) {
+                    if ($periods[$month]->status === \App\Enums\PeriodStatus::Locked) {
                         continue;
                     }
                     KpiTarget::updateOrCreate(

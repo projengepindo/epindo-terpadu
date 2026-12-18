@@ -2,19 +2,17 @@
 
 namespace App\Services\AdminAI;
 
-use App\Models\Division;
-use App\Models\ProductionDailyReport;
 use App\Models\User;
-use App\Services\DigitalSignatureService;
-use App\Services\EpindoTableApiService;
-use App\Services\MaterialMonitoringService;
-use App\Services\MeetingNotificationService;
-use App\Services\PreventiveMaintenanceService;
+use App\Models\Division;
+use App\Models\Department;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 /**
  * Admin AI Agent Service - Handles administrative tasks across all departments.
- *
+ * 
  * Focus: Cross-departmental administrative automation
  * - Surat menyurat (generate, tracking, arsip)
  * - Cuti & Absensi (pengajuan, verifikasi, laporan)
@@ -27,7 +25,7 @@ use Illuminate\Support\Facades\Log;
 class AdminAIService
 {
     private string $greetingPrefix = '';
-
+    
     private const ADMIN_INTENTS = [
         // Laporan Presentasi (deck PPTX dari data produksi/KPI)
         'laporan_presentasi' => ['laporan presentasi', 'presentasi produksi', 'buatkan ppt', 'buat ppt', 'generate ppt', 'presentasi', 'powerpoint', 'slide', 'deck'],
@@ -38,71 +36,63 @@ class AdminAIService
         // Surat & Dokumen
         'generate_surat' => ['surat', 'buat surat', 'buatkan surat', 'template surat', 'nomor surat'],
         'tracking_surat' => ['tracking surat', 'status surat', 'surat masuk', 'surat keluar', 'arsip surat'],
-
+        
         // Cuti & Absensi
         'pengajuan_cuti' => ['buat cuti', 'buatkan cuti', 'perintahkan cuti', 'cuti untuk', 'ajukan cuti', 'pengajuan cuti', 'minta cuti', 'cuti tahunan', 'cuti sakit', 'cuti melahirkan'],
         'verifikasi_cuti' => ['verifikasi cuti', 'approve cuti', 'tolak cuti', 'sisa cuti', 'saldo cuti'],
         'laporan_kehadiran' => ['laporan kehadiran', 'laporan absensi', 'rekap absensi', 'absensi harian', 'absensi bulanan'],
-
+        
         // Laporan Administrasi
         'laporan_harian' => ['laporan harian', 'daily report', 'laporan hari ini', 'laporan operasional harian'],
         'laporan_mingguan' => ['laporan mingguan', 'weekly report', 'rekap mingguan'],
         'laporan_bulanan' => ['laporan bulanan', 'monthly report', 'rekap bulanan', 'laporan kinerja bulanan'],
-
+        
         // Quotation & Marketing/CSO
         'generate_quotation' => ['buat quotation', 'buat penawaran', 'quotation', 'penawaran harga', 'kirim penawaran'],
         'followup_pelanggan' => ['follow up', 'followup', 'follow-up', 'cek pelanggan', 'status penawaran', 'tracking pelanggan'],
         'data_pelanggan' => ['data pelanggan', 'database pelanggan', 'master pelanggan', 'prospek pelanggan'],
         'laporan_penjualan' => ['laporan penjualan', 'sales report', 'rekap penjualan', 'target sales'],
-
+        
         // Inventaris & QA/QC/Warehouse
         'tracking_inventaris' => ['inventaris', 'stok barang', 'stok minimum', 'cek stok', 'penerimaan barang', 'pengiriman barang'],
         'non_konformitas' => ['non konformitas', 'non-conformance', 'nc report', 'laporan nc', 'koreksi', 'preventif'],
         'laporan_kualitas' => ['laporan kualitas', 'quality report', 'inspeksi', 'sertifikat kualitas'],
-
+        
         // Maintenance
         'jadwal_pm' => ['jadwal pm', 'preventive maintenance', 'jadwal perawatan', 'kalender pm'],
         'sparepart' => ['sparepart', 'pesan sparepart', 'stok sparepart', 'pemesanan sparepart'],
         'laporan_kerusakan' => ['laporan kerusakan', 'breakdown', 'downtime', 'mtbf', 'mttr'],
-
+        
         // Dashboard Eksekutif
         'dashboard_eksekutif' => ['dashboard eksekutif', 'executive dashboard', 'ringkasan kinerja', 'kpi executive'],
         'rekap_divisi' => ['rekap divisi', 'kinerja divisi', 'perbandingan divisi'],
-
+        
         // HRD
         'onboarding' => ['onboarding', 'karyawan baru', 'profil karyawan', 'data karyawan'],
         'kontrak_karyawan' => ['kontrak karyawan', 'perpanjangan kontrak', 'kedaluwarsa kontrak'],
         'bpjs' => ['bpjs', 'bpjs kesehatan', 'bpjs ketenagakerjaan'],
-
+        
         // Meeting & Koordinasi
         'jadwal_meeting' => ['jadwal meeting', 'meeting', 'rapat', 'kalender rapat', 'undangan meeting'],
         'notifikasi' => ['kirim notifikasi', 'pengingat', 'reminder', 'broadcast'],
     ];
 
     protected $tableApi;
-
     protected $materialService;
-
     protected $pmService;
-
     protected $meetingNotif;
-
     protected $sigService;
-
     protected $suratCuti;
-
     protected $produksiPresentation;
-
     protected $divisiPresentation;
-
     protected $productionDaily;
 
     public function __construct(
-        EpindoTableApiService $tableApi,
-        MaterialMonitoringService $materialService,
-        PreventiveMaintenanceService $pmService,
-        MeetingNotificationService $meetingNotif,
-        DigitalSignatureService $sigService,
+        \App\Services\EpindoTableApiService $tableApi,
+        \App\Services\MaterialMonitoringService $materialService,
+        \App\Services\PreventiveMaintenanceService $pmService,
+        \App\Services\MeetingNotificationService $meetingNotif,
+        \App\Services\DigitalSignatureService $sigService,
         SuratCutiService $suratCuti,
         ProduksiPresentationService $produksiPresentation,
         DivisiPresentationService $divisiPresentation,
@@ -131,15 +121,15 @@ class AdminAIService
     ): array {
         $q = trim($question);
         $qLower = mb_strtolower($q);
-
+        
         // Detect division context
         $explicitDivision = $this->detectDivision($qLower);
         $detectedDivision = $explicitDivision ?? $activeDivision;
         $divisionName = $this->divisionLabel($detectedDivision);
-
+        
         // Detect intent
         $intent = $this->detectIntent($qLower);
-
+        
         // Get user context
         $userName = $user ? $user->name : 'Bapak/Ibu';
         $firstName = explode(' ', $userName)[0];
@@ -154,7 +144,7 @@ class AdminAIService
             $timeGreeting = 'Selamat malam';
         }
         $this->greetingPrefix = "{$timeGreeting} {$firstName}, ";
-
+        
         // Route to handler
         if ($intent === 'laporan_presentasi') {
             $res = $this->handleLaporanPresentasi($qLower, $q, $firstName, $year, $month);
@@ -213,16 +203,16 @@ class AdminAIService
         } else {
             $res = $this->handleFallback($qLower, $q, $firstName, $detectedDivision, $divisionName, $year, $month);
         }
-
+        
         // Ensure greeting prefix in speech
         $speechNow = trim((string) ($res['speech_text'] ?? ''));
         if ($speechNow !== '' && ! preg_match('/^(selamat\s+(pagi|siang|sore|malam)|assalamu|halo)/iu', $speechNow)) {
             $res['speech_text'] = "{$timeGreeting} {$firstName}, ".lcfirst($speechNow);
         }
-
+        
         $res['division_context'] = $detectedDivision;
         $res['division_label'] = $divisionName;
-
+        
         return $res;
     }
 
@@ -249,13 +239,12 @@ class AdminAIService
             'plant manager' => 'PLANT MANAGER',
             'pabrik' => 'PLANT MANAGER',
         ];
-
+        
         foreach ($divMap as $keyword => $div) {
             if (str_contains($qLower, $keyword)) {
                 return $div;
             }
         }
-
         return null;
     }
 
@@ -268,7 +257,6 @@ class AdminAIService
                 }
             }
         }
-
         return 'fallback';
     }
 
@@ -284,7 +272,6 @@ class AdminAIService
             'PLANT MANAGER' => 'Plant Manager',
             'ALL' => 'Semua Divisi',
         ];
-
         return $labels[$div] ?? $div;
     }
 
@@ -342,7 +329,7 @@ class AdminAIService
             'surat undangan' => 'undangan',
             'surat pengantar' => 'pengantar',
         ];
-
+        
         $detectedType = 'umum';
         foreach ($types as $kw => $type) {
             if (str_contains($qLower, $kw)) {
@@ -350,25 +337,25 @@ class AdminAIService
                 break;
             }
         }
-
+        
         // Extract recipient, subject, etc. from question (simplified)
         $recipient = $this->extractRecipient($qLower);
         $subject = $this->extractSubject($qLower);
-
+        
         $templates = $this->getSuratTemplates();
         $template = $templates[$detectedType] ?? $templates['umum'];
-
+        
         $reply = "**Generate Surat {$detectedType}**\n\n"
             ."**Divisi:** {$divisionName}\n"
             ."**Tipe Surat:** {$detectedType}\n"
-            .'**Penerima:** '.($recipient ?? '[Otomatis dari konteks divisi]')."\n"
-            .'**Perihal:** '.($subject ?? '[Akan diisi otomatis]')."\n\n"
+            ."**Penerima:** " . ($recipient ?? '[Otomatis dari konteks divisi]') . "\n"
+            ."**Perihal:** " . ($subject ?? '[Akan diisi otomatis]') . "\n\n"
             ."**Template yang akan digunakan:**\n"
-            .$template."\n\n"
-            .'✅ Surat siap digenerate. Klik **"Generate & Simpan"** untuk membuat file DOCX/PDF dan mencatat ke arsip.';
-
+            .$template . "\n\n"
+            ."✅ Surat siap digenerate. Klik **\"Generate & Simpan\"** untuk membuat file DOCX/PDF dan mencatat ke arsip.";
+        
         $speech = "{$this->greetingPrefix}surat {$detectedType} untuk {$divisionName} sudah siap dibuat. Template standar sudah disiapkan. Apakah lanjut generate dan simpan ke arsip digital?";
-
+        
         return $this->pack(
             'generate_surat',
             $reply,
@@ -381,7 +368,7 @@ class AdminAIService
             [
                 'Generate & simpan ke arsip',
                 'Edit template dulu',
-                'Lihat riwayat surat divisi ini',
+                'Lihat riwayat surat divisi ini'
             ],
             $division
         );
@@ -400,10 +387,10 @@ class AdminAIService
             ."• Selesai/Arsip: 29 surat\n\n"
             ."**Surat Prioritas (Overdue >3 hari):**\n"
             ."• SM-2024-089: Surat Undangan Audit ISO (3 hari)\n"
-            .'• SK-2024-067: Surat Keputusan Promosi (5 hari)';
-
+            ."• SK-2024-067: Surat Keputusan Promosi (5 hari)";
+        
         $speech = "Tracking surat {$divisionName} bulan ini: 24 surat masuk, 18 surat keluar. Ada 5 surat menunggu approval dan 2 surat overdue lebih dari 3 hari. Detail sudah ditampilkan di layar.";
-
+        
         return $this->pack(
             'tracking_surat',
             $reply,
@@ -418,7 +405,7 @@ class AdminAIService
             [
                 'Lihat detail surat overdue',
                 'Generate surat balasan untuk SM-2024-089',
-                'Export rekap surat bulanan',
+                'Export rekap surat bulanan'
             ],
             $division
         );
@@ -431,7 +418,7 @@ class AdminAIService
         // Coba buat surat cuti sungguhan (PDF) dari kalimat perintah.
         $dibuat = $this->suratCuti->generate($q, $user);
 
-        if (! empty($dibuat['ok'])) {
+        if (!empty($dibuat['ok'])) {
             $d = $dibuat['data'];
 
             $reply = "**✅ Surat Permohonan Cuti berhasil dibuat**\n\n"
@@ -442,8 +429,8 @@ class AdminAIService
                 ."**Periode:** {$d['mulaiLabel']} s/d {$d['selesaiLabel']} ({$d['jumlahHari']} hari kerja)\n"
                 ."**Alasan:** {$d['alasan']}\n\n"
                 ."📄 **[Unduh Surat Cuti (PDF)]({$dibuat['url']})**\n\n"
-                .'Surat sudah tersimpan di arsip digital aplikasi. '
-                .'Silakan cetak, tanda tangani, lalu serahkan ke HRD untuk verifikasi.';
+                ."Surat sudah tersimpan di arsip digital aplikasi. "
+                ."Silakan cetak, tanda tangani, lalu serahkan ke HRD untuk verifikasi.";
 
             $speech = "{$this->greetingPrefix}surat cuti {$d['nama']} selama {$d['jumlahHari']} hari kerja, "
                 ."dari {$d['mulaiLabel']} sampai {$d['selesaiLabel']}, sudah selesai dibuat dan siap diunduh.";
@@ -456,8 +443,8 @@ class AdminAIService
                 [
                     ['label' => 'Nomor', 'value' => $d['nomor']],
                     ['label' => 'Nama', 'value' => $d['nama']],
-                    ['label' => 'Periode', 'value' => $d['mulaiLabel'].' - '.$d['selesaiLabel']],
-                    ['label' => 'Hari Kerja', 'value' => $d['jumlahHari'].' hari'],
+                    ['label' => 'Periode', 'value' => $d['mulaiLabel'] . ' - ' . $d['selesaiLabel']],
+                    ['label' => 'Hari Kerja', 'value' => $d['jumlahHari'] . ' hari'],
                 ],
                 [
                     'Buat cuti untuk karyawan lain',
@@ -473,32 +460,27 @@ class AdminAIService
         $sisaCuti = 12; // default
         $jenisCuti = 'tahunan';
 
-        if (str_contains($qLower, 'sakit')) {
-            $jenisCuti = 'sakit';
-        } elseif (str_contains($qLower, 'melahirkan')) {
-            $jenisCuti = 'melahirkan';
-        } elseif (str_contains($qLower, 'penting')) {
-            $jenisCuti = 'penting';
-        } elseif (str_contains($qLower, 'bersama')) {
-            $jenisCuti = 'bersama';
-        }
+        if (str_contains($qLower, 'sakit')) $jenisCuti = 'sakit';
+        elseif (str_contains($qLower, 'melahirkan')) $jenisCuti = 'melahirkan';
+        elseif (str_contains($qLower, 'penting')) $jenisCuti = 'penting';
+        elseif (str_contains($qLower, 'bersama')) $jenisCuti = 'bersama';
 
-        $catatan = ! empty($dibuat['message']) ? "\n\n⚠️ ".$dibuat['message'] : '';
+        $catatan = !empty($dibuat['message']) ? "\n\n⚠️ " . $dibuat['message'] : '';
 
-        $reply = '**Pengajuan Cuti '.ucfirst($jenisCuti)." — {$firstName} (".$this->divisionLabel($division).")**\n\n"
-            .'**Jenis Cuti:** '.ucfirst($jenisCuti)."\n"
+        $reply = "**Pengajuan Cuti " . ucfirst($jenisCuti) . " — {$firstName} (" . $this->divisionLabel($division) . ")**\n\n"
+            ."**Jenis Cuti:** " . ucfirst($jenisCuti) . "\n"
             ."**Sisa Cuti Tersedia:** {$sisaCuti} hari\n"
-            .'**Divisi:** '.$this->divisionLabel($division)."\n\n"
+            ."**Divisi:** " . $this->divisionLabel($division) . "\n\n"
             ."**Form Pengajuan:**\n"
             ."• Tanggal Mulai: [Pilih tanggal]\n"
             ."• Tanggal Selesai: [Pilih tanggal]\n"
             ."• Alasan: [Isi alasan]\n"
             ."• Penanggung Jawab Selama Cuti: [Nama rekan kerja]\n\n"
-            .'✅ Siap diajukan. Setelah submit, otomatis ke atasan untuk approval.'
+            ."✅ Siap diajukan. Setelah submit, otomatis ke atasan untuk approval."
             .$catatan;
 
         $speech = "Form pengajuan cuti {$jenisCuti} sudah siap, {$firstName}. Sisa cuti Anda {$sisaCuti} hari. "
-            .'Isi tanggal mulai, selesai, dan alasan, lalu submit. Otomatis akan ke atasan untuk persetujuan.';
+            ."Isi tanggal mulai, selesai, dan alasan, lalu submit. Otomatis akan ke atasan untuk persetujuan.";
 
         return $this->pack(
             'pengajuan_cuti',
@@ -512,7 +494,7 @@ class AdminAIService
             [
                 'Submit pengajuan cuti',
                 'Cek status cuti sebelumnya',
-                'Lihat jadwal cuti tim',
+                'Lihat jadwal cuti tim'
             ],
             $division
         );
@@ -521,25 +503,24 @@ class AdminAIService
     private function handleVerifikasiCuti(string $qLower, string $firstName, string $division, string $divisionName, ?User $user): array
     {
         // Check if user is manager/supervisor
-        $isManager = $user && $user->hasAnyRole(['super_admin', 'management', 'division_head']);
-
+        $isManager = $user && in_array($user->role ? $user->role->value : null, ['super_admin', 'management', 'division_head']);
+        
         if (! $isManager) {
             $reply = "Maaf {$firstName}, fitur verifikasi cuti hanya tersedia untuk **Atasan/Kepala Divisi**.\n\nAnda bisa:\n• Cek status pengajuan cuti Anda\n• Lihat sisa cuti\n• Ajukan cuti baru";
             $speech = "Maaf {$firstName}, verifikasi cuti hanya untuk atasan. Anda bisa cek status cuti sendiri atau ajukan cuti baru.";
-
             return $this->pack('verifikasi_cuti', $reply, $speech, [], [], [], $division);
         }
-
+        
         $reply = "**Verifikasi Cuti — {$divisionName}**\n\n"
             ."**Pengajuan Menunggu Approval:** 3 pengajuan\n\n"
             ."**Detail:**\n"
             ."1. **Budi Santoso** (Produksi) - Cuti Tahunan 5 hari (15-19 Des) - *Menunggu 2 hari*\n"
             ."2. **Siti Rahayu** (QC) - Cuti Sakit 3 hari (12-14 Des) - *Baru masuk*\n"
             ."3. **Ahmad Fauzi** (Maintenance) - Cuti Penting 1 hari (13 Des) - *Menunggu 1 hari*\n\n"
-            .'✅ Klik **Approve** atau **Tolak** pada masing-masing pengajuan.';
-
+            ."✅ Klik **Approve** atau **Tolak** pada masing-masing pengajuan.";
+        
         $speech = "Ada 3 pengajuan cuti menunggu persetujuan Anda, {$firstName}. Detail sudah ditampilkan. Silakan approve atau tolak masing-masing.";
-
+        
         return $this->pack(
             'verifikasi_cuti',
             $reply,
@@ -552,7 +533,7 @@ class AdminAIService
             [
                 'Approve cuti Budi',
                 'Tolak cuti Ahmad',
-                'Lihat riwayat approval cuti',
+                'Lihat riwayat approval cuti'
             ],
             $division
         );
@@ -573,10 +554,10 @@ class AdminAIService
             ."• Shift 1 (07:00-15:00): 95.1% hadir\n"
             ."• Shift 2 (15:00-23:00): 93.8% hadir\n"
             ."• Shift 3 (23:00-07:00): 92.5% hadir\n\n"
-            .'📊 **Tren Bulan Lalu:** 93.8% → **Naik 0.4%**';
-
+            ."📊 **Tren Bulan Lalu:** 93.8% → **Naik 0.4%**";
+        
         $speech = "Laporan kehadiran {$divisionName} bulan ini rata-rata 94 persen. Ada 3 orang alpha dan 6 orang cuti/izin. Detail per shift sudah ditampilkan. Tren naik nol koma empat persen dari bulan lalu.";
-
+        
         return $this->pack(
             'laporan_kehadiran',
             $reply,
@@ -591,7 +572,7 @@ class AdminAIService
             [
                 'Export Excel laporan kehadiran',
                 'Detail karyawan alpha',
-                'Laporan kehadiran per karyawan',
+                'Laporan kehadiran per karyawan'
             ],
             $division
         );
@@ -633,7 +614,7 @@ class AdminAIService
                 $dueStr = $a->due_date ? $a->due_date->format('d/m/Y') : '-';
                 $flag = $a->due_date && $a->due_date->lt(today()) ? 'OVERDUE' : 'H-1';
                 $reply .= "{$i}. **{$flag} · {$a->problem}**\n"
-                    .'   - Line: '.($a->report->line ?? '-').' · PIC: '.($a->pic_name ?: '-')." · Due: {$dueStr}\n"
+                    ."   - Line: " . ($a->report->line ?? '-') . " · PIC: " . ($a->pic_name ?: '-') . " · Due: {$dueStr}\n"
                     ."   - Aksi: {$a->activity}\n";
                 $i++;
             }
@@ -657,10 +638,10 @@ class AdminAIService
             return $this->pack(
                 'laporan_harian_produksi',
                 "Siap {$firstName}. Saya perlu kode line untuk membuat laporan harian produksi.\n\n"
-                    .'**Line tersedia:** '.implode(', ', $lines)."\n\n"
+                    ."**Line tersedia:** " . implode(', ', $lines) . "\n\n"
                     ."Contoh: \"Buat laporan harian produksi line PZ6 hari ini\".\n"
-                    .'Untuk semua line: "Buat laporan harian produksi semua line hari ini".',
-                "Sebutkan line produksi yang akan dibuat laporannya ya, {$firstName}. Pilihannya ".implode(', ', $lines).'.',
+                    ."Untuk semua line: \"Buat laporan harian produksi semua line hari ini\".",
+                "Sebutkan line produksi yang akan dibuat laporannya ya, {$firstName}. Pilihannya " . implode(', ', $lines) . ".",
                 ['loading_shifts', 'loading_items', 'incoming_receipts', 'master_line_metrics'],
                 [],
                 ['Buat laporan line PZ6 hari ini', 'Buat laporan semua line hari ini', 'Lihat tindak lanjut jatuh tempo'],
@@ -716,7 +697,7 @@ class AdminAIService
             return $this->pack(
                 'laporan_harian_produksi',
                 "Maaf {$firstName}, laporan harian produksi belum bisa dibuat. "
-                    .'Data loading untuk tanggal '.$date->format('d/m/Y').' tidak ditemukan atau gagal diproses.',
+                    ."Data loading untuk tanggal " . $date->format('d/m/Y') . " tidak ditemukan atau gagal diproses.",
                 'Maaf, laporan harian produksi belum bisa dibuat karena data tidak tersedia.',
                 ['loading_shifts', 'loading_items'],
                 [],
@@ -730,32 +711,32 @@ class AdminAIService
 
         if ($allLines) {
             $reply = "**Laporan Harian Produksi — Semua Line**\n"
-                .'Tanggal data: **'.$reports[0]->report_date->format('d/m/Y')."**\n\n";
+                ."Tanggal data: **" . $reports[0]->report_date->format('d/m/Y') . "**\n\n";
 
             foreach ($reports as $r) {
                 $ach = $r->planningAchievementPct();
-                $reply .= "• **{$r->line}** — aktual ".$this->idNumber($r->actual_dm).' dm² ('
-                    .$this->idNumber($ach).'% dari planning) · NG '.$this->idNumber($r->ng_pct)
-                    .'% · productivity '.$this->idNumber($r->productivity_dmh)." dm²/MH\n"
-                    ."  [Unduh PDF laporan {$r->line}](".route('produksi.harian.pdf', $r).")\n";
+                $reply .= "• **{$r->line}** — aktual " . $this->idNumber($r->actual_dm) . " dm² ("
+                    . $this->idNumber($ach) . "% dari planning) · NG " . $this->idNumber($r->ng_pct)
+                    . "% · productivity " . $this->idNumber($r->productivity_dmh) . " dm²/MH\n"
+                    ."  [Unduh PDF laporan {$r->line}](" . route('produksi.harian.pdf', $r) . ")\n";
             }
 
             if (! empty($failed)) {
-                $reply .= "\nLine gagal diproses: ".implode(', ', $failed).'.';
+                $reply .= "\nLine gagal diproses: " . implode(', ', $failed) . ".";
             }
 
-            $reply .= "\n".($dueCount > 0
+            $reply .= "\n" . ($dueCount > 0
                 ? "{$dueCount} notifikasi tindak lanjut H-1/overdue baru dikirim ke bell notifikasi."
-                : 'Tidak ada notifikasi baru; reminder hari ini sudah terkirim sebelumnya.');
+                : "Tidak ada notifikasi baru; reminder hari ini sudah terkirim sebelumnya.");
 
             return $this->pack(
                 'laporan_harian_produksi',
                 $reply,
-                'Laporan harian untuk '.count($reports)." line sudah dibuat, {$firstName}.",
+                "Laporan harian untuk " . count($reports) . " line sudah dibuat, {$firstName}.",
                 ['loading_shifts', 'loading_items', 'incoming_receipts', 'master_line_metrics', 'production_daily_actions'],
                 [
                     ['label' => 'Line Diproses', 'value' => (string) count($reports)],
-                    ['label' => 'Total Aktual', 'value' => $this->idNumber(array_sum(array_map(fn ($r) => $r->actual_dm, $reports))).' dm²'],
+                    ['label' => 'Total Aktual', 'value' => $this->idNumber(array_sum(array_map(fn ($r) => $r->actual_dm, $reports))) . ' dm²'],
                     ['label' => 'Notifikasi Baru', 'value' => (string) $dueCount],
                 ],
                 ['Kirim rekap ke Plant Manager', 'Lihat tindak lanjut jatuh tempo', 'Buat presentasi per divisi'],
@@ -764,7 +745,7 @@ class AdminAIService
             );
         }
 
-        /** @var ProductionDailyReport $r */
+        /** @var \App\Models\ProductionDailyReport $r */
         $r = $reports[0];
         $pdfUrl = route('produksi.harian.pdf', $r);
         $ach = $r->planningAchievementPct();
@@ -772,33 +753,33 @@ class AdminAIService
         $rmCoverage = $r->rmCoveragePct();
 
         $reply = "✅ **Laporan Harian Produksi — Line {$r->line}**\n"
-            .'Tanggal: **'.$r->report_date->format('d/m/Y').'**'
+            ."Tanggal: **" . $r->report_date->format('d/m/Y') . "**"
             .($r->shift_code ? " · Shift: {$r->shift_code}" : '')
-            .($r->supervisor_name ? " · Supervisor: {$r->supervisor_name}" : '')."\n\n"
+            .($r->supervisor_name ? " · Supervisor: {$r->supervisor_name}" : '') . "\n\n"
 
             ."**1. Pencapaian Produksi**\n"
-            .'• Planning: '.$this->idNumber($r->planning_pcs, 0).' pcs / '.$this->idNumber($r->planning_dm)." dm²\n"
-            .'• Aktual: '.$this->idNumber($r->actual_pcs, 0).' pcs / '.$this->idNumber($r->actual_dm).' dm² — **'.$this->idNumber($ach)."% dari planning**\n"
-            .'• Raw material customer: '.($r->rm_available_pcs > 0
-                ? $this->idNumber($r->rm_available_pcs, 0).' pcs / '.$this->idNumber($r->rm_available_dm).' dm² (cover '.$this->idNumber($rmCoverage).'% dari planning)'
-                : 'belum ada data penerimaan pada periode ini')
+            ."• Planning: " . $this->idNumber($r->planning_pcs, 0) . " pcs / " . $this->idNumber($r->planning_dm) . " dm²\n"
+            ."• Aktual: " . $this->idNumber($r->actual_pcs, 0) . " pcs / " . $this->idNumber($r->actual_dm) . " dm² — **" . $this->idNumber($ach) . "% dari planning**\n"
+            ."• Raw material customer: " . ($r->rm_available_pcs > 0
+                ? $this->idNumber($r->rm_available_pcs, 0) . " pcs / " . $this->idNumber($r->rm_available_dm) . " dm² (cover " . $this->idNumber($rmCoverage) . "% dari planning)"
+                : "belum ada data penerimaan pada periode ini")
             ."\n"
-            .($r->notes ? "• Catatan: {$r->notes}\n" : '')."\n"
+            .($r->notes ? "• Catatan: {$r->notes}\n" : '') . "\n"
 
             ."**2. Productivity & NG**\n"
-            .'• Productivity: **'.$this->idNumber($r->productivity_dmh).' dm²/MH** vs target '
-            .$this->idNumber($r->productivity_target).' dm²/MH — **'.$this->idNumber($prodAch)."%**\n"
-            .'• NG: '.$this->idNumber($r->ng_dm).' dm² dari inspeksi '.$this->idNumber($r->inspection_dm)
-            .' dm² — **'.$this->idNumber($r->ng_pct)."%**\n"
-            .'• MP: '.$this->idNumber($r->mp_count, 0).' orang · Jam kerja: '.$this->idNumber($r->work_hours, 1)." jam\n\n"
+            ."• Productivity: **" . $this->idNumber($r->productivity_dmh) . " dm²/MH** vs target "
+            . $this->idNumber($r->productivity_target) . " dm²/MH — **" . $this->idNumber($prodAch) . "%**\n"
+            ."• NG: " . $this->idNumber($r->ng_dm) . " dm² dari inspeksi " . $this->idNumber($r->inspection_dm)
+            . " dm² — **" . $this->idNumber($r->ng_pct) . "%**\n"
+            ."• MP: " . $this->idNumber($r->mp_count, 0) . " orang · Jam kerja: " . $this->idNumber($r->work_hours, 1) . " jam\n\n"
 
             ."**3. Kondisi Konsentrasi Chemical**\n"
-            .'• Kepatuhan: **'.$this->idNumber($r->chemical_compliance_pct)."%**\n"
-            .($r->chemical_note ? "• {$r->chemical_note}\n" : '')."\n"
+            ."• Kepatuhan: **" . $this->idNumber($r->chemical_compliance_pct) . "%**\n"
+            .($r->chemical_note ? "• {$r->chemical_note}\n" : '') . "\n"
 
             ."**4. Kepatuhan Parameter Proses**\n"
-            .'• Kepatuhan QCPC: **'.$this->idNumber($r->parameter_compliance_pct)."%**\n"
-            .($r->parameter_note ? "• {$r->parameter_note}\n" : '')."\n"
+            ."• Kepatuhan QCPC: **" . $this->idNumber($r->parameter_compliance_pct) . "%**\n"
+            .($r->parameter_note ? "• {$r->parameter_note}\n" : '') . "\n"
 
             ."**5. Rencana Perbaikan**\n";
 
@@ -811,19 +792,19 @@ class AdminAIService
                 $dueStr = $a->due_date ? $a->due_date->format('d/m/Y') : 'belum ditentukan';
                 $status = $a->status === 'done' ? 'SELESAI' : ($a->isOverdue() ? 'OVERDUE' : 'OPEN');
                 $reply .= "{$n}. **{$a->problem}** — {$a->activity}\n"
-                    .'   PIC: '.($a->pic_name ?: '-')." · Due: {$dueStr} · Status: {$status}\n";
+                    ."   PIC: " . ($a->pic_name ?: '-') . " · Due: {$dueStr} · Status: {$status}\n";
                 $n++;
             }
         }
 
-        $reply .= "\n**Unduh PDF:** [Laporan Harian {$r->line} — ".$r->report_date->format('d-m-Y').']('.$pdfUrl.")\n";
+        $reply .= "\n**Unduh PDF:** [Laporan Harian {$r->line} — " . $r->report_date->format('d-m-Y') . "](" . $pdfUrl . ")\n";
         if ($dueCount > 0) {
             $reply .= "\n🔔 {$dueCount} notifikasi H-1/overdue sudah dikirim ke bell notifikasi.";
         }
 
-        $speech = "Laporan harian line {$r->line} tanggal ".$r->report_date->format('d M Y').' sudah dibuat. '
-            .'Pencapaian '.$this->idNumber($ach).' persen dari planning, NG '.$this->idNumber($r->ng_pct)
-            .' persen, productivity '.$this->idNumber($prodAch).' persen dari target.';
+        $speech = "Laporan harian line {$r->line} tanggal " . $r->report_date->format('d M Y') . " sudah dibuat. "
+            ."Pencapaian " . $this->idNumber($ach) . " persen dari planning, NG " . $this->idNumber($r->ng_pct)
+            . " persen, productivity " . $this->idNumber($prodAch) . " persen dari target.";
 
         return $this->pack(
             'laporan_harian_produksi',
@@ -831,10 +812,10 @@ class AdminAIService
             $speech,
             ['loading_shifts', 'loading_items', 'incoming_receipts', 'master_line_metrics', 'production_daily_actions'],
             [
-                ['label' => 'Pencapaian Planning', 'value' => $this->idNumber($ach).'%'],
-                ['label' => 'Productivity', 'value' => $this->idNumber($r->productivity_dmh).' dm²/MH'],
-                ['label' => 'NG', 'value' => $this->idNumber($r->ng_pct).'%'],
-                ['label' => 'Chemical', 'value' => $this->idNumber($r->chemical_compliance_pct).'%'],
+                ['label' => 'Pencapaian Planning', 'value' => $this->idNumber($ach) . '%'],
+                ['label' => 'Productivity', 'value' => $this->idNumber($r->productivity_dmh) . ' dm²/MH'],
+                ['label' => 'NG', 'value' => $this->idNumber($r->ng_pct) . '%'],
+                ['label' => 'Chemical', 'value' => $this->idNumber($r->chemical_compliance_pct) . '%'],
             ],
             ['Buat laporan line lain', 'Lihat tindak lanjut jatuh tempo', 'Kirim laporan ke Plant Manager'],
             'PRODUKSI',
@@ -861,10 +842,10 @@ class AdminAIService
             ."**3. Action Items untuk Besok:**\n"
             ."• Follow-up tanda tangan SK-2024-067\n"
             ."• Koordinasi stok sparepart dengan Procurement\n"
-            .'• Persiapan laporan mingguan';
-
+            ."• Persiapan laporan mingguan";
+        
         $speech = "Laporan harian {$divisionName} tanggal {$today}. Surat masuk 3, keluar 2. Ada 1 surat overdue menunggu tanda tangan. Action items besok sudah tercatat.";
-
+        
         return $this->pack(
             'laporan_harian',
             $reply,
@@ -879,7 +860,7 @@ class AdminAIService
             [
                 'Kirim laporan ke atasan',
                 'Buat action item besok',
-                'Lihat laporan mingguan',
+                'Lihat laporan mingguan'
             ],
             $division
         );
@@ -901,10 +882,10 @@ class AdminAIService
             ."**Rencana Minggu Depan:**\n"
             ."• Persiapan laporan bulanan\n"
             ."• Audit internal arsip\n"
-            .'• Sosialisasi template surat baru';
-
+            ."• Sosialisasi template surat baru";
+        
         $speech = "Laporan mingguan ke {$weekNum} untuk {$divisionName}. 28 surat diproses, 8 cuti. Efisiensi naik 15 persen. Ada 2 surat overdue perlu follow-up minggu depan.";
-
+        
         return $this->pack(
             'laporan_mingguan',
             $reply,
@@ -919,7 +900,7 @@ class AdminAIService
             [
                 'Export PDF laporan mingguan',
                 'Lihat detail overdue',
-                'Bandingkan dengan minggu lalu',
+                'Bandingkan dengan minggu lalu'
             ],
             $division
         );
@@ -942,10 +923,10 @@ class AdminAIService
             ."**Rencana Bulan Depan:**\n"
             ."• Implementasi e-signature massal\n"
             ."• Migrasi arsip fisik ke cloud\n"
-            .'• Pelatihan template surat baru untuk staf baru';
-
+            ."• Pelatihan template surat baru untuk staf baru";
+        
         $speech = "Laporan bulanan {$divisionName} {$this->monthName($month)}. 112 surat diproses, 34 cuti. Overdue rate turun jadi 3.2 persen. KPI administrasi semua target tercapai. Overdue rate turun dari 5.1 jadi 3.2 persen.";
-
+        
         return $this->pack(
             'laporan_bulanan',
             $reply,
@@ -960,7 +941,7 @@ class AdminAIService
             [
                 'Export PDF lengkap',
                 'Kirim ke direksi',
-                'Bandingkan dengan bulan lalu',
+                'Bandingkan dengan bulan lalu'
             ],
             $division
         );
@@ -971,16 +952,15 @@ class AdminAIService
     private function handleGenerateQuotation(string $qLower, string $firstName, string $division, string $divisionName, ?User $user): array
     {
         $isMarketing = in_array($division, ['MARKETING, CSO']);
-
+        
         if (! isManagerOrAbove($user) && $isMarketing) {
             // Marketing staff can generate
         } elseif (! $isMarketing) {
             $reply = "Fitur generate quotation khusus untuk divisi **Marketing/CSO**.\n\nAnda bisa:\n• Request quotation ke tim Marketing\n• Lihat daftar quotation existing\n• Tracking status penawaran";
-            $speech = 'Generate quotation hanya untuk tim Marketing CSO. Anda bisa request ke tim Marketing atau cek status penawaran yang ada.';
-
+            $speech = "Generate quotation hanya untuk tim Marketing CSO. Anda bisa request ke tim Marketing atau cek status penawaran yang ada.";
             return $this->pack('generate_quotation', $reply, $speech, [], [], [], $division);
         }
-
+        
         $reply = "**Generate Quotation — {$divisionName}**\n\n"
             ."**Template Quotation Standar EPINDO**\n\n"
             ."**Form Pengisian:**\n"
@@ -996,9 +976,9 @@ class AdminAIService
             ."• **Masa Berlaku:** [30 hari]\n\n"
             ."**Auto-calculate:** Harga, PPN 11%, Total, Margin\n"
             ."\n✅ **Generate Quotation (PDF/DOCX) & Kirim Email Otomatis**";
-
+        
         $speech = "Form quotation standar EPINDO sudah siap, {$firstName}. Isi data customer, item pekerjaan, termin pembayaran. Sistem auto-hitung harga, PPN, margin. Bisa generate PDF dan kirim email otomatis ke customer.";
-
+        
         return $this->pack(
             'generate_quotation',
             $reply,
@@ -1011,7 +991,7 @@ class AdminAIService
             [
                 'Generate & kirim ke customer',
                 'Simpan sebagai draft',
-                'Duplikasi dari quotation lama',
+                'Duplikasi dari quotation lama'
             ],
             'MARKETING, CSO'
         );
@@ -1030,10 +1010,10 @@ class AdminAIService
             ."1. **PT. ABC Metal** - Quotation dikirim 10 Des, belum balas\n"
             ."2. **CV. Jaya Makmur** - Negosiasi harga akhir, butuh approval manajemen\n"
             ."3. **PT. Surya Jaya** - Jadwal trial 15 Des, butuh konfirmasi jadwal\n\n"
-            .'📋 **Template Follow-up:** Siap kirim WhatsApp/Email';
-
-        $speech = '12 pelanggan dalam pipeline follow-up. 5 menunggu feedback > 7 hari, 3 negosiasi harga, 2 menunggu PO. 3 prioritas tinggi untuk hari ini. Template follow-up siap kirim.';
-
+            ."📋 **Template Follow-up:** Siap kirim WhatsApp/Email";
+        
+        $speech = "12 pelanggan dalam pipeline follow-up. 5 menunggu feedback > 7 hari, 3 negosiasi harga, 2 menunggu PO. 3 prioritas tinggi untuk hari ini. Template follow-up siap kirim.";
+        
         return $this->pack(
             'followup_pelanggan',
             $reply,
@@ -1048,7 +1028,7 @@ class AdminAIService
             [
                 'Kirim follow-up ke PT. ABC Metal',
                 'Buat jadwal call PT. Surya Jaya',
-                'Lihat history follow-up PT. ABC',
+                'Lihat history follow-up PT. ABC'
             ],
             'MARKETING, CSO'
         );
@@ -1072,10 +1052,10 @@ class AdminAIService
             ."3. PT. Polytron - 15%\n"
             ."4. PT. Astra Honda Motor - 12%\n"
             ."5. PT. Indospring - 8%\n\n"
-            .'🔍 **Cari/Filter:** [Nama / Industri / Region / Status]';
-
-        $speech = 'Data pelanggan Marketing: 47 customer aktif, 8 baru 6 bulan terakhir. Top 5: Astra Otoparts 25 persen, Sharp Electronics 18 persen. Bisa filter by industri atau region.';
-
+            ."🔍 **Cari/Filter:** [Nama / Industri / Region / Status]";
+        
+        $speech = "Data pelanggan Marketing: 47 customer aktif, 8 baru 6 bulan terakhir. Top 5: Astra Otoparts 25 persen, Sharp Electronics 18 persen. Bisa filter by industri atau region.";
+        
         return $this->pack(
             'data_pelanggan',
             $reply,
@@ -1089,7 +1069,7 @@ class AdminAIService
             [
                 'Cari customer PT. ABC',
                 'Export data customer Excel',
-                'Lihat customer dormant',
+                'Lihat customer dormant'
             ],
             'MARKETING, CSO'
         );
@@ -1108,10 +1088,10 @@ class AdminAIService
             ."• PT. Polytron: Rp 1,6 M (15%)\n"
             ."• Lainnya: Rp 3,9 M (37%)\n\n"
             ."**Forecast Bulan Depan:** Rp 13,2 M (Target +5%)\n"
-            .'**Quotation Pending:** 8 (Potensial Rp 4,2 M)';
-
+            ."**Quotation Pending:** 8 (Potensial Rp 4,2 M)";
+        
         $speech = "Laporan penjualan {$divisionName} bulan ini realisasi 86 persen dari target. Gap Rp 1,7 juta. Top customer Astra 29 persen. Forecast bulan depan naik 5 persen. 8 quotation pending potensial 4,2 juta.";
-
+        
         return $this->pack(
             'laporan_penjualan',
             $reply,
@@ -1126,7 +1106,7 @@ class AdminAIService
             [
                 'Export laporan penjualan',
                 'Analisis gap per customer',
-                'Lihat forecast detail',
+                'Lihat forecast detail'
             ],
             'MARKETING, CSO'
         );
@@ -1149,10 +1129,10 @@ class AdminAIService
             ."• **Chemical Nickel:** 180 kg (Safety stock 150 kg) — **Auto PO generated**\n"
             ."• **Filter Press Cloth:** 12 pcs (Safety 20 pcs) — **Perlu PO manual**\n\n"
             ."**Penerimaan Bulan Ini:** 12 PO diterima (100% on-time)\n"
-            .'**Pengiriman Bulan Ini:** 8 DO dikirim (100% on-time)';
-
+            ."**Pengiriman Bulan Ini:** 8 DO dikirim (100% on-time)";
+        
         $speech = "Tracking inventaris {$divisionName}. Chemical Nickel mendekati safety stock 180 dari 150 kg, auto PO sudah digenerate. Filter Press Cloth 12 dari 20 pcs, perlu PO manual. Penerimaan dan pengiriman 100 persen on-time.";
-
+        
         return $this->pack(
             'tracking_inventaris',
             $reply,
@@ -1167,7 +1147,7 @@ class AdminAIService
             [
                 'Lihat detail Chemical Nickel',
                 'Buat PO manual Filter Press',
-                'Export laporan stok Excel',
+                'Export laporan stok Excel'
             ],
             $division
         );
@@ -1193,10 +1173,10 @@ class AdminAIService
             ."• Warna/Visual: 2 NC\n"
             ."• Adhesi: 1 NC\n"
             ."• Porositas: 1 NC\n\n"
-            .'📋 **Format 8D Report & CAPA Template** tersedia';
-
-        $speech = 'Non-konformitas bulan ini 8 kasus, 1 critical overdue 2 hari di PZ6 ketebalan Chrome. 5 sudah tertutup. NC critical butuh tindakan segera: rework 120 pcs dan evaluasi parameter Ampere.';
-
+            ."📋 **Format 8D Report & CAPA Template** tersedia";
+        
+        $speech = "Non-konformitas bulan ini 8 kasus, 1 critical overdue 2 hari di PZ6 ketebalan Chrome. 5 sudah tertutup. NC critical butuh tindakan segera: rework 120 pcs dan evaluasi parameter Ampere.";
+        
         return $this->pack(
             'non_konformitas',
             $reply,
@@ -1211,7 +1191,7 @@ class AdminAIService
             [
                 'Buka 8D report NC-2024-089',
                 'Assign CAPA ke QC Leader',
-                'Export laporan NC bulanan',
+                'Export laporan NC bulanan'
             ],
             $division
         );
@@ -1233,10 +1213,10 @@ class AdminAIService
             ."• PEN: NG 2.0% | Yield 98.0%\n"
             ."• PZIR: NG 1.5% | Yield 98.5%\n\n"
             ."**Tren Bulanan:** NG rate turun dari 2.6% → 2.34% (Improvement 10%)\n\n"
-            .'**Sertifikat Kualitas Diterbitkan:** 47 sertifikat (100% on-time)';
-
+            ."**Sertifikat Kualitas Diterbitkan:** 47 sertifikat (100% on-time)";
+        
         $speech = "Laporan kualitas {$divisionName}. NG rate 2.34 persen, yield 97.6 persen, 0 customer complaint. Semua KPI target tercapai. PBR perlu perhatian NG 3.1 persen. Tren NG rate turun 10 persen. 47 sertifikat diterbitkan on-time.";
-
+        
         return $this->pack(
             'laporan_kualitas',
             $reply,
@@ -1251,7 +1231,7 @@ class AdminAIService
             [
                 'Export laporan kualitas PDF',
                 'Analisis line PBR',
-                'Bandingkan dengan bulan lalu',
+                'Bandingkan dengan bulan lalu'
             ],
             $division
         );
@@ -1273,10 +1253,10 @@ class AdminAIService
             ."• PN1 - PM Chiller & Cooling Tower\n"
             ."• PHC - PM Rectifier & Agitator\n\n"
             ."**Status Compliance:** 94% (Target > 90%) ✅\n"
-            .'**Overdue PM:** 0 mesin ✅';
-
-        $speech = 'Jadwal PM minggu ini 5 mesin: PZ6 cleaning anoda Senin, PN1 kalibrasi rectifier Selasa, PHC cek temperature Rabu, PBR ganti filter press Kamis, PEN inspeksi rectifier Jumat. Compliance 94 persen, 0 overdue.';
-
+            ."**Overdue PM:** 0 mesin ✅";
+        
+        $speech = "Jadwal PM minggu ini 5 mesin: PZ6 cleaning anoda Senin, PN1 kalibrasi rectifier Selasa, PHC cek temperature Rabu, PBR ganti filter press Kamis, PEN inspeksi rectifier Jumat. Compliance 94 persen, 0 overdue.";
+        
         return $this->pack(
             'jadwal_pm',
             $reply,
@@ -1290,7 +1270,7 @@ class AdminAIService
             [
                 'Lihat detail PM PZ6 Senin',
                 'Export jadwal PM bulan ini',
-                'Cek sparepart untuk PM minggu depan',
+                'Cek sparepart untuk PM minggu depan'
             ],
             $division
         );
@@ -1311,10 +1291,10 @@ class AdminAIService
             ."• Nilai Penggunaan: Rp 45,2 Jt\n\n"
             ."**Sparepart Critical (Lead Time > 30 hari):**\n"
             ."• Rectifier Thyristor Module (LT: 45 hari) - Stok: 1\n"
-            .'• PLC Module CPU (LT: 60 hari) - Stok: 1';
-
+            ."• PLC Module CPU (LT: 60 hari) - Stok: 1";
+        
         $speech = "Sparepart {$divisionName}: 4 item di bawah minimum. Bearing dan Heater Element auto PO sudah digenerate. Filter Cartridge dan Gasket perlu PO manual. 2 sparepart critical lead time > 30 hari stok hanya 1 unit masing-masing.";
-
+        
         return $this->pack(
             'sparepart',
             $reply,
@@ -1329,7 +1309,7 @@ class AdminAIService
             [
                 'Generate PO untuk Filter Cartridge',
                 'Cek lead time Rectifier Thyristor',
-                'Export daftar sparepart critical',
+                'Export daftar sparepart critical'
             ],
             $division
         );
@@ -1357,10 +1337,10 @@ class AdminAIService
             ."• PZIR: 1 breakdown (3.0 jam)\n\n"
             ."**Action Items:**\n"
             ."• Preventive maintenance rectifier PZ6 & PN1 (Minggu depan)\n"
-            .'• Sparepart rectifier thyristor module perlu distock';
-
+            ."• Sparepart rectifier thyristor module perlu distock";
+        
         $speech = "Laporan kerusakan {$divisionName}: 12 breakdown, total downtime 48.5 jam. MTBF 187 jam, MTTR 4 jam. Availability 97.3 persen. Penyebab utama rectifier failure 37 persen. Perlu PM rectifier PZ6 PN1 minggu depan.";
-
+        
         return $this->pack(
             'laporan_kerusakan',
             $reply,
@@ -1375,7 +1355,7 @@ class AdminAIService
             [
                 'Jadwal PM rectifier PZ6 PN1',
                 'Order sparepart rectifier module',
-                'Export laporan downtime Excel',
+                'Export laporan downtime Excel'
             ],
             $division
         );
@@ -1403,10 +1383,10 @@ class AdminAIService
             ."**🚨 TOP 3 PRIORITAS:**\n"
             ."1. **Customer Incoming 87.2%** — CSO follow-up jadwal kirim customer\n"
             ."2. **OEE 78.5%** — Focus PN1 (Performance pillar) & PZ6 (Quality)\n"
-            .'3. **Customer Incoming PZ6 82%** — Risiko starvation line';
-
+            ."3. **Customer Incoming PZ6 82%** — Risiko starvation line";
+        
         $speech = "Dashboard eksekutif bulan {$this->monthName($month)}. OEE plant 78.5 persen, gap 6.5 persen dari target 85. Revenue 12,8 miliar bulan ini. Top 3 prioritas: Customer incoming 87 persen butuh follow-up CSO, OEE 78.5 persen fokus PN1 dan PZ6, PZ6 customer incoming 82 persen risiko starvation.";
-
+        
         return $this->pack(
             'dashboard_eksekutif',
             $reply,
@@ -1421,7 +1401,7 @@ class AdminAIService
             [
                 'Detail OEE per line',
                 'Customer incoming detail',
-                'Cost down initiative status',
+                'Cost down initiative status'
             ],
             'PLANT MANAGER'
         );
@@ -1442,10 +1422,10 @@ class AdminAIService
             ."• **Produksi & Marketing** butuh perhatian (Incoming & OEE di bawah target)\n"
             ."• **QA/QC, Maintenance, HCM, Admin** performa solid\n"
             ."• **Root Cause Incoming Low:** Jadwal kirim customer tidak terkoordinasi\n"
-            .'• **Root Cause OEE Low:** Performance pillar di PN1 & PZ6 (rectifier & chemical)';
-
-        $speech = 'Rekap divisi bulan ini: Produksi dan Marketing butuh perhatian. Produksi OEE 78.5 persen, incoming 87 persen. Marketing incoming 87 persen. QAQC, Maintenance, HCM, Admin performa baik. Root cause incoming low: jadwal kirim customer. Root cause OEE: performance pillar PN1 PZ6.';
-
+            ."• **Root Cause OEE Low:** Performance pillar di PN1 & PZ6 (rectifier & chemical)";
+        
+        $speech = "Rekap divisi bulan ini: Produksi dan Marketing butuh perhatian. Produksi OEE 78.5 persen, incoming 87 persen. Marketing incoming 87 persen. QAQC, Maintenance, HCM, Admin performa baik. Root cause incoming low: jadwal kirim customer. Root cause OEE: performance pillar PN1 PZ6.";
+        
         return $this->pack(
             'rekap_divisi',
             $reply,
@@ -1460,7 +1440,7 @@ class AdminAIService
             [
                 'Detail OEE Produksi',
                 'Action plan Incoming',
-                'Export rekap Excel',
+                'Export rekap Excel'
             ],
             'PLANT MANAGER'
         );
@@ -1492,10 +1472,10 @@ class AdminAIService
             ."• [ ] Evaluasi probation (HRD + Atasan)\n"
             ."• [ ] Feedback 2 arah\n"
             ."• [ ] Penyesuaian akses & tanggung jawab\n\n"
-            .'📋 **Template dokumen & checklist digital** tersedia di sistem.';
-
+            ."📋 **Template dokumen & checklist digital** tersedia di sistem.";
+        
         $speech = "Checklist onboarding standar EPINDO sudah tersedia. Termasuk persiapan H-3, hari pertama, minggu pertama, dan bulan pertama. Template dokumen digital siap pakai. Bisa custom untuk divisi {$divisionName}.";
-
+        
         return $this->pack(
             'onboarding',
             $reply,
@@ -1508,7 +1488,7 @@ class AdminAIService
             [
                 'Generate checklist untuk karyawan baru',
                 'Assign task ke stakeholder',
-                'Set reminder otomatis',
+                'Set reminder otomatis'
             ],
             $division
         );
@@ -1532,10 +1512,10 @@ class AdminAIService
             ."**Action Required:**\n"
             ."• Evaluasi performa 3 karyawan kontrak habis\n"
             ."• Siapkan surat perpanjangan/berhenti\n"
-            .'• Update data BPJS & payroll';
-
+            ."• Update data BPJS & payroll";
+        
         $speech = "Monitoring kontrak {$divisionName}: 3 karyawan kontrak habis 3 bulan depan. Budi Santoso Jan, Siti Rahayu Feb, Ahmad Fauzi Mar. Perlu evaluasi performa dan keputusan perpanjangan. 2 karyawan baru bulan ini.";
-
+        
         return $this->pack(
             'kontrak_karyawan',
             $reply,
@@ -1549,7 +1529,7 @@ class AdminAIService
             [
                 'Evaluasi performa Budi',
                 'Siapkan surat perpanjangan Siti',
-                'Export daftar kontrak habis',
+                'Export daftar kontrak habis'
             ],
             $division
         );
@@ -1573,10 +1553,10 @@ class AdminAIService
             ."**⚠️ Action Items:**\n"
             ."• Bayar iuran Januari 2025 sebelum 10 Jan\n"
             ."• Update data peserta baru (2 karyawan baru)\n"
-            .'• Verifikasi klaim pending 3 kasus';
-
+            ."• Verifikasi klaim pending 3 kasus";
+        
         $speech = "Administrasi BPJS {$divisionName}: 190 peserta 100 persen covered. BPJS Kesehatan klaim 23 kasus 12,4 juta. BPJS Ketenagakerjaan iuran 312,5 juta bulan ini. Action: bayar iuran Jan sebelum 10, update data 2 karyawan baru, verifikasi 3 klaim pending.";
-
+        
         return $this->pack(
             'bpjs',
             $reply,
@@ -1590,7 +1570,7 @@ class AdminAIService
             [
                 'Generate billing BPJS Jan',
                 'Update data peserta baru',
-                'Cek status klaim pending',
+                'Cek status klaim pending'
             ],
             $division
         );
@@ -1612,10 +1592,10 @@ class AdminAIService
             ."• **Mingguan:** Senin 09:00, Jumat 08:00\n"
             ."• **Bulanan:** Tanggal 1 & 15 (Review KPI & Financial)\n"
             ."• **Quarterly:** Audit ISO, Management Review\n\n"
-            .'**📅 Buat Meeting Baru:** [Klik untuk scheduling]';
-
+            ."**📅 Buat Meeting Baru:** [Klik untuk scheduling]";
+        
         $speech = "Jadwal meeting {$divisionName} minggu ini: Senin koordinasi produksi, Selasa review KPI, Rabu safety meeting, Kamis koordinasi marketing-produksi, Jumat review mingguan. Daily standup 08:00. Bulanan tanggal 1 dan 15. Bisa buat meeting baru via sistem.";
-
+        
         return $this->pack(
             'jadwal_meeting',
             $reply,
@@ -1629,7 +1609,7 @@ class AdminAIService
             [
                 'Buat meeting baru',
                 'Kirim undangan otomatis',
-                'Export jadwal ke kalender',
+                'Export jadwal ke kalender'
             ],
             $division
         );
@@ -1654,10 +1634,10 @@ class AdminAIService
             ."• **Channel:** [WhatsApp / Email / In-App / SMS]\n"
             ."• **Template:** [Pilih / Custom]\n"
             ."• **Jadwal:** [Sekarang / Scheduled]\n\n"
-            .'✅ **Kirim & Tracking delivery status otomatis**';
-
+            ."✅ **Kirim & Tracking delivery status otomatis**";
+        
         $speech = "Fitur broadcast notifikasi siap pakai, {$firstName}. Channel: WhatsApp, Email, In-App, SMS. Template siap: pengumuman, alert critical, reminder meeting, deadline, announcement. Bisa pilih penerima per divisi atau role, jadwal kirim sekarang atau terjadwal.";
-
+        
         return $this->pack(
             'notifikasi',
             $reply,
@@ -1670,7 +1650,7 @@ class AdminAIService
             [
                 'Kirim pengumuman libur',
                 'Alert downtime ke Maintenance',
-                'Reminder meeting besok',
+                'Reminder meeting besok'
             ],
             $division
         );
@@ -1687,7 +1667,7 @@ class AdminAIService
             return $this->pack(
                 'laporan_presentasi',
                 "Maaf {$firstName}, deck per divisi belum bisa dibuat.\n\n"
-                .($result['message'] ?? 'Terjadi kesalahan saat menyiapkan data.'),
+                . ($result['message'] ?? 'Terjadi kesalahan saat menyiapkan data.'),
                 'Maaf, deck per divisi belum bisa dibuat karena kendala data.',
                 ['admin-ai-presentation'],
                 [],
@@ -1704,29 +1684,29 @@ class AdminAIService
 
         $lines = [];
         foreach ($files as $f) {
-            $lines[] = "• **[{$f['division']}]({$f['url']})** — skor **".number_format($f['score'], 1, ',', '.')
-                ."%**, KPI tercapai {$f['achieved']}/{$f['kpi_total']}, di bawah target {$f['below']}";
+            $lines[] = "• **[{$f['division']}]({$f['url']})** — skor **" . number_format($f['score'], 1, ',', '.')
+                . "%**, KPI tercapai {$f['achieved']}/{$f['kpi_total']}, di bawah target {$f['below']}";
         }
 
-        $reply = '**✅ '.count($files)." deck presentasi per divisi berhasil dibuat** — {$this->monthName($month)} {$year}\n\n"
-            ."Setiap deck berisi: cover, ringkasan eksekutif, skor per departemen, peta KPI lengkap, KPI unggulan vs gap, dan prioritas perbaikan 30 hari.\n\n"
-            ."**Unduh per divisi:**\n".implode("\n", $lines)."\n\n"
-            ."**Skor tertinggi:** {$best['division']} (".number_format($best['score'], 1, ',', '.')."%)\n"
-            ."**Perlu perhatian terbesar:** {$worst['division']} (".number_format($worst['score'], 1, ',', '.')."%)\n\n"
-            .'Semua file PPTX bisa langsung dibuka dan diedit di PowerPoint.';
+        $reply = "**✅ " . count($files) . " deck presentasi per divisi berhasil dibuat** — {$this->monthName($month)} {$year}\n\n"
+            . "Setiap deck berisi: cover, ringkasan eksekutif, skor per departemen, peta KPI lengkap, KPI unggulan vs gap, dan prioritas perbaikan 30 hari.\n\n"
+            . "**Unduh per divisi:**\n" . implode("\n", $lines) . "\n\n"
+            . "**Skor tertinggi:** {$best['division']} (" . number_format($best['score'], 1, ',', '.') . "%)\n"
+            . "**Perlu perhatian terbesar:** {$worst['division']} (" . number_format($worst['score'], 1, ',', '.') . "%)\n\n"
+            . "Semua file PPTX bisa langsung dibuka dan diedit di PowerPoint.";
 
         if (! empty($result['errors'])) {
-            $reply .= "\n\n⚠️ Sebagian gagal dibuat: ".implode('; ', $result['errors']);
+            $reply .= "\n\n⚠️ Sebagian gagal dibuat: " . implode('; ', $result['errors']);
         }
 
-        $speech = count($files)." deck presentasi divisi sudah dibuat, {$firstName}. "
-            ."Skor tertinggi {$best['division']} ".number_format($best['score'], 1, ',', '.').' persen, '
-            ."terendah {$worst['division']} ".number_format($worst['score'], 1, ',', '.').' persen. '
-            .'Silakan unduh masing-masing file lewat tautan di layar.';
+        $speech = count($files) . " deck presentasi divisi sudah dibuat, {$firstName}. "
+            . "Skor tertinggi {$best['division']} " . number_format($best['score'], 1, ',', '.') . " persen, "
+            . "terendah {$worst['division']} " . number_format($worst['score'], 1, ',', '.') . " persen. "
+            . "Silakan unduh masing-masing file lewat tautan di layar.";
 
         $metrics = [];
         foreach (array_slice($files, 0, 4) as $f) {
-            $metrics[] = ['label' => $f['code'], 'value' => number_format($f['score'], 1, ',', '.').'%'];
+            $metrics[] = ['label' => $f['code'], 'value' => number_format($f['score'], 1, ',', '.') . '%'];
         }
 
         return $this->pack(
@@ -1767,7 +1747,7 @@ class AdminAIService
             return $this->pack(
                 'laporan_presentasi',
                 "Maaf {$firstName}, presentasi belum bisa dibuat.\n\n"
-                .($result['message'] ?? 'Terjadi kesalahan saat menyiapkan data.'),
+                . ($result['message'] ?? 'Terjadi kesalahan saat menyiapkan data.'),
                 'Maaf, presentasi belum bisa dibuat karena kendala data.',
                 ['admin-ai-presentation'],
                 [],
@@ -1788,26 +1768,26 @@ class AdminAIService
         $url = $result['url'];
 
         $reply = "**✅ Laporan presentasi produksi berhasil dibuat**\n\n"
-            ."**Periode:** {$data['periode']} • **Line:** ".count($lines)." line aktif\n\n"
-            ."**Ringkasan performa:**\n"
-            .'• OEE: **'.number_format($s['oee']['actual'], 2).'%** (target '.number_format((float) $s['oee']['target'], 0)."%)\n"
-            .'• NG / internal reject: **'.number_format($s['ng']['actual'], 2).'%** (target '.number_format((float) $s['ng']['target'], 2)."%)\n"
-            .'• Rework: **'.number_format($s['rework']['actual'], 2).'%** (target '.number_format((float) $s['rework']['target'], 2)."%)\n"
-            .'• OTD: **'.number_format($s['otd']['actual'], 1).'%** • QCPC rata-rata **'.number_format($s['qcpc_avg'], 1)."%**\n"
-            .'• Total output: **'.number_format($totalOutput / 1000000, 2)." juta dm²**\n\n"
-            ."**Isi deck:** cover, ringkasan eksekutif, output per line, incoming vs plan, produktivitas, kualitas (NG/rework/QCPC), manpower, temuan, dan rencana tindak lanjut.\n\n"
-            ."**Sorotan:**\n"
-            .'• '.(count($belowIncoming) > 0 ? count($belowIncoming).' line di bawah rencana incoming: '.implode(', ', array_map(fn ($l) => $l['code'].' '.number_format($l['incoming_pct'], 1).'%', array_slice($belowIncoming, 0, 3))) : 'Semua line mencapai rencana incoming')."\n"
-            .'• '.(count($belowProd) > 0 ? count($belowProd).' line di bawah target produktivitas: '.implode(', ', array_map(fn ($l) => $l['code'], array_slice($belowProd, 0, 3))) : 'Produktivitas semua line mencapai target')."\n"
-            .'• '.(count($lowQcpc) > 0 ? 'QCPC terendah: '.implode(', ', array_map(fn ($l) => $l['code'].' '.number_format($l['qcpc_pct'], 1).'%', array_slice($lowQcpc, 0, 3))) : 'QCPC seluruh line di atas 80%')."\n\n"
-            ."📊 **[Unduh Presentasi (PPTX)]({$url})**\n\n"
-            .'File bisa langsung dibuka di PowerPoint / Google Slides dan diedit sebelum presentasi.';
+            . "**Periode:** {$data['periode']} • **Line:** " . count($lines) . " line aktif\n\n"
+            . "**Ringkasan performa:**\n"
+            . "• OEE: **" . number_format($s['oee']['actual'], 2) . "%** (target " . number_format((float) $s['oee']['target'], 0) . "%)\n"
+            . "• NG / internal reject: **" . number_format($s['ng']['actual'], 2) . "%** (target " . number_format((float) $s['ng']['target'], 2) . "%)\n"
+            . "• Rework: **" . number_format($s['rework']['actual'], 2) . "%** (target " . number_format((float) $s['rework']['target'], 2) . "%)\n"
+            . "• OTD: **" . number_format($s['otd']['actual'], 1) . "%** • QCPC rata-rata **" . number_format($s['qcpc_avg'], 1) . "%**\n"
+            . "• Total output: **" . number_format($totalOutput / 1000000, 2) . " juta dm²**\n\n"
+            . "**Isi deck:** cover, ringkasan eksekutif, output per line, incoming vs plan, produktivitas, kualitas (NG/rework/QCPC), manpower, temuan, dan rencana tindak lanjut.\n\n"
+            . "**Sorotan:**\n"
+            . "• " . (count($belowIncoming) > 0 ? count($belowIncoming) . " line di bawah rencana incoming: " . implode(', ', array_map(fn ($l) => $l['code'] . ' ' . number_format($l['incoming_pct'], 1) . '%', array_slice($belowIncoming, 0, 3))) : 'Semua line mencapai rencana incoming') . "\n"
+            . "• " . (count($belowProd) > 0 ? count($belowProd) . " line di bawah target produktivitas: " . implode(', ', array_map(fn ($l) => $l['code'], array_slice($belowProd, 0, 3))) : 'Produktivitas semua line mencapai target') . "\n"
+            . "• " . (count($lowQcpc) > 0 ? 'QCPC terendah: ' . implode(', ', array_map(fn ($l) => $l['code'] . ' ' . number_format($l['qcpc_pct'], 1) . '%', array_slice($lowQcpc, 0, 3))) : 'QCPC seluruh line di atas 80%') . "\n\n"
+            . "📊 **[Unduh Presentasi (PPTX)]({$url})**\n\n"
+            . "File bisa langsung dibuka di PowerPoint / Google Slides dan diedit sebelum presentasi.";
 
         $speech = "Presentasi produksi {$data['periode']} sudah dibuat, {$firstName}. "
-            .'OEE '.number_format($s['oee']['actual'], 2).' persen, NG '.number_format($s['ng']['actual'], 2)
-            .' persen, total output '.number_format($totalOutput / 1000000, 2).' juta desimeter persegi. '
-            .(count($belowIncoming) > 0 ? count($belowIncoming).' line masih di bawah rencana incoming. ' : '')
-            .'Silakan unduh file PPTX lewat tautan di layar.';
+            . "OEE " . number_format($s['oee']['actual'], 2) . " persen, NG " . number_format($s['ng']['actual'], 2)
+            . " persen, total output " . number_format($totalOutput / 1000000, 2) . " juta desimeter persegi. "
+            . (count($belowIncoming) > 0 ? count($belowIncoming) . " line masih di bawah rencana incoming. " : '')
+            . "Silakan unduh file PPTX lewat tautan di layar.";
 
         return $this->pack(
             'laporan_presentasi',
@@ -1815,9 +1795,9 @@ class AdminAIService
             $speech,
             ['admin-ai-presentation', 'master_line_metrics', 'kpi_actuals'],
             [
-                ['label' => 'OEE', 'value' => number_format($s['oee']['actual'], 2).'%'],
-                ['label' => 'NG Internal', 'value' => number_format($s['ng']['actual'], 2).'%'],
-                ['label' => 'Total Output', 'value' => number_format($totalOutput / 1000000, 2).' jt dm²'],
+                ['label' => 'OEE', 'value' => number_format($s['oee']['actual'], 2) . '%'],
+                ['label' => 'NG Internal', 'value' => number_format($s['ng']['actual'], 2) . '%'],
+                ['label' => 'Total Output', 'value' => number_format($totalOutput / 1000000, 2) . ' jt dm²'],
                 ['label' => 'Line di bawah plan', 'value' => (string) count($belowIncoming)],
             ],
             [
@@ -1851,10 +1831,10 @@ class AdminAIService
             ."\"Laporan harian Administrasi hari ini\"\n"
             ."\"Jadwal PM minggu depan Maintenance\"\n"
             ."\"Dashboard eksekutif bulan ini\"\n\n"
-            .'Atau tanyakan hal **operasional/produksi** (OEE, QCPC, SPP, dll) — akan dialihkan ke **EPI** asisten operasional.';
-
+            ."Atau tanyakan hal **operasional/produksi** (OEE, QCPC, SPP, dll) — akan dialihkan ke **EPI** asisten operasional.";
+        
         $speech = "Maaf {$firstName}, pertanyaan belum dikenali. Saya bisa bantu administrasi: surat, cuti, laporan, quotation, inventaris, maintenance, dashboard, HRD, meeting. Contoh: buat surat cuti, generate quotation, laporan harian, jadwal PM, dashboard eksekutif. Untuk pertanyaan operasional seperti OEE QCPC SPP, akan dialihkan ke EPI.";
-
+        
         return $this->pack(
             'fallback',
             $reply,
@@ -1866,7 +1846,7 @@ class AdminAIService
                 'Generate quotation',
                 'Laporan harian',
                 'Jadwal PM',
-                'Dashboard eksekutif',
+                'Dashboard eksekutif'
             ],
             $division
         );
@@ -1877,32 +1857,22 @@ class AdminAIService
     private function extractRecipient(string $qLower): ?string
     {
         // Simple extraction - in real impl use NLP
-        if (preg_match('/kepada\s+([^.]+)/u', $qLower, $m)) {
-            return trim($m[1]);
-        }
-        if (preg_match('/untuk\s+([^.]+)/u', $qLower, $m)) {
-            return trim($m[1]);
-        }
-
+        if (preg_match('/kepada\s+([^.]+)/u', $qLower, $m)) return trim($m[1]);
+        if (preg_match('/untuk\s+([^.]+)/u', $qLower, $m)) return trim($m[1]);
         return null;
     }
 
     private function extractSubject(string $qLower): ?string
     {
-        if (preg_match('/perihal\s+([^.]+)/u', $qLower, $m)) {
-            return trim($m[1]);
-        }
-        if (preg_match('/tentang\s+([^.]+)/u', $qLower, $m)) {
-            return trim($m[1]);
-        }
-
+        if (preg_match('/perihal\s+([^.]+)/u', $qLower, $m)) return trim($m[1]);
+        if (preg_match('/tentang\s+([^.]+)/u', $qLower, $m)) return trim($m[1]);
         return null;
     }
 
     private function getSuratTemplates(): array
     {
         return [
-            'cuti' => '
+            'cuti' => "
 **SURAT CUTI**
 Nomor: [Auto-generate]
 Tanggal: [Today]
@@ -1912,18 +1882,18 @@ Berdasarkan [Peraturan Perusahaan/Kebutuhan Pribadi], dengan ini saya mengajukan
 Alasan: [alasan]
 Selama cuti, tugas saya ditanggung oleh: [Nama rekan kerja]
 Demikian surat ini dibuat untuk digunakan sebagaimana mestinya.
-',
-            'izin' => '
+",
+            'izin' => "
 **SURAT IZIN**
 Nomor: [Auto-generate]
 ...
-',
-            'tugas' => '
+",
+            'tugas' => "
 **SURAT TUGAS**
 Nomor: [Auto-generate]
 ...
-',
-            'umum' => '
+",
+            'umum' => "
 **SURAT DINAS**
 Nomor: [Auto-generate]
 Tanggal: [Today]
@@ -1932,104 +1902,34 @@ Perihal: [Perihal]
 Dengan hormat,
 [Isi surat]
 Demikian surat ini dibuat untuk digunakan sebagaimana mestinya.
-',
+",
         ];
     }
 
     // ==================== PLACEHOLDER HANDLERS (to be expanded) ====================
 
-    private function handleGenerateQuotationOLD(string $qLower, string $firstName, string $division, string $divisionName, ?User $user): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, 2026, 12);
-    }
-
-    private function handleFollowupPelangganOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month);
-    }
-
-    private function handleDataPelangganOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month);
-    }
-
-    private function handleLaporanPenjualanOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month);
-    }
-
-    private function handleTrackingInventarisOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month);
-    }
-
-    private function handleNonKonformitasOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month);
-    }
-
-    private function handleLaporanKualitasOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month);
-    }
-
-    private function handleJadwalPMOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month);
-    }
-
-    private function handleSparepartOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month);
-    }
-
-    private function handleLaporanKerusakanOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month);
-    }
-
-    private function handleDashboardEksekutifOLD(string $qLower, string $firstName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, '', 'PLANT MANAGER', 'Plant Manager', $year, $month);
-    }
-
-    private function handleRekapDivisiOLD(string $qLower, string $firstName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, '', 'PLANT MANAGER', 'Plant Manager', $year, $month);
-    }
-
-    private function handleOnboardingOLD(string $qLower, string $firstName, string $division, string $divisionName, ?User $user): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, 2026, 12);
-    }
-
-    private function handleKontrakKaryawanOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month);
-    }
-
-    private function handleBPJSOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month);
-    }
-
-    private function handleJadwalMeetingOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month);
-    }
-
-    private function handleNotifikasiOLD(string $qLower, string $firstName, string $division, string $divisionName): array
-    {
-        return $this->handleFallback($qLower, $firstName, $division, $divisionName, 2026, 12);
-    }
+    private function handleGenerateQuotationOLD(string $qLower, string $firstName, string $division, string $divisionName, ?User $user): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, 2026, 12); }
+    private function handleFollowupPelangganOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month); }
+    private function handleDataPelangganOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month); }
+    private function handleLaporanPenjualanOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month); }
+    private function handleTrackingInventarisOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month); }
+    private function handleNonKonformitasOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month); }
+    private function handleLaporanKualitasOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month); }
+    private function handleJadwalPMOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month); }
+    private function handleSparepartOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month); }
+    private function handleLaporanKerusakanOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month); }
+    private function handleDashboardEksekutifOLD(string $qLower, string $firstName, int $year, int $month): array { return $this->handleFallback($qLower, '', 'PLANT MANAGER', 'Plant Manager', $year, $month); }
+    private function handleRekapDivisiOLD(string $qLower, string $firstName, int $year, int $month): array { return $this->handleFallback($qLower, '', 'PLANT MANAGER', 'Plant Manager', $year, $month); }
+    private function handleOnboardingOLD(string $qLower, string $firstName, string $division, string $divisionName, ?User $user): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, 2026, 12); }
+    private function handleKontrakKaryawanOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month); }
+    private function handleBPJSOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month); }
+    private function handleJadwalMeetingOLD(string $qLower, string $firstName, string $division, string $divisionName, int $year, int $month): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, $year, $month); }
+    private function handleNotifikasiOLD(string $qLower, string $firstName, string $division, string $divisionName): array { return $this->handleFallback($qLower, $firstName, $division, $divisionName, 2026, 12); }
 }
 
 // Helper function
 function isManagerOrAbove(?User $user): bool
 {
-    if (! $user) {
-        return false;
-    }
-
-    return $user->hasAnyRole(['super_admin', 'management', 'division_head']);
+    if (! $user) return false;
+    return in_array($user->role ? $user->role->value : null, ['super_admin', 'management', 'division_head'], true);
 }

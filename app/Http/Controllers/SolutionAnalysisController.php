@@ -2,17 +2,13 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\Role;
 use App\Models\SolutionAnalysisItem;
 use App\Models\SolutionAnalysisSchedule;
-use App\Services\AuditLogger;
-use App\Services\QaScheduleService;
 use App\Services\SolutionAnalysisService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
 /**
@@ -25,7 +21,9 @@ use Illuminate\View\View;
  */
 class SolutionAnalysisController extends Controller
 {
-    public function __construct(private readonly SolutionAnalysisService $service) {}
+    public function __construct(private readonly SolutionAnalysisService $service)
+    {
+    }
 
     /**
      * Checklist analisa harian untuk tanggal terpilih.
@@ -425,7 +423,11 @@ class SolutionAnalysisController extends Controller
     public function syncYear(Request $request): RedirectResponse
     {
         $user = Auth::user();
-        $canSync = $user !== null && $user->hasAnyRole([Role::SuperAdmin->value, Role::Management->value, Role::DivisionHead->value]);
+        $canSync = $user !== null && in_array($user->role, [
+            \App\Enums\Role::SuperAdmin,
+            \App\Enums\Role::Management,
+            \App\Enums\Role::DivisionHead,
+        ], true);
         abort_unless($canSync, 403, 'Hanya Kepala Divisi, Manajemen, atau Super Admin yang dapat menyinkronkan data analisa laboratorium.');
 
         $validated = $request->validate([
@@ -500,7 +502,7 @@ class SolutionAnalysisController extends Controller
 
         $this->service->saveResult($item, $validated, Auth::id());
 
-        if (Schema::hasColumn('solution_analysis_items', 'document_no') && empty($item->document_no)) {
+        if (\Illuminate\Support\Facades\Schema::hasColumn('solution_analysis_items', 'document_no') && empty($item->document_no)) {
             $ym = $item->test_date ? $item->test_date->format('Ym') : now()->format('Ym');
             $item->update(['document_no' => sprintf('QA-CHM-%s-%04d', $ym, $item->id)]);
         }
@@ -534,7 +536,7 @@ class SolutionAnalysisController extends Controller
     {
         $user = Auth::user();
         abort_unless(
-            $user && ($user->hasPermissionTo('kpi.approve') || $user->isSuperAdmin()),
+            $user && ($user->role?->canApprove() || $user->isSuperAdmin()),
             403,
             'Anda tidak berhak menyetujui dokumen analisa larutan.'
         );
@@ -550,7 +552,7 @@ class SolutionAnalysisController extends Controller
             'is_locked' => true,
         ]);
 
-        AuditLogger::log('approve', $item, "Menyetujui & mengunci dokumen analisa {$docNo}");
+        \App\Services\AuditLogger::log('approve', $item, "Menyetujui & mengunci dokumen analisa {$docNo}");
 
         return back()->with('success', "Dokumen analisa {$docNo} disetujui dan terkunci.");
     }
@@ -567,7 +569,7 @@ class SolutionAnalysisController extends Controller
             'is_locked' => false,
         ]);
 
-        AuditLogger::log('update', $item, "Membuka kunci dokumen analisa #{$item->id} oleh Super Admin");
+        \App\Services\AuditLogger::log('update', $item, "Membuka kunci dokumen analisa #{$item->id} oleh Super Admin");
 
         return back()->with('success', "Kunci dokumen analisa #{$item->id} dibuka oleh Super Admin.");
     }
@@ -578,7 +580,7 @@ class SolutionAnalysisController extends Controller
     public function reschedule(Request $request, SolutionAnalysisItem $item): RedirectResponse
     {
         $user = Auth::user();
-        $canManage = $user !== null && $user->hasAnyRole([Role::SuperAdmin->value, Role::Management->value, Role::DivisionHead->value]);
+        $canManage = $user !== null && in_array($user->role, [\App\Enums\Role::SuperAdmin, \App\Enums\Role::Management, \App\Enums\Role::DivisionHead], true);
         abort_unless($canManage, 403, 'Hanya Kepala Divisi, Manajemen, atau Super Admin yang dapat memindahkan jadwal analisa.');
         abort_unless($item->canBeEditedBy($user), 403, 'Dokumen analisa sudah disetujui dan terkunci.');
 
@@ -594,7 +596,7 @@ class SolutionAnalysisController extends Controller
         $toCarbon = Carbon::parse($validated['to_date'])->startOfDay();
         $toIso = $toCarbon->format('Y-m-d');
 
-        if ($toCarbon->isSunday() || ! app(QaScheduleService::class)->isWorkingDay($toCarbon)) {
+        if ($toCarbon->isSunday() || ! app(\App\Services\QaScheduleService::class)->isWorkingDay($toCarbon)) {
             return back()->withErrors(['to_date' => "Tanggal {$toCarbon->format('d-m-Y')} bukan hari kerja (Minggu / libur nasional)."]);
         }
 
@@ -617,7 +619,7 @@ class SolutionAnalysisController extends Controller
             'notes' => mb_substr(trim(($item->notes ? $item->notes."\n" : '').$noteSuffix), 0, 1000),
         ]);
 
-        AuditLogger::log('update', $item, "Reschedule analisa #{$item->id}: {$noteSuffix}");
+        \App\Services\AuditLogger::log('update', $item, "Reschedule analisa #{$item->id}: {$noteSuffix}");
 
         return back()->with('success', "Jadwal analisa #{$item->id} dipindahkan ke {$toCarbon->format('d-m-Y')}.");
     }
@@ -667,13 +669,13 @@ class SolutionAnalysisController extends Controller
 
     private function ensureCanManage(): void
     {
-        abort_unless((bool) (Auth::user()?->hasPermissionTo('master.manage')), 403);
+        abort_unless((bool) (Auth::user()?->role?->canManageMaster()), 403);
     }
 
     private function ensureCanInput(): void
     {
-        $user = Auth::user();
+        $role = Auth::user()?->role;
 
-        abort_unless((bool) ($user?->hasPermissionTo('kpi.input') || $user?->hasPermissionTo('master.manage')), 403);
+        abort_unless((bool) ($role?->canInput() || $role?->canManageMaster()), 403);
     }
 }

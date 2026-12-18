@@ -23,7 +23,11 @@ class QaMasterItemController extends Controller
     private function ensureCanManage(): void
     {
         $user = Auth::user();
-        $ok = $user !== null && $user->hasAnyRole([Role::SuperAdmin->value, Role::Management->value, Role::DivisionHead->value]);
+        $ok = $user !== null && in_array($user->role, [
+            Role::SuperAdmin,
+            Role::Management,
+            Role::DivisionHead,
+        ], true);
         abort_unless($ok, 403, 'Hanya Kepala Divisi, Manajemen, atau Super Admin yang dapat menambah/mengurangi master item QA.');
     }
 

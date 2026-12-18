@@ -703,8 +703,8 @@ class QaScheduleController extends Controller
             'statusFilter' => $statusFilter,
             'refDate' => $refDate,
             'canManageQaSchedule' => $this->canManageQaSchedule(),
-            'canApproveQa' => (bool) ($user && ($user->hasPermissionTo('kpi.approve') || $user->isSuperAdmin())),
-            'canCreateAuditMeeting' => (bool) ($user && $user->is_active && ! $user->hasRole(Role::Viewer->value)),
+            'canApproveQa' => (bool) ($user && ($user->role?->canApprove() || $user->isSuperAdmin())),
+            'canCreateAuditMeeting' => (bool) ($user && $user->is_active && $user->role !== Role::Viewer),
             'canActAsMr' => $this->canActAsMr($user),
             'isSuperAdmin' => (bool) ($user?->isSuperAdmin()),
         ]);
@@ -730,7 +730,7 @@ class QaScheduleController extends Controller
             ),
             'canEdit' => $schedule->canBeEditedBy(Auth::user()),
             'canManageQaSchedule' => $this->canManageQaSchedule(),
-            'canApproveQa' => (bool) (Auth::user()?->hasPermissionTo('kpi.approve') || Auth::user()?->isSuperAdmin()),
+            'canApproveQa' => (bool) (Auth::user()?->role?->canApprove() || Auth::user()?->isSuperAdmin()),
             'isSuperAdmin' => (bool) (Auth::user()?->isSuperAdmin()),
         ]);
     }
@@ -1494,7 +1494,7 @@ class QaScheduleController extends Controller
     {
         $user = Auth::user();
         abort_unless(
-            $user && ($user->hasPermissionTo('kpi.approve') || $user->isSuperAdmin()),
+            $user && ($user->role?->canApprove() || $user->isSuperAdmin()),
             403,
             'Hanya Supervisor / Kepala Departemen / Manajemen / Super Admin yang berhak melakukan approval.'
         );
@@ -1713,7 +1713,7 @@ class QaScheduleController extends Controller
     {
         $user = Auth::user();
 
-        return $user !== null && $user->hasAnyRole([Role::SuperAdmin->value, Role::Management->value, Role::DivisionHead->value]);
+        return $user !== null && in_array($user->role, [Role::SuperAdmin, Role::Management, Role::DivisionHead], true);
     }
 
     private function canActAsMr(?User $user): bool
@@ -1721,7 +1721,7 @@ class QaScheduleController extends Controller
         if (! $user || ! $user->is_active) {
             return false;
         }
-        if ($user->hasAnyRole([Role::SuperAdmin->value, Role::Management->value, Role::DivisionHead->value, Role::DepartmentHead->value])) {
+        if (in_array($user->role, [Role::SuperAdmin, Role::Management, Role::DivisionHead, Role::DepartmentHead], true)) {
             return true;
         }
         $title = strtolower((string) ($user->job_title ?? '').' '.(string) ($user->role_title ?? ''));
@@ -1915,7 +1915,7 @@ class QaScheduleController extends Controller
             'editingSheet' => $editingSheet,
             'thicknessSchedulesPayload' => $thicknessSchedulesPayload,
             'initialParts' => $this->queryPartsForThicknessPopup('', $lineFilter, 40),
-            'canApproveQa' => (bool) ($user && ($user->hasPermissionTo('kpi.approve') || $user->isSuperAdmin())),
+            'canApproveQa' => (bool) ($user && ($user->role?->canApprove() || $user->isSuperAdmin())),
             'isSuperAdmin' => (bool) ($user?->isSuperAdmin()),
         ]);
     }
@@ -2204,7 +2204,7 @@ class QaScheduleController extends Controller
     public function storeThicknessDaily(Request $request, ThicknessDailySheetService $sheetService): RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($user && $user->is_active && ! $user->hasRole(Role::Viewer->value), 403, 'Akses ditolak.');
+        abort_unless($user && $user->is_active && $user->role !== Role::Viewer, 403, 'Akses ditolak.');
 
         $pointRules = [];
         for ($p = 1; $p <= 10; $p++) {
@@ -2449,7 +2449,7 @@ class QaScheduleController extends Controller
 
         return view('qa-schedule.print-thickness-daily', [
             'sheet' => $sheet,
-            'canApproveQa' => (bool) ($user && ($user->hasPermissionTo('kpi.approve') || $user->isSuperAdmin())),
+            'canApproveQa' => (bool) ($user && ($user->role?->canApprove() || $user->isSuperAdmin())),
         ]);
     }
 
@@ -2460,7 +2460,7 @@ class QaScheduleController extends Controller
     public function approveThicknessDaily(Request $request, string $sheetId, ThicknessDailySheetService $sheetService): RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($user && ($user->hasPermissionTo('kpi.approve') || $user->isSuperAdmin()), 403, 'Hanya Supervisor/Kepala Divisi QA yang dapat mengesahkan.');
+        abort_unless($user && ($user->role?->canApprove() || $user->isSuperAdmin()), 403, 'Hanya Supervisor/Kepala Divisi QA yang dapat mengesahkan.');
 
         $sheet = $sheetService->find($sheetId);
         abort_if(! $sheet, 404, 'Laporan Pengechekan Thickness Harian tidak ditemukan.');
@@ -2596,7 +2596,7 @@ class QaScheduleController extends Controller
             'initialCustomers' => $this->queryCustomersForPopup('', 60),
             'initialParts' => $this->queryPartsForThicknessPopup('', '', 40),
             'thicknessInstruments' => $thicknessInstruments,
-            'canApproveQa' => (bool) ($user && ($user->hasPermissionTo('kpi.approve') || $user->isSuperAdmin())),
+            'canApproveQa' => (bool) ($user && ($user->role?->canApprove() || $user->isSuperAdmin())),
             'isSuperAdmin' => (bool) ($user?->isSuperAdmin()),
         ]);
     }
@@ -2607,7 +2607,7 @@ class QaScheduleController extends Controller
     public function storeCustomerThickness(Request $request, CustomerThicknessReportService $reportService): RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($user && $user->is_active && ! $user->hasRole(Role::Viewer->value), 403, 'Akses ditolak.');
+        abort_unless($user && $user->is_active && $user->role !== Role::Viewer, 403, 'Akses ditolak.');
 
         $validated = $request->validate([
             'report_id' => ['nullable', 'string', 'max:80'],
@@ -2775,7 +2775,7 @@ class QaScheduleController extends Controller
 
         return view('qa-schedule.print-thickness-customer', [
             'report' => $report,
-            'canApproveQa' => (bool) ($user && ($user->hasPermissionTo('kpi.approve') || $user->isSuperAdmin())),
+            'canApproveQa' => (bool) ($user && ($user->role?->canApprove() || $user->isSuperAdmin())),
         ]);
     }
 
@@ -2785,7 +2785,7 @@ class QaScheduleController extends Controller
     public function approveCustomerThickness(string $reportId, CustomerThicknessReportService $reportService): RedirectResponse
     {
         $user = Auth::user();
-        abort_unless($user && ($user->hasPermissionTo('kpi.approve') || $user->isSuperAdmin()), 403, 'Hanya Supervisor/Kepala Divisi QA yang dapat mengesahkan.');
+        abort_unless($user && ($user->role?->canApprove() || $user->isSuperAdmin()), 403, 'Hanya Supervisor/Kepala Divisi QA yang dapat mengesahkan.');
 
         $report = $reportService->find($reportId);
         abort_if(! $report, 404, 'Thickness Test Report tidak ditemukan.');

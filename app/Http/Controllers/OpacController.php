@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\ActualStatus;
 use App\Enums\Role;
 use App\Models\Department;
 use App\Models\Division;
@@ -176,8 +175,8 @@ class OpacController extends Controller
         // Prioritas ERP: sumber default 'erp' kecuali user memilih manual.
         $user = $request->user();
         $visibleDeptIds = $user->visibleDepartmentIds();
-        $canManageWeights = (bool) ($user->hasPermissionTo('master.manage') ?? false);
-        $canAutoApprove = (bool) ($user->hasPermissionTo('kpi.approve') ?? false);
+        $canManageWeights = (bool) ($user->role?->canManageMaster() ?? false);
+        $canAutoApprove = (bool) ($user->role?->canApprove() ?? false);
         $source = ($validated['data_source'] ?? 'erp') === 'manual' ? 'manual' : 'erp';
         $saved = 0;
         $weightsUpdated = 0;
@@ -212,7 +211,7 @@ class OpacController extends Controller
                     return;
                 }
                 $existing = KpiActual::where('kpi_id', $kpi->id)->where('kpi_period_id', $period->id)->first();
-                if ($existing && $existing->status === ActualStatus::Approved && ! $user->isSuperAdmin()) {
+                if ($existing && $existing->status === \App\Enums\ActualStatus::Approved && ! $user->isSuperAdmin()) {
                     return;
                 }
                 KpiActual::updateOrCreate(
@@ -220,7 +219,7 @@ class OpacController extends Controller
                     [
                         'actual_value' => $val,
                         'source' => $src,
-                        'status' => $canAutoApprove ? ActualStatus::Approved : ActualStatus::Submitted,
+                        'status' => $canAutoApprove ? \App\Enums\ActualStatus::Approved : \App\Enums\ActualStatus::Submitted,
                         'submitted_by' => $userId,
                         'submitted_at' => now(),
                         'reviewed_by' => $canAutoApprove ? $userId : null,
@@ -343,7 +342,7 @@ class OpacController extends Controller
 
         $user = $request->user();
         $visibleDeptIds = $user->visibleDepartmentIds();
-        $canAutoApprove = (bool) ($user->hasPermissionTo('kpi.approve') ?? false);
+        $canAutoApprove = (bool) ($user->role?->canApprove() ?? false);
         $kpisByCode = Kpi::query()
             ->when($visibleDeptIds !== null, fn ($q) => $q->whereIn('department_id', $visibleDeptIds))
             ->get()
@@ -373,7 +372,7 @@ class OpacController extends Controller
                         continue;
                     }
                     $existing = KpiActual::where('kpi_id', $kpi->id)->where('kpi_period_id', $periods[$m]->id)->first();
-                    if ($existing && $existing->status === ActualStatus::Approved && ! $user->isSuperAdmin()) {
+                    if ($existing && $existing->status === \App\Enums\ActualStatus::Approved && ! $user->isSuperAdmin()) {
                         continue;
                     }
                     $num = (float) str_replace(',', '.', $raw);
@@ -382,7 +381,7 @@ class OpacController extends Controller
                         [
                             'actual_value' => $num,
                             'source' => 'upload',
-                            'status' => $canAutoApprove ? ActualStatus::Approved : ActualStatus::Submitted,
+                            'status' => $canAutoApprove ? \App\Enums\ActualStatus::Approved : \App\Enums\ActualStatus::Submitted,
                             'submitted_by' => $userId,
                             'submitted_at' => now(),
                             'reviewed_by' => $canAutoApprove ? $userId : null,
@@ -404,8 +403,8 @@ class OpacController extends Controller
     {
         $user = $request->user();
         $canEditHeader = $user && (
-            $user->hasAnyRole([Role::SuperAdmin->value, Role::Management->value, Role::DivisionHead->value])
-            || (! $user->hasRole(Role::Viewer->value) && $user->levelValue() >= 3)
+            in_array($user->role, [\App\Enums\Role::SuperAdmin, \App\Enums\Role::Management, \App\Enums\Role::DivisionHead], true)
+            || ($user->role !== \App\Enums\Role::Viewer && $user->levelValue() >= 3)
         );
         abort_unless($canEditHeader, 403, 'Hanya Manajemen, Kepala Divisi, atau Admin yang dapat mengubah header/policy OPAC.');
 
@@ -529,12 +528,12 @@ class OpacController extends Controller
     private function canEditOpac(Request $request): bool
     {
         $user = $request->user();
-        if (! $user || ! $user->is_active || $user->hasRole(Role::Viewer->value)) {
+        if (! $user || ! $user->is_active || $user->role === \App\Enums\Role::Viewer) {
             return false;
         }
 
-        return ($user->hasPermissionTo('master.manage') ?? false)
-            || ($user->hasPermissionTo('kpi.approve') ?? false)
+        return ($user->role?->canManageMaster() ?? false)
+            || ($user->role?->canApprove() ?? false)
             || $user->levelValue() >= 2;
     }
 }

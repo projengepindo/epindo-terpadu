@@ -68,15 +68,15 @@ class DigitalSignatureController extends Controller
         ]);
 
         $user = $request->user();
-        abort_unless($user && $user->is_active && ! $user->hasRole(Role::Viewer->value), 403, 'Anda tidak memiliki izin menandatangani dokumen.');
+        abort_unless($user && $user->is_active && $user->role !== Role::Viewer, 403, 'Anda tidak memiliki izin menandatangani dokumen.');
 
         $slotKey = strtolower(trim($validated['slot_key']));
         if (in_array($slotKey, ['diketahui', 'disetujui'], true)) {
-            $canSignExecutive = $user->hasAnyRole([Role::SuperAdmin->value, Role::Management->value, Role::DivisionHead->value])
+            $canSignExecutive = in_array($user->role, [Role::SuperAdmin, Role::Management, Role::DivisionHead], true)
                 || $user->levelValue() >= 3;
             abort_unless($canSignExecutive, 403, 'Hanya Manajemen / Kepala Divisi / Admin yang berhak menandatangani kolom '.$validated['slot_label'].'.');
         } elseif ($slotKey === 'diperiksa') {
-            $canSignReviewer = ($user->hasPermissionTo('kpi.approve') ?? false) || $user->levelValue() >= 2;
+            $canSignReviewer = ($user->role?->canApprove() ?? false) || $user->levelValue() >= 2;
             abort_unless($canSignReviewer, 403, 'Hanya Supervisor / Kepala Departemen / Manajemen yang berhak menandatangani kolom '.$validated['slot_label'].'.');
         }
 
@@ -120,7 +120,7 @@ class DigitalSignatureController extends Controller
     public function revoke(Request $request, DigitalSignature $signature): RedirectResponse
     {
         $user = $request->user();
-        $canRevoke = $user && ($user->id === $signature->user_id || $user->hasRole(Role::SuperAdmin->value) || $user->levelValue() >= 4);
+        $canRevoke = $user && ($user->id === $signature->user_id || $user->role === Role::SuperAdmin || $user->levelValue() >= 4);
         abort_unless($canRevoke, 403, 'Anda tidak berhak mencabut tanda tangan ini.');
 
         $this->sigService->revoke($signature, $user);
