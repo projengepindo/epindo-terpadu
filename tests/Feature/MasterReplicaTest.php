@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Support\MasterReplica;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -26,6 +27,21 @@ class MasterReplicaTest extends TestCase
 
         $this->assertTrue(MasterReplica::isAvailable());
         $this->assertSame(MasterReplica::connection()->getDatabaseName(), MasterReplica::databaseName());
+    }
+
+    public function test_replica_availability_is_detected_once_per_request(): void
+    {
+        foreach (['mstcustomer', 'part_all', 'laporan_spv', 'karyawan_all'] as $table) {
+            Schema::create($table, function ($blueprint): void {
+                $blueprint->id();
+            });
+        }
+
+        $this->assertTrue(MasterReplica::isAvailable());
+
+        DB::enableQueryLog();
+        $this->assertTrue(MasterReplica::isAvailable());
+        $this->assertCount(0, DB::getQueryLog());
     }
 
     public function test_master_tables_are_read_from_replica_connection_when_enabled(): void

@@ -36,6 +36,9 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
+        // Satu instance per siklus request, agar hasil deteksi replika di-cache (lihat MasterReplica::detect).
+        $this->app->singleton(MasterReplica::class);
+
         // Engineering AI Agent — orkestrasi, planner, tools, dan validator.
         $this->app->singleton(ChemistryTool::class, function ($app) {
             return new ChemistryTool($app->make(OntologyQueryService::class));
