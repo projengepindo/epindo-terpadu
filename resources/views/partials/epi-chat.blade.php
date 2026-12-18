@@ -24,23 +24,7 @@
 {{-- EPI chat — Floating AI Voice Assistant (Indonesian Female Voice + Mic)  --}}
 {{-- ======================================================================= --}}
 <div id="epi-chat-root" class="no-print">
-    {{-- Floating Launcher Button (Bottom-Right, Mobile & Desktop Friendly) --}}
-    <button type="button" id="epi-chat-launcher" onclick="toggleEpiChat(true)"
-        class="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 pl-2.5 pr-4 py-2.5 rounded-full bg-gradient-to-r from-[#4e73df] to-[#224abe] hover:from-[#3d62cf] hover:to-[#1a3ca0] text-white shadow-[0_8px_28px_rgba(78,115,223,0.45)] border-2 border-white/90 transition transform hover:scale-105 active:scale-95"
-        aria-label="Buka EPI chat">
-        <span class="relative w-9 h-9 rounded-full bg-white text-[#4e73df] flex items-center justify-center shadow-sm shrink-0">
-            <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="8" r="4"/>
-                <path d="M5 20c0-3.5 3.1-6 7-6s7 2.5 7 6"/>
-                <path d="M17.5 4.5a3 3 0 0 1 2 2.8" stroke-linecap="round"/>
-            </svg>
-            <span class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#1cc88a] border-2 border-white"></span>
-        </span>
-        <span class="text-left leading-tight">
-            <span class="block text-xs font-extrabold tracking-wide">EPI chat</span>
-            <span class="block text-[9.5px] text-blue-100 font-medium">Tanya Suara / Ketik</span>
-        </span>
-    </button>
+    {{-- Floating launcher dihapus: EPI chat hanya diakses melalui tombol taskbar/topbar --}}
 
     {{-- EPI chat Drawer Panel (Responsive for Laptop & HP) --}}
     <div id="epi-chat-panel"
@@ -482,10 +466,10 @@
     window.toggleEpiChat = function (open) {
         const panel = document.getElementById('epi-chat-panel');
         const launcher = document.getElementById('epi-chat-launcher');
-        if (!panel || !launcher) return;
+        if (!panel) return;
         const shouldOpen = typeof open === 'boolean' ? open : panel.classList.contains('hidden');
         panel.classList.toggle('hidden', !shouldOpen);
-        launcher.classList.toggle('hidden', shouldOpen);
+        if (launcher) launcher.classList.toggle('hidden', shouldOpen);
         if (shouldOpen) {
             updateContextBanner();
             document.getElementById('epi-chat-input')?.focus();

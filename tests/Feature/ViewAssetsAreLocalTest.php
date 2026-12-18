@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
@@ -64,7 +65,7 @@ class ViewAssetsAreLocalTest extends TestCase
 
         $pages = [
             'login' => $this->get(route('login')),
-            'cbd' => $this->actingAs(User::factory()->create(['is_active' => true]))->get(route('cbd.index')),
+            'cbd' => $this->actingAs(User::factory()->create(['is_active' => true, 'role' => Role::SuperAdmin]))->get(route('cbd.index')),
         ];
 
         foreach ($pages as $name => $response) {

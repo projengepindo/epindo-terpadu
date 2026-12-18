@@ -131,6 +131,31 @@
         </div>
     </div>
 
+    {{-- TOMBOL BUKA PAGE BARU FORM SCHEDULE & INPUT THICKNESS HARIAN (FES-PQA-1-017) --}}
+    @if($tab === 'thickness')
+        <div class="bg-white border-2 border-slate-800 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <div>
+                <div class="flex items-center gap-2">
+                    <span class="px-2 py-0.5 rounded bg-slate-900 text-white font-mono text-[10px] font-bold">FES-PQA-1-017</span>
+                    <h3 class="text-xs font-extrabold uppercase text-slate-900">Form Schedule &amp; Penginputan Thickness Harian</h3>
+                </div>
+                <p class="text-[11px] text-slate-600 mt-0.5">
+                    Buka halaman khusus penginputan <strong>Laporan Pengechekan Thickness Harian</strong> (popup selector Customer &amp; Part dari database part, spesifikasi &amp; standar otomatis, hingga <strong>10 titik pengukuran</strong>, alat ukur QA, &amp; lampiran).
+                </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <a href="{{ route('qa-schedule.thickness-daily.index', array_filter(['year' => $year, 'month' => $month, 'line' => $lineFilter])) }}"
+                   style="background:#047857; color:#ffffff; padding:8px 14px; border-radius:5px; font-size:12px; font-weight:800; text-decoration:none; display:inline-flex; align-items:center; gap:6px;">
+                    📋 Input Thickness Harian (FES-PQA-1-017) →
+                </a>
+                <a href="{{ route('qa-schedule.thickness-customer.index') }}"
+                   style="background:#1d4ed8; color:#ffffff; padding:8px 14px; border-radius:5px; font-size:12px; font-weight:800; text-decoration:none; display:inline-flex; align-items:center; gap:6px;">
+                    📄 Thickness Test Report Request Customer (FES-PQA-0-009) →
+                </a>
+            </div>
+        </div>
+    @endif
+
     {{-- RINCIAN & AKSI CEPAT (EDIT / PINDAH / MULAI / APPROVE) --}}
     <details class="bg-white border border-slate-300 rounded-lg overflow-hidden" {{ $schedules->isNotEmpty() && $schedules->count() <= 15 ? 'open' : '' }}>
         <summary class="px-3.5 py-2 bg-slate-50 hover:bg-slate-100 cursor-pointer text-xs font-extrabold text-slate-700 flex items-center justify-between">

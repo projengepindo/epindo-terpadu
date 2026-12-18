@@ -5,17 +5,20 @@ namespace App\Http\Controllers;
 use App\Enums\Role;
 use App\Models\CalibrationRecord;
 use App\Models\CalibrationVendor;
-use App\Models\InstrumentCategory;
 use App\Models\InstrumentNonconformity;
 use App\Models\InstrumentSchedule;
 use App\Models\MeasuringInstrument;
+use App\Models\User;
 use App\Models\VerificationRecord;
 use App\Services\AuditLogger;
 use App\Services\InstrumentCalibrationService;
+use App\Services\QaExcelExportService;
+use App\Services\ThermoVerificationSheetService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class InstrumentCalibrationController extends Controller
@@ -374,6 +377,241 @@ class InstrumentCalibrationController extends Controller
         return back()->with('success', $msg);
     }
 
+    /**
+     * Simpan Check Sheet Verifikasi Internal Thermocontroler (FES-PQA-0-043).
+     * Otomatis membuat VerificationRecord + VerificationRecordPoint untuk setiap alat
+     * Thermo Controller yang diisi, serta menyimpan arsip lengkap FES-PQA-0-043 untuk dicetak.
+     */
+    public function storeThermoVerification(Request $request, ThermoVerificationSheetService $sheetService): RedirectResponse
+    {
+        $this->ensureCanInput();
+
+        $validated = $request->validate([
+            'reference_instrument_id' => 'required|exists:measuring_instruments,id',
+            'verification_date' => 'required|date',
+            'periode' => 'nullable|string|max:80',
+            'lokasi_sheet' => 'nullable|string|max:40',
+            'ambient_temperature' => 'nullable|numeric',
+            'ambient_humidity' => 'nullable|numeric',
+            'notes' => 'nullable|string|max:1500',
+            'rows' => 'required|array|min:1',
+            'rows.*.measuring_instrument_id' => 'nullable|exists:measuring_instruments,id',
+            'rows.*.lokasi' => 'nullable|string|max:40',
+            'rows.*.nama_proses' => 'nullable|string|max:160',
+            'rows.*.display' => 'nullable|numeric',
+            'rows.*.aktual_1' => 'nullable|numeric',
+            'rows.*.aktual_2' => 'nullable|numeric',
+            'rows.*.aktual_3' => 'nullable|numeric',
+            'rows.*.toleransi' => 'nullable|numeric',
+            'rows.*.judgment_1' => 'nullable|string|max:10',
+            'rows.*.action' => 'nullable|string|max:255',
+            'rows.*.actual_after_1' => 'nullable|numeric',
+            'rows.*.actual_after_2' => 'nullable|numeric',
+            'rows.*.actual_after_3' => 'nullable|numeric',
+            'rows.*.judgment_2' => 'nullable|string|max:10',
+            'rows.*.keterangan' => 'nullable|string|max:255',
+        ]);
+
+        $reference = MeasuringInstrument::findOrFail((int) $validated['reference_instrument_id']);
+        $normalizedRows = [];
+        $recordIds = [];
+        $docNos = [];
+        $passCount = 0;
+        $failCount = 0;
+
+        foreach ((array) $validated['rows'] as $rawRow) {
+            $hasContent = ! empty($rawRow['nama_proses'])
+                || ! empty($rawRow['measuring_instrument_id'])
+                || (isset($rawRow['display']) && $rawRow['display'] !== '')
+                || (isset($rawRow['aktual_1']) && $rawRow['aktual_1'] !== '');
+
+            if (! $hasContent) {
+                continue;
+            }
+
+            $inst = ! empty($rawRow['measuring_instrument_id'])
+                ? MeasuringInstrument::find((int) $rawRow['measuring_instrument_id'])
+                : null;
+
+            if ($inst) {
+                $rawRow['instrument_code'] = $inst->code;
+                if (empty($rawRow['lokasi'])) {
+                    $rawRow['lokasi'] = $inst->location ?: $inst->line_code ?: '';
+                }
+                if (empty($rawRow['nama_proses'])) {
+                    $rawRow['nama_proses'] = trim($inst->name.' '.($inst->brand ?: '').' '.($inst->model ?: ''));
+                }
+            }
+
+            $row = $sheetService->normalizeRow($rawRow);
+
+            // Jika baris memiliki alat terdaftar & nilai ukur, simpan ke tabel verification_records
+            if ($inst && $inst->id !== $reference->id && $row['display'] !== null && ($row['aktual_1'] !== null || $row['aktual_2'] !== null || $row['aktual_3'] !== null)) {
+                $useAfter = ($row['actual_after_1'] !== null || $row['actual_after_2'] !== null || $row['actual_after_3'] !== null);
+                $point = [
+                    'standard_value' => $row['display'],
+                    'reading_1' => $useAfter ? $row['actual_after_1'] : $row['aktual_1'],
+                    'reading_2' => $useAfter ? $row['actual_after_2'] : $row['aktual_2'],
+                    'reading_3' => $useAfter ? $row['actual_after_3'] : $row['aktual_3'],
+                    'tolerance' => $row['toleransi'] ?? 2.0,
+                ];
+
+                $finalResult = $row['final_verdict'] === 'NG' ? 'fail' : 'pass';
+                $rowNotes = trim(implode(' | ', array_filter([
+                    'FES-PQA-0-043',
+                    $row['nama_proses'] !== '' ? 'Proses: '.$row['nama_proses'] : null,
+                    $row['action'] !== '' ? 'Action: '.$row['action'] : null,
+                    $row['keterangan'] !== '' ? $row['keterangan'] : null,
+                    $validated['notes'] ?? null,
+                ])));
+
+                $record = $this->service->recordVerification(
+                    $inst,
+                    $reference,
+                    [
+                        'verification_date' => $validated['verification_date'],
+                        'method_ref' => 'FES-PQA-0-043',
+                        'ambient_temperature' => $validated['ambient_temperature'] ?? null,
+                        'ambient_humidity' => $validated['ambient_humidity'] ?? null,
+                        'result' => $finalResult,
+                        'notes' => $rowNotes,
+                    ],
+                    [$point],
+                    null,
+                    Auth::user()
+                );
+
+                $row['verification_record_id'] = $record->id;
+                $row['document_no'] = $record->document_no;
+                $recordIds[] = $record->id;
+                $docNos[] = $record->document_no;
+
+                AuditLogger::log('create', $record, "Input verifikasi internal Thermocontroler (FES-PQA-0-043) {$record->document_no} untuk {$inst->code} (hasil: {$record->result})");
+            }
+
+            if ($row['final_verdict'] === 'NG') {
+                $failCount++;
+            } else {
+                $passCount++;
+            }
+
+            $normalizedRows[] = $row;
+        }
+
+        if ($normalizedRows === []) {
+            return back()->withErrors(['rows' => 'Minimal isi 1 baris pemeriksaan Thermocontroler sebelum menyimpan.']);
+        }
+
+        $verDate = Carbon::parse((string) $validated['verification_date']);
+        $periode = trim((string) ($validated['periode'] ?? ''));
+        if ($periode === '') {
+            $periode = $verDate->translatedFormat('F Y');
+        }
+
+        $lokasiSheet = strtoupper(trim((string) ($validated['lokasi_sheet'] ?? '')));
+        if ($lokasiSheet === '') {
+            $locs = array_values(array_unique(array_filter(array_column($normalizedRows, 'lokasi'))));
+            $lokasiSheet = count($locs) === 1 ? $locs[0] : (count($locs) > 1 ? implode(', ', array_slice($locs, 0, 3)) : 'ALL');
+        }
+
+        $sheet = $sheetService->save([
+            'document_no' => 'FES-PQA-0-043-'.$verDate->format('Ymd').'-'.str_pad((string) (count($sheetService->listAll($verDate->year)) + 1), 3, '0', STR_PAD_LEFT),
+            'periode' => $periode,
+            'lokasi' => $lokasiSheet,
+            'verification_date' => $verDate->toDateString(),
+            'reference_instrument_id' => $reference->id,
+            'reference_instrument_code' => $reference->code,
+            'reference_instrument_name' => $reference->name,
+            'reference_serial_number' => $reference->serial_number,
+            'ambient_temperature' => $validated['ambient_temperature'] ?? null,
+            'ambient_humidity' => $validated['ambient_humidity'] ?? null,
+            'notes' => $validated['notes'] ?? null,
+            'rows' => $normalizedRows,
+            'summary' => [
+                'total' => count($normalizedRows),
+                'ok' => $passCount,
+                'ng' => $failCount,
+            ],
+            'verification_record_ids' => $recordIds,
+            'verification_document_nos' => $docNos,
+            'dilaporkan_by' => Auth::user()?->name ?? 'Staff QA',
+            'dilaporkan_at' => now()->format('d/m/Y H:i'),
+            'diperiksa_by' => null,
+            'diperiksa_at' => null,
+            'disetujui_by' => null,
+            'disetujui_at' => null,
+        ]);
+
+        return back()->with(
+            'success',
+            sprintf(
+                'Check Sheet Verifikasi Internal Thermocontroler %s (%s) tersimpan: %d item (%d OK, %d NG).',
+                $sheet['document_no'],
+                $lokasiSheet,
+                count($normalizedRows),
+                $passCount,
+                $failCount
+            )
+        )->with('thermo_sheet_id', $sheet['id']);
+    }
+
+    /**
+     * Cetak / preview Check Sheet Verifikasi Internal Thermocontroler (FES-PQA-0-043) — A4 Landscape.
+     */
+    public function printThermoVerification(string $sheetId, ThermoVerificationSheetService $sheetService): View
+    {
+        $sheet = $sheetService->find($sheetId);
+        abort_if(! $sheet, 404, 'Check Sheet Verifikasi Thermocontroler tidak ditemukan.');
+
+        $user = Auth::user();
+
+        return view('qa-schedule.print-thermo-verification', [
+            'sheet' => $sheet,
+            'canApproveQa' => (bool) ($user && ($user->role?->canApprove() || $user->isSuperAdmin())),
+        ]);
+    }
+
+    /**
+     * Persetujuan (Diperiksa Supervisor QA / Disetujui Ka. Div. QA) untuk Check Sheet FES-PQA-0-043.
+     */
+    public function approveThermoSheet(Request $request, string $sheetId, ThermoVerificationSheetService $sheetService): RedirectResponse
+    {
+        $this->ensureCanApprove();
+
+        $sheet = $sheetService->find($sheetId);
+        abort_if(! $sheet, 404, 'Check Sheet Verifikasi Thermocontroler tidak ditemukan.');
+
+        $stage = $request->input('stage') === 'diperiksa' ? 'diperiksa' : 'disetujui';
+        $actorName = Auth::user()?->name ?? 'QA Approver';
+
+        if ($stage === 'diperiksa') {
+            $sheet['diperiksa_by'] = $actorName;
+            $sheet['diperiksa_at'] = now()->format('d/m/Y H:i');
+        } else {
+            if (empty($sheet['diperiksa_by'])) {
+                $sheet['diperiksa_by'] = $actorName;
+                $sheet['diperiksa_at'] = now()->format('d/m/Y H:i');
+            }
+            $sheet['disetujui_by'] = $actorName;
+            $sheet['disetujui_at'] = now()->format('d/m/Y H:i');
+
+            // Kunci semua VerificationRecord yang terhubung
+            $recIds = array_map('intval', (array) ($sheet['verification_record_ids'] ?? []));
+            if ($recIds !== []) {
+                VerificationRecord::whereIn('id', $recIds)->update([
+                    'approval_status' => 'approved',
+                    'approved_by' => Auth::id(),
+                    'approved_at' => now(),
+                    'is_locked' => true,
+                ]);
+            }
+        }
+
+        $sheetService->save($sheet);
+
+        return back()->with('success', 'Check Sheet '.$sheet['document_no'].' ditandai '.($stage === 'diperiksa' ? 'Diperiksa (Supervisor QA)' : 'Disetujui (Ka. Div. QA)').' oleh '.$actorName.'.');
+    }
+
     public function approveCalibration(CalibrationRecord $record): RedirectResponse
     {
         $this->ensureCanApprove();
@@ -510,7 +748,7 @@ class InstrumentCalibrationController extends Controller
             return [];
         }
 
-        $matchedUser = \App\Models\User::where('is_active', true)
+        $matchedUser = User::where('is_active', true)
             ->whereRaw('LOWER(name) = ?', [strtolower($emp['nama'])])
             ->first();
 
@@ -532,17 +770,17 @@ class InstrumentCalibrationController extends Controller
         $path = trim((string) ($record->certificate_file_path ?? ''));
         abort_if($path === '', 404, 'File sertifikat tidak tersedia.');
 
-        if (\Illuminate\Support\Facades\Storage::disk('local')->exists($path)) {
+        if (Storage::disk('local')->exists($path)) {
             $ext = pathinfo($path, PATHINFO_EXTENSION) ?: 'pdf';
 
-            return \Illuminate\Support\Facades\Storage::disk('local')->download($path, "{$record->document_no}.{$ext}");
+            return Storage::disk('local')->download($path, "{$record->document_no}.{$ext}");
         }
 
         // Kompatibilitas file lama yang pernah tersimpan di disk public
-        if (\Illuminate\Support\Facades\Storage::disk('public')->exists($path)) {
+        if (Storage::disk('public')->exists($path)) {
             $ext = pathinfo($path, PATHINFO_EXTENSION) ?: 'pdf';
 
-            return \Illuminate\Support\Facades\Storage::disk('public')->download($path, "{$record->document_no}.{$ext}");
+            return Storage::disk('public')->download($path, "{$record->document_no}.{$ext}");
         }
 
         abort(404, 'File sertifikat tidak ditemukan di penyimpanan.');
@@ -551,7 +789,7 @@ class InstrumentCalibrationController extends Controller
     /**
      * Export Schedule Kalibrasi Eksternal / Verifikasi Internal (FES-PQA-0-002) + Budget Tahunan ke .xlsx.
      */
-    public function exportExcel(Request $request, \App\Services\QaExcelExportService $exporter)
+    public function exportExcel(Request $request, QaExcelExportService $exporter)
     {
         $year = max(2024, min(2035, (int) $request->input('year', now()->year + 1)));
         $type = $request->input('type') === 'verification' ? 'verification' : 'calibration';

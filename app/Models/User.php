@@ -103,6 +103,47 @@ class User extends Authenticatable
     }
 
     /**
+     * Hak akses melihat CBD Calculator & Harga Part:
+     * - Super Admin (akses semua)
+     * - Staff Marketing
+     * - Kepala Divisi Marketing, Kepala Divisi Engineering, Kepala Divisi Produksi
+     */
+    public function canViewCbdAndPartPrice(): bool
+    {
+        if ($this->isSuperAdmin()) {
+            return true;
+        }
+
+        $unitText = strtolower(trim(implode(' ', array_filter([
+            $this->division?->name,
+            $this->department?->name,
+            $this->department_label,
+            $this->job_title,
+            $this->role_title,
+        ]))));
+
+        $isMarketing = str_contains($unitText, 'market') || (bool) preg_match('/\bmkt\b/', $unitText);
+        $isEngineering = str_contains($unitText, 'engineer') || (bool) preg_match('/\beng\b/', $unitText);
+        $isProduksi = str_contains($unitText, 'prod');
+
+        // Staff & Ka.Dept Marketing, serta Ka.Dept Engineering (kepala unit Engineering di DB)
+        if ($this->role === Role::Staff && $isMarketing) {
+            return true;
+        }
+
+        if ($this->role === Role::DepartmentHead && ($isMarketing || $isEngineering)) {
+            return true;
+        }
+
+        // Kepala Divisi Marketing, Kepala Divisi Engineering, Kepala Divisi Produksi
+        if ($this->role === Role::DivisionHead && ($isMarketing || $isEngineering || $isProduksi)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
      * Daftar karyawan aktif untuk pilihan kepala unit (divisi/departemen).
      * Mengambil langsung dari data karyawan aktif HRD (`project_epindo.karyawan_all`, read-only),
      * dengan fallback ke tabel `users` lokal bila koneksi HRD tidak tersedia.

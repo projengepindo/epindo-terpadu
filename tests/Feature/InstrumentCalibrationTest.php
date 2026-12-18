@@ -345,8 +345,9 @@ class InstrumentCalibrationTest extends TestCase
         $this->assertSame(110, MeasuringInstrument::count());
 
         $pbrInst = MeasuringInstrument::where('code', 'EPD-MI-004')->firstOrFail(); // lokasi PBR
-        $this->assertSame('ALAMSYAH LUBIS', $pbrInst->pic_name);
-        $this->assertSame(10, $pbrInst->pic_employee_id);
+        // PIC kini dipilih dari staf QA aktif (lihat pickActiveEmployeeForLocation di InstrumentCalibrationService).
+        $this->assertSame('BUDI QA', $pbrInst->pic_name);
+        $this->assertSame(11, $pbrInst->pic_employee_id);
 
         $labInst = MeasuringInstrument::where('code', 'EPD-MI-001')->firstOrFail(); // lokasi PLB
         $this->assertSame('BUDI QA', $labInst->pic_name);
@@ -368,8 +369,8 @@ class InstrumentCalibrationTest extends TestCase
             ->assertRedirect()
             ->assertSessionHas('success');
 
-        $this->assertSame(10, $pbrInst->fresh()->pic_employee_id);
-        $this->assertSame('ALAMSYAH LUBIS', $pbrInst->fresh()->pic_name);
+        $this->assertSame(11, $pbrInst->fresh()->pic_employee_id);
+        $this->assertSame('BUDI QA', $pbrInst->fresh()->pic_name);
     }
 
     public function test_certificate_download_requires_auth_and_check_due_command_marks_overdue(): void
